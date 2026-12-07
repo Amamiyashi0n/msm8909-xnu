@@ -1,4 +1,10 @@
-.PHONY: status build userland boot verify cycle cycle3 clean deep-clean rescue-900e
+.PHONY: help doctor status build userland kernel pack boot verify cycle cycle3 clean deep-clean rescue-900e
+
+help:
+	@./xnu.sh help
+
+doctor:
+	@./xnu.sh doctor
 
 status:
 	@./xnu.sh status
@@ -8,6 +14,12 @@ build:
 
 userland:
 	@./xnu.sh build --userland-only
+
+kernel:
+	@./xnu.sh build --kernel-only
+
+pack:
+	@./xnu.sh build --pack-only
 
 boot:
 	@./xnu.sh boot

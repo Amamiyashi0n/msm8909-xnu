@@ -3,7 +3,8 @@
 Unified workspace for porting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 32-bit `armv7k`) to Qualcomm MSM8909 (`Ctyon A3+`, 4x Cortex-A7, 1 GB DRAM).
 
 ## Directory Layout
-- `xnu.sh` / `Makefile`: Unified zero-cache-leak CLI entrypoint for building, non-persistent booting, DRAM verification, milestone archiving, and cache cleanup.
+- `xnu.sh` / `Makefile`: Unified zero-cache-leak CLI entrypoints delegating to modular scripts in `scripts/`.
+- `scripts/`: Modular build, preflight, non-persistent boot, DRAM verification, rescue, and artifact management scripts — see [`scripts/README.md`](scripts/README.md) for the complete repetitive build & operations playbook.
 - `userland/`: Canonical Darwin userland sources (`dyld/`, `libSystem/`, `dylibs/`, `apps/`, `init/`) and host build/verification tools (`tools/`).
 - `xnu10063-port/xnu-10063/`: Patched XNU-10063 kernel source tree (`RELEASE_ARM_MSM8909`).
 - `UniXNU-ctyon-a3plus/`: ARMv7 kernel loader (`loader.bin`) and Android boot image packager.
@@ -21,10 +22,16 @@ Unified workspace for porting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 3
 
 ## Quick Start
 ```bash
-./xnu.sh status # Check device, image hash, cache sizes & /tmp hygiene
-./xnu.sh build # Staged zero-leak build -> artifacts/latest/xnu-boot.img
-./xnu.sh boot # Non-persistent fastboot boot & auto-return wait
-./xnu.sh verify # Read physical DRAM console mirror & assert markers
-./xnu.sh cycle 3 # Full build + 3x consecutive cold-boot verification
-./xnu.sh clean # Sweep stray caches (--deep also wipes XNU BUILD/)
+make doctor     # Preflight check: toolchain, device, caches & nested git hygiene
+make status     # Check device, image hash, cache sizes & /tmp hygiene
+make build      # Full build (userland -> mockfs -> kernel -> artifacts/latest/xnu-boot.img)
+make userland   # Fast userland-only rebuild & 77-page mockfs sync
+make kernel     # Kernel-only incremental build (0 mod 8 enforced)
+make pack       # Repackage loader.bin + kernel -> artifacts/latest/xnu-boot.img
+make boot       # Non-persistent fastboot boot & auto-return wait
+make verify     # Read physical DRAM console mirror & assert markers
+make cycle3     # Full build + 3x consecutive cold-boot verification
+make clean      # Sweep stray caches (make deep-clean also wipes XNU BUILD/)
+make rescue-900e # 1-second Sahara 05c6:900e soft-reset back to fastboot
 ```
+For detailed repetitive workflow guidance and troubleshooting, read [`scripts/README.md`](scripts/README.md).
