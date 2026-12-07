@@ -1,0 +1,13 @@
+# Build outputs & binary images (prevent repo bloat)
+artifacts/latest/
+artifacts/milestones/*.img
+artifacts/rescue/*.img
+artifacts/rescue/*.bin
+artifacts/rescue/ramdump-*/
+.build-stage/
+**/__pycache__/
+*.pyc
+*.log
+*.o
+*.macho
+*.dylib
