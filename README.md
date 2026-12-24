@@ -8,7 +8,7 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
 ├── Makefile                     # Unified Make entrypoint (make doctor/build/ios/kernel/boot/verify)
 ├── xnu.sh                       # Zero-cache-leak CLI dispatcher delegating to scripts/
 ├── kernel/
-│   └── xnu-10063-port/          # Patched XNU-10063 kernel tree (RELEASE_ARM_MSM8909, 263 ioctls, 38 SHM pages)
+│   └── xnu-10063-port/          # Patched XNU-10063 tree (xnu-10063/) + 43 EXPORT_HDRS shims (export-hdrs-shims/)
 ├── boot/
 │   └── unixnu-loader/           # ARMv7 loader.bin, LZ4X decompressor & Android boot image packager
 ├── ios/                         # 32-bit armv7k iOS/Darwin userspace runtime & verification suites

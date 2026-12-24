@@ -17,8 +17,9 @@
   - EDL 9008 工具：`/home/amamiya/Dev-ws/tools/edl-venv/bin/python3 /home/amamiya/Dev-ws/repos/msm-xnu/refs/msm8909-nura/edl/edl.py`
   - Firehose Loader：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/firehose-msm8909.bin`
   - 原厂全量分区备份：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/`（含未修改 `aboot.bin`、`boot.bin` 等）
-  - XNU-10063 内核源码树：`/home/amamiya/Dev-ws/repos/msm-xnu/kernel/xnu-10063-port/xnu-10063`
-  - 引导加载器与打包仓库：`/home/amamiya/Dev-ws/repos/msm-xnu/boot/unixnu-loader`
+  - XNU-10063 内核源码树：`/home/amamiya/Dev-ws/repos/msm-xnu/kernel/xnu-10063-port/xnu-10063`（配套 `export-hdrs-shims/` 43 个从零构建补种头文件，已清退原 `xnu10063.tar.gz`）
+  - 引导加载器与打包仓库：`/home/amamiya/Dev-ws/repos/msm-xnu/boot/unixnu-loader`（已清退早期 `scripts/dyldexp/` 原型目录与空 `out/`）
+  - **2026-12-24 目录重构与从零重建基线**：完成 `kernel/`、`boot/`、`ios/{dyld,libSystem,frameworks,init,tests/*,tools}/`、`refs/` 重组并推送至 `origin/main`；补种 43 个 `EXPORT_HDRS` shim 与空 `iokit.filelist`/`iokit.libfilelist` 后，`./xnu.sh clean --deep && ./xnu.sh build` 产出干净内核 `8,284,464 B`（`MOD8=0`）与 `artifacts/latest/xnu-boot.img` `5,265,408 B`（`sha256: 537ab8ccc9e60d526913811947033ec82a4c6fef7435521ce0ffb1f68fdd1d68`），已在 `dacbce4` 实测非持久化 `boot` + `verify` 全绿（`171.2s` 自动回退，`CLEAN_REORG_VERIFY_VERIFIED_OK!`）；原归档里程碑 `xnu-boot-519-verified.img`（`16ae283e...`）保持未动。
 
 ## 2. 安全红线、永久零手动重启纪律与仓库文件规范化管理
 - **仓库文件规范化治理铁律（不要东西乱放）**：顶层仅保留 `xnu.sh`、`Makefile`、`README.md`、`.gitignore` 与标准子目录（`.agent/`、`scripts/`、`ios/`、`kernel/`、`boot/`、`artifacts/`、`refs/`）；构建与运维脚本严格归口 `scripts/`，iOS/Darwin 用户态代码严格归口 `ios/{dyld,libSystem,frameworks,init,tests,tools}/`，镜像与转储产物严格归口 `artifacts/{latest,milestones,rescue}/`，参考/上游子仓严格归口 `refs/`，交接文档严格归口 `.agent/`；严禁在任意目录散落 `*.bak`、`*.orig`、`*.tmp`、`.agent-tmp`、裸 `.o`/`.macho`/`.img` 或零散测试脚本（由 `./xnu.sh doctor` 自动巡检拦截）。

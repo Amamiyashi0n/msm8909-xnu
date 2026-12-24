@@ -11,7 +11,7 @@
 | `scripts/lib/common.sh` | 公共路径、工具链加载、`STAGE_DIR` 自动销毁、`0-blx` 检查与缓存清扫 | （供各脚本 `source`） |
 | `scripts/preflight.sh` | 环境与仓库健康自检（工具链、fastboot、参考镜像、`/tmp` 泄漏、全子仓库 Git 状态） | `./xnu.sh doctor` / `make doctor` |
 | `scripts/build-userland.sh` | 编译 `dyld`、`libSystem.B.dylib`、`frameworks/` dylib、`ios/tests/` 下 6 个域共 89 个 PIE 应用、静态 `launchd`/`sysinfo`，逐个校验 `0-blx` 并同步 335 页 `mockfs` 至 `bsd_init.c` | `./xnu.sh build --userland-only` / `make ios` |
-| `scripts/build-kernel.sh` | 编译 `XNU-10063`（`RELEASE_ARM_MSM8909`），自动校验并修正内核体积 `0 mod 8` 对齐 | `./xnu.sh build --kernel-only` / `make kernel` |
+| `scripts/build-kernel.sh` | 编译 `XNU-10063`（`RELEASE_ARM_MSM8909`），自动补种 43 个 `EXPORT_HDRS` shim 与空 `iokit.filelist`，校验并修正内核体积 `0 mod 8` 对齐 | `./xnu.sh build --kernel-only` / `make kernel` |
 | `scripts/pack-image.sh` | 编译 ARMv7 `loader.bin` 并打包 `artifacts/latest/xnu-boot.img` 与 `.sha256` | `./xnu.sh build --pack-only` / `make pack` |
 | `scripts/device-boot.sh` | 非持久化 `fastboot boot` 并自动轮询等待真机回退至 `lk2nd fastboot` | `./xnu.sh boot [img]` / `make boot` |
 | `scripts/device-verify.sh` | 经 `fastboot oem debug readl` 读取物理 DRAM 环形控制台镜像并断言里程碑标记 | `./xnu.sh verify [TAG]` / `make verify` |
