@@ -59,7 +59,7 @@ else
 fi
 
 # Check 17: Repository Layout Hygiene Guard (no misplaced/stray files)
-stray_root="$(find "${ROOT_DIR}" -maxdepth 1 -type f ! -name "xnu.sh" ! -name "Makefile" ! -name "README.md" ! -name ".gitignore" ! -name ".gitmodules" 2>/dev/null || true)"
+stray_root="$(find "${ROOT_DIR}" -maxdepth 1 -type f ! -name "xnu.sh" ! -name "Makefile" ! -name "README.md" ! -name ".gitignore" 2>/dev/null || true)"
 stray_junk="$(find "${ROOT_DIR}/.agent" "${ROOT_DIR}/docs" "${ROOT_DIR}/scripts" "${IOS_DIR}" "${ROOT_DIR}/boot" "${ROOT_DIR}/artifacts" -not -path '*/.git/*' \( -name "*.bak" -o -name "*.orig" -o -name "*.tmp" -o -name "*.o" -o -name "*.macho" -o -name ".agent-tmp" \) 2>/dev/null || true)"
 if [ -z "${stray_root}" ] && [ -z "${stray_junk}" ] && [ ! -e "${ROOT_DIR}/.agent-tmp" ]; then
   echo "  [OK]   Repo Layout Hygiene: 0 misplaced root files, 0 stray scratch/backup files"

@@ -7,7 +7,7 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
 .
 ├── Makefile                     # Unified Make entrypoint (make doctor/build/ios/kernel/boot/verify)
 ├── xnu.sh                       # Zero-cache-leak CLI dispatcher delegating to scripts/
-├── .gitignore / .gitmodules     # Ignore rules + 7 upstream public-URL submodule declarations
+├── .gitignore                   # Ignore rules for build outputs, images & caches
 ├── kernel/                      # See kernel/README.md
 │   └── xnu-10063-port/          # Patched XNU-10063 tree (xnu-10063/) + 43 EXPORT_HDRS shims (export-hdrs-shims/)
 ├── boot/                        # See boot/README.md
@@ -46,7 +46,7 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
     └── xnu-armv7-reference/     # Apple upstream xnu-3789.70.16 source reference
 ```
 
-> Note: 7 upstream reference repos with public URLs are declared in `.gitmodules`; the 6 local-only nested repos (`kernel/xnu-10063-port`, nested `kernel/xnu-10063-port/xnu-10063`, `boot/unixnu-loader`, `docs/history-bringup`, `refs/UniXNU-msm8916-common`, `refs/xnu-armv7-port`) remain local gitlinks without fabricated URLs.
+> Note: All 12 top-level nested repos remain `160000` gitlinks (no `.gitmodules` yet because 5 top-level repos are local-only without remotes; the 7 verified upstream URLs are recorded in [`refs/README.md`](refs/README.md)).
 
 ## Quick Start
 ```bash
