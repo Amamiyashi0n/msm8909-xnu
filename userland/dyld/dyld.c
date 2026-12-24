@@ -274,7 +274,7 @@ static __attribute__((noinline)) uint32_t dyld_trie_lookup(const struct dyld_img
 		}
 		if (children >= end) return 0u;
 		p = children;
-		uint32_t nchild = *p++;
+		uint32_t nchild = d_uleb(&p, end);
 		int matched = 0;
 		for (uint32_t c = 0u; c < nchild && p < end; c++) {
 			const char *ts = s;
@@ -463,14 +463,14 @@ static __attribute__((noinline)) int dyld_load_dylib(struct dyld_ctx *ctx, const
 	int fd = dsys3e(5, (uint32_t)path, 0u, 0u);
 	if (fd < 0) return -2;
 	uint32_t bva = 0u;
-	if (dsys4(-10, ctx->task, (uint32_t)&bva, 24576u, 1u) != 0 || bva == 0u) {
+	if (dsys4(-10, ctx->task, (uint32_t)&bva, 98304u, 1u) != 0 || bva == 0u) {
 		dsys1(6, (uint32_t)fd);
 		return -3;
 	}
 	uint8_t *fbuf = (uint8_t *)bva;
 	int flen = 0;
-	while (flen < 24576) {
-		int nr = dsys3e(3, (uint32_t)fd, (uint32_t)(fbuf + flen), (uint32_t)(24576 - flen));
+	while (flen < 98304) {
+		int nr = dsys3e(3, (uint32_t)fd, (uint32_t)(fbuf + flen), (uint32_t)(98304 - flen));
 		if (nr <= 0) break;
 		flen += nr;
 	}
@@ -478,7 +478,7 @@ static __attribute__((noinline)) int dyld_load_dylib(struct dyld_ctx *ctx, const
 
 	const uint32_t *hdr = (const uint32_t *)fbuf;
 	if (flen < 128 || hdr[0] != 0xfeedfaceu || hdr[1] != 12u || hdr[3] != 6u) {
-		dsys3(-12, ctx->task, bva, 24576u);
+		dsys3(-12, ctx->task, bva, 98304u);
 		return -4;
 	}
 	uint32_t ncmds = hdr[4], off = 28u, min_va = 0xffffffffu, max_va = 0u;
@@ -493,12 +493,12 @@ static __attribute__((noinline)) int dyld_load_dylib(struct dyld_ctx *ctx, const
 		off += lc[1];
 	}
 	if (max_va <= min_va) {
-		dsys3(-12, ctx->task, bva, 24576u);
+		dsys3(-12, ctx->task, bva, 98304u);
 		return -5;
 	}
 	uint32_t span = max_va - min_va, map_va = 0u;
 	if (dsys4(-10, ctx->task, (uint32_t)&map_va, span, 1u) != 0 || map_va < 0x4000u) {
-		dsys3(-12, ctx->task, bva, 24576u);
+		dsys3(-12, ctx->task, bva, 98304u);
 		return -6;
 	}
 	uint32_t slide = map_va - min_va;
@@ -514,7 +514,7 @@ static __attribute__((noinline)) int dyld_load_dylib(struct dyld_ctx *ctx, const
 		}
 		off += lc[1];
 	}
-	dsys3(-12, ctx->task, bva, 24576u);
+	dsys3(-12, ctx->task, bva, 98304u);
 
 	uint32_t idx = ctx->nimgs++;
 	struct dyld_img *img = &ctx->imgs[idx];

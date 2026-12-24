@@ -2741,6 +2741,86 @@ static __attribute__((noinline)) int run_sysd(void) {
 
 #include "dyn431_inc.h"
 
+static uint8_t g_zrle_buf[73728];
+static uint32_t unpack_zrle(const uint8_t *src, uint32_t slen) {
+	uint32_t di = 0u, si = 0u;
+	while (si < slen && di < sizeof(g_zrle_buf)) {
+		uint8_t tok = src[si++];
+		uint32_t lit = (uint32_t)(tok >> 4);
+		if (lit == 15u) {
+			while (si < slen) {
+				uint8_t s = src[si++];
+				lit += (uint32_t)s;
+				if (s != 255u) break;
+			}
+		}
+		while (lit > 0u && si < slen && di < sizeof(g_zrle_buf)) {
+			g_zrle_buf[di++] = src[si++];
+			lit--;
+		}
+		if (si + 1u >= slen) break;
+		uint32_t off = (uint32_t)src[si] | ((uint32_t)src[si + 1u] << 8);
+		si += 2u;
+		if (off == 0u || off > di) break;
+		uint32_t mlen = (uint32_t)(tok & 0x0fu) + 4u;
+		if (mlen == 19u) {
+			while (si < slen) {
+				uint8_t s = src[si++];
+				mlen += (uint32_t)s;
+				if (s != 255u) break;
+			}
+		}
+		uint32_t mp = di - off;
+		while (mlen > 0u && di < sizeof(g_zrle_buf)) {
+			g_zrle_buf[di++] = g_zrle_buf[mp++];
+			mlen--;
+		}
+	}
+	return di;
+}
+
+static uint32_t unpack_zrle_dict(const uint8_t *src, uint32_t slen) {
+	uint32_t dlen = unpack_zrle(g_usb_tsens5_gcc16_hud_e2e501_zrle, (uint32_t)sizeof(g_usb_tsens5_gcc16_hud_e2e501_zrle));
+	uint32_t di = dlen, si = 0u;
+	while (si < slen && di < sizeof(g_zrle_buf)) {
+		uint8_t tok = src[si++];
+		uint32_t lit = (uint32_t)(tok >> 4);
+		if (lit == 15u) {
+			while (si < slen) {
+				uint8_t s = src[si++];
+				lit += (uint32_t)s;
+				if (s != 255u) break;
+			}
+		}
+		while (lit > 0u && si < slen && di < sizeof(g_zrle_buf)) {
+			g_zrle_buf[di++] = src[si++];
+			lit--;
+		}
+		if (si + 1u >= slen) break;
+		uint32_t off = (uint32_t)src[si] | ((uint32_t)src[si + 1u] << 8);
+		si += 2u;
+		if (off == 0u || off > di) break;
+		uint32_t mlen = (uint32_t)(tok & 0x0fu) + 4u;
+		if (mlen == 19u) {
+			while (si < slen) {
+				uint8_t s = src[si++];
+				mlen += (uint32_t)s;
+				if (s != 255u) break;
+			}
+		}
+		uint32_t mp = di - off;
+		while (mlen > 0u && di < sizeof(g_zrle_buf)) {
+			g_zrle_buf[di++] = g_zrle_buf[mp++];
+			mlen--;
+		}
+	}
+	uint32_t tlen = di - dlen;
+	for (uint32_t k = 0u; k < tlen; k++) {
+		g_zrle_buf[k] = g_zrle_buf[dlen + k];
+	}
+	return tlen;
+}
+
 /* #431 Master Supervisor (--dyldd): Native Kernel /usr/lib/dyld + /usr/lib/libSystem.B.dylib + /tmp/libui431.dylib + MH_PIE /tmp/dyn_app */
 static __attribute__((noinline)) int run_dyldd(void) {
 	uint32_t stask = (uint32_t)sys0(-28);
@@ -2761,7 +2841,7 @@ static __attribute__((noinline)) int run_dyldd(void) {
 
 	int afd = sys3e(5, (uint32_t)"/tmp/dyn_app", 0x0601u, 0755u);
 	if (afd < 0) return 0xb3;
-	if (write_all(afd, (const char *)g_dyn_app431_img, (int)sizeof(g_dyn_app431_img)) < 0) {
+	if (write_all(afd, (const char *)g_zrle_buf, (int)unpack_zrle(g_dyn_app431_zrle, (uint32_t)sizeof(g_dyn_app431_zrle))) < 0) {
 		sys1(6, (uint32_t)afd);
 		return 0xb4;
 	}
@@ -2976,7 +3056,7 @@ static __attribute__((noinline)) int run_spawnd(void) {
 	sys1(6, (uint32_t)ufd);
 
 	int wfd = sys3e(5, (uint32_t)"/tmp/spawn_worker", 0x0601u, 0755u);
-	if (wfd < 0 || write_all(wfd, (const char *)g_spawn_worker432_img, (int)sizeof(g_spawn_worker432_img)) < 0) return 0xb2;
+	if (wfd < 0 || write_all(wfd, (const char *)g_zrle_buf, (int)unpack_zrle(g_spawn_worker432_zrle, (uint32_t)sizeof(g_spawn_worker432_zrle))) < 0) return 0xb2;
 	sys1(6, (uint32_t)wfd);
 
 	int ifd = sys3e(5, (uint32_t)"/tmp/spw_in", 0x0601u, 0644u);
@@ -3174,7 +3254,7 @@ static __attribute__((noinline)) int run_procd(void) {
 	sys1(6, (uint32_t)pfd);
 
 	int xfd = sys3e(5, (uint32_t)"/tmp/xpc_srv433", 0x0601u, 0755u);
-	if (xfd < 0 || write_all(xfd, (const char *)g_xpc_srv433_img, (int)sizeof(g_xpc_srv433_img)) < 0) return 0xb3;
+	if (xfd < 0 || write_all(xfd, (const char *)g_zrle_buf, (int)unpack_zrle(g_xpc_srv433_zrle, (uint32_t)sizeof(g_xpc_srv433_zrle))) < 0) return 0xb3;
 	sys1(6, (uint32_t)xfd);
 
 	/* 2. Register TASK_BOOTSTRAP_PORT so posix_spawn-launched /tmp/xpc_srv433 publishes its guarded service port! */
@@ -3356,7 +3436,7 @@ static __attribute__((noinline)) int run_gcdd(void) {
 	sys1(6, (uint32_t)pfd);
 
 	int gbin = sys3e(5, (uint32_t)"/tmp/gcd_xpc434", 0x0601u, 0755u);
-	if (gbin < 0 || write_all(gbin, (const char *)g_gcd_xpc434_img, (int)sizeof(g_gcd_xpc434_img)) < 0) return 0xb3;
+	if (gbin < 0 || write_all(gbin, (const char *)g_zrle_buf, (int)unpack_zrle(g_gcd_xpc434_zrle, (uint32_t)sizeof(g_gcd_xpc434_zrle))) < 0) return 0xb3;
 	sys1(6, (uint32_t)gbin);
 
 	/* 2. Guarded FD lifecycle: guarded_open_np (441) + PIDFDVNODEINFO + guarded_write_np (485) + change_fdguard_np (444) + fileport_makeport (430) + guarded_close_np (442) */
@@ -3545,7 +3625,7 @@ static __attribute__((noinline)) int run_evtd(void) {
 	sys1(6, (uint32_t)pfd);
 
 	int ebin = sys3e(5, (uint32_t)"/tmp/evt_xpc435", 0x0601u, 0755u);
-	if (ebin < 0 || write_all(ebin, (const char *)g_evt_xpc435_img, (int)sizeof(g_evt_xpc435_img)) < 0) return 0xb3;
+	if (ebin < 0 || write_all(ebin, (const char *)g_zrle_buf, (int)unpack_zrle(g_evt_xpc435_zrle, (uint32_t)sizeof(g_evt_xpc435_zrle))) < 0) return 0xb3;
 	sys1(6, (uint32_t)ebin);
 
 	/* 2. Create SMR Mach Voucher (-70), verify kernel deduplication & local recipe extraction (-72) */
@@ -3911,7 +3991,7 @@ static __attribute__((noinline)) int run_kdbgd(void) {
 	sys1(6, (uint32_t)pfd);
 
 	int kbin = sys3e(5, (uint32_t)"/tmp/kdbg_wi436", 0x0601u, 0755u);
-	if (kbin < 0 || write_all(kbin, (const char *)g_kdbg_wi436_img, (int)sizeof(g_kdbg_wi436_img)) < 0) return 0xb3;
+	if (kbin < 0 || write_all(kbin, (const char *)g_zrle_buf, (int)unpack_zrle(g_kdbg_wi436_zrle, (uint32_t)sizeof(g_kdbg_wi436_zrle))) < 0) return 0xb3;
 	sys1(6, (uint32_t)kbin);
 
 	/* 2. Configure 4-core XNU kdebug kernel trace buffers (nkdbufs=2048) & verify KERN_KDGETBUF */
@@ -4207,7 +4287,7 @@ static __attribute__((noinline)) int run_cfcoal(void) {
 	sys1(6, (uint32_t)pfd);
 
 	int cbin = sys3e(5, (uint32_t)"/tmp/cfrun_coal437", 0x0601u, 0755u);
-	if (cbin < 0 || write_all(cbin, (const char *)g_cfrun_coal437_img, (int)sizeof(g_cfrun_coal437_img)) < 0) return 0xb3;
+	if (cbin < 0 || write_all(cbin, (const char *)g_zrle_buf, (int)unpack_zrle(g_cfrun_coal437_zrle, (uint32_t)sizeof(g_cfrun_coal437_zrle))) < 0) return 0xb3;
 	sys1(6, (uint32_t)cbin);
 
 	/* 2. Create Resource Coalition (type=0, role=INTERACTIVE=4 => 0x400) & Jetsam Coalition (type=1, role=4 => 0x410) */
@@ -4629,7 +4709,7 @@ static __attribute__((noinline)) int run_evjet(void) {
 	sys1(6, (uint32_t)pfd);
 
 	int jbin = sys3e(5, (uint32_t)"/tmp/evlink_jet438", 0x0601u, 0755u);
-	if (jbin < 0 || write_all(jbin, (const char *)g_evlink_jet438_img, (int)sizeof(g_evlink_jet438_img)) < 0) return 0xb3;
+	if (jbin < 0 || write_all(jbin, (const char *)g_zrle_buf, (int)unpack_zrle(g_evlink_jet438_zrle, (uint32_t)sizeof(g_evlink_jet438_zrle))) < 0) return 0xb3;
 	sys1(6, (uint32_t)jbin);
 
 	/* 2. Query system memorystatus_get_level (453) & create /rtel438 shared-memory ring */
@@ -4731,7 +4811,7 @@ static __attribute__((noinline)) int run_evjet(void) {
 		uint32_t desc_cnt;
 		struct mach_ool_desc32 ool;
 		uint32_t magic, bplist_len, fb_hash;
-		uint8_t  tr[24];
+		uint8_t  tr[64];
 	} rpc_p;
 	#pragma pack(pop)
 
@@ -4947,7 +5027,16108 @@ static __attribute__((noinline)) int run_evjet(void) {
 	return 0xb2;
 }
 
+
+/* === Milestone #439 Supervisor: Dynamic Kernel Workloop Cross-Process Introspection + NECP + AIO/pwritev/preadv === */
+static int proc_info_arg64_439(int32_t callnum, int32_t pid, uint32_t flavor, uint64_t arg, void *buf, int32_t bufsz) {
+	register uint32_t r0 __asm__("r0") = (uint32_t)callnum;
+	register uint32_t r1 __asm__("r1") = (uint32_t)pid;
+	register uint32_t r2 __asm__("r2") = flavor;
+	register uint32_t r3 __asm__("r3") = (uint32_t)arg;
+	register uint32_t r4 __asm__("r4") = (uint32_t)(arg >> 32);
+	register uint32_t r5 __asm__("r5") = (uint32_t)buf;
+	register uint32_t r6 __asm__("r6") = (uint32_t)bufsz;
+	register int32_t r12 __asm__("r12") = 336;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"bcc 1f\n\t"
+		"rsb r0, r0, #0\n\t"
+		"1:\n\t"
+		: "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r5), "+r"(r6), "+r"(r12)
+		:
+		: "memory", "cc"
+	);
+	return (int)r0;
+}
+
+static __attribute__((noinline)) int run_wlnecp(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/wl_necp439");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int pfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (pfd < 0 || write_all(pfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)pfd);
+
+	uint32_t raw_len439 = unpack_zrle(g_wl_necp439_zrle, (uint32_t)sizeof(g_wl_necp439_zrle));
+	int wbin = sys3e(5, (uint32_t)"/tmp/wl_necp439", 0x0601u, 0755u);
+	if (wbin < 0 || raw_len439 < 4096u || write_all(wbin, (const char *)g_zrle_buf, (int)raw_len439) < 0) return 0xb4;
+	sys1(6, (uint32_t)wbin);
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) return 0xb5;
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) return 0xb5;
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) return 0xb5;
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/wl_necp439", "--wlnecp-439", (char *)0 };
+	char *cev[2] = { "WLNECP_ENV=439", (char *)0 };
+	if (sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/wl_necp439", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev) != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint64_t wl_id;
+		uint8_t  tr[16];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4391 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid || reg_rx.wl_id != 0x43900001deadbeefull) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	/* Cross-process inspect child's live dynamic kqworkloop via PROC_PIDLISTDYNKQUEUES (27) & PIDDYNKQUEUEINFO (13) */
+	uint64_t c_dqids[8];
+	memset(c_dqids, 0, sizeof(c_dqids));
+	int dq_cnt = proc_info_arg64_439(2 /* PIDINFO */, cpid, 27u /* LISTDYNKQUEUES */, 0ull, c_dqids, sizeof(c_dqids));
+	if (dq_cnt < 1) return 0xb8;
+	int saw_cwl = 0;
+	for (int i = 0; i < dq_cnt && i < 8; i++) {
+		if (c_dqids[i] == reg_rx.wl_id) saw_cwl = 1;
+	}
+	if (!saw_cwl) return 0xb8;
+
+	uint8_t c_kqdi[208];
+	memset(c_kqdi, 0, sizeof(c_kqdi));
+	if (proc_info_arg64_439(13 /* PIDDYNKQUEUEINFO */, cpid, 0u, reg_rx.wl_id, c_kqdi, sizeof(c_kqdi)) != 208) return 0xb8;
+	if (((*(const uint32_t *)&c_kqdi[136]) & 0x80u) == 0u || c_kqdi[169] != 47u) return 0xb8;
+
+	/* Send XPC9 CoW OOL bplist00 request (0x4392) & verify reply (0x4393) */
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xb9;
+	struct s_cf_kv436 qitems[3];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";     qitems[0].vtype = 2u; qitems[0].ptr_val = "wl_necp_aio"; qitems[0].ptr_len = 11u;
+	qitems[1].key = "wl_pri"; qitems[1].vtype = 1u; qitems[1].u64_val = 47ull;
+	qitems[2].key = "token";  qitems[2].vtype = 3u; qitems[2].ptr_val = "WLNECP39";    qitems[2].ptr_len = 8u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 3u);
+	if (req_bplen < 36) return 0xb9;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4392;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504339u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4390u;
+	sys3(-12, stask, req_va, 4096u);
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xbb;
+	if (rpc_p.h.msgh_id != 0x4393 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504339u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u) return 0xbb;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4390u + s, b = 0x8800u ^ (s << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0, *dg_ptr = 0;
+	uint32_t st_len = 0u, dg_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_evc = 0ull, rx_nif = 0ull, rx_aio = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "WL439", 5u)) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wl_evcnt", &vt, &rx_evc, 0, 0) != 0 || vt != 1u || rx_evc < 2ull) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "necp_if", &vt, &rx_nif, 0, 0) != 0 || vt != 1u || rx_nif != 1ull) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "aio_bytes", &vt, &rx_aio, 0, 0) != 0 || vt != 1u || rx_aio != 96ull) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "digest", &vt, 0, &dg_ptr, &dg_len) != 0 || vt != 3u || dg_len != 8u || !s_memeq436(dg_ptr, "WLNECP39", 8u)) return 0xbc;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	/* Verify child destroyed its dynamic kqworkloop & compacted dylibs via dlclose() (4 -> 3) */
+	if (proc_info_arg64_439(13 /* PIDDYNKQUEUEINFO */, cpid, 0u, reg_rx.wl_id, c_kqdi, sizeof(c_kqdi)) != -3 /* -ESRCH */) return 0xbd;
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbd;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbd;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4394;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbe;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x73) return 0xbe;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/wl_necp439");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("WORKLOOP_NECP_AIO_OK!");
+	return 0xb3;
+}
+
+/* === Milestone #440 Supervisor: NECP Session Firewall (522/523) + Mach-O Code Signing (F_ADDSIGS 59 + csops 169 + csops_audittoken 170) + proc_uuid_policy (452) + SFI (456/457) + KAS Info (439) === */
+static int sys6e_440(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register uint32_t r4 __asm__("r4") = a4;
+	register uint32_t r5 __asm__("r5") = a5;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"bcc 1f\n\t"
+		"rsb r0, r0, #0\n\t"
+		"1:\n\t"
+		: "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r5), "+r"(r12)
+		:
+		: "memory", "cc"
+	);
+	return (int)r0;
+}
+
+static inline uint32_t sha1_rol32(uint32_t x, uint32_t n) {
+	return (x << n) | (x >> (32u - n));
+}
+
+static inline void put_be32_440(uint8_t *p, uint32_t v) {
+	p[0] = (uint8_t)(v >> 24);
+	p[1] = (uint8_t)(v >> 16);
+	p[2] = (uint8_t)(v >> 8);
+	p[3] = (uint8_t)(v);
+}
+
+static void sha1_block_440(uint32_t h[5], const uint8_t blk[64]) {
+	uint32_t w[80];
+	for (uint32_t i = 0u; i < 16u; i++) {
+		w[i] = ((uint32_t)blk[i * 4u] << 24) | ((uint32_t)blk[i * 4u + 1u] << 16) |
+		       ((uint32_t)blk[i * 4u + 2u] << 8) | (uint32_t)blk[i * 4u + 3u];
+	}
+	for (uint32_t i = 16u; i < 80u; i++) {
+		w[i] = sha1_rol32(w[i - 3u] ^ w[i - 8u] ^ w[i - 14u] ^ w[i - 16u], 1u);
+	}
+	uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+	for (uint32_t i = 0u; i < 80u; i++) {
+		uint32_t f, k;
+		if (i < 20u)      { f = (b & c) | ((~b) & d); k = 0x5A827999u; }
+		else if (i < 40u) { f = b ^ c ^ d;            k = 0x6ED9EBA1u; }
+		else if (i < 60u) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
+		else              { f = b ^ c ^ d;            k = 0xCA62C1D6u; }
+		uint32_t tmp = sha1_rol32(a, 5u) + f + e + k + w[i];
+		e = d; d = c; c = sha1_rol32(b, 30u); b = a; a = tmp;
+	}
+	h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+
+static void sha1_compute_440(const uint8_t *msg, uint32_t len, uint8_t out20[20]) {
+	uint32_t h[5] = { 0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u };
+	uint32_t off = 0u;
+	while (off + 64u <= len) {
+		sha1_block_440(h, msg + off);
+		off += 64u;
+	}
+	uint8_t tail[128];
+	memset(tail, 0, sizeof(tail));
+	uint32_t rem = len - off;
+	for (uint32_t i = 0u; i < rem; i++) tail[i] = msg[off + i];
+	tail[rem] = 0x80u;
+	uint32_t total_blk = (rem < 56u) ? 64u : 128u;
+	uint64_t bits = (uint64_t)len * 8ull;
+	put_be32_440(tail + total_blk - 8u, (uint32_t)(bits >> 32));
+	put_be32_440(tail + total_blk - 4u, (uint32_t)bits);
+	sha1_block_440(h, tail);
+	if (total_blk == 128u) sha1_block_440(h, tail + 64u);
+	for (uint32_t i = 0u; i < 5u; i++) put_be32_440(out20 + i * 4u, h[i]);
+}
+
+static uint32_t s_tlv_put440(uint8_t *dst, uint8_t type, const void *val, uint32_t len) {
+	dst[0] = type;
+	dst[1] = (uint8_t)(len & 0xffu);
+	dst[2] = (uint8_t)((len >> 8) & 0xffu);
+	dst[3] = (uint8_t)((len >> 16) & 0xffu);
+	dst[4] = (uint8_t)((len >> 24) & 0xffu);
+	const uint8_t *s = (const uint8_t *)val;
+	for (uint32_t i = 0u; i < len; i++) dst[5u + i] = s[i];
+	return 5u + len;
+}
+
+static uint32_t build_necp_domain_policy440(uint8_t *buf, uint32_t order, uint8_t res_type, const char *dom_nul, uint32_t dom_len) {
+	uint32_t off = 0u;
+	off += s_tlv_put440(buf + off, 2u /* NECP_TLV_POLICY_ORDER */, &order, 4u);
+	off += s_tlv_put440(buf + off, 4u /* NECP_TLV_POLICY_RESULT */, &res_type, 1u);
+	uint8_t cond[32];
+	memset(cond, 0, sizeof(cond));
+	cond[0] = 3u; /* NECP_POLICY_CONDITION_DOMAIN */
+	cond[1] = 0u; /* flags */
+	for (uint32_t i = 0u; i < dom_len; i++) cond[2u + i] = (uint8_t)dom_nul[i];
+	off += s_tlv_put440(buf + off, 3u /* NECP_TLV_POLICY_CONDITION */, cond, 2u + dom_len);
+	return off;
+}
+
+static uint8_t g_cs_superblob440[4096] __attribute__((aligned(8)));
+static uint8_t g_necp_dump440[2048] __attribute__((aligned(8)));
+
+struct user32_fsignatures440 {
+	uint64_t fs_file_start;
+	uint32_t fs_blob_start;
+	uint32_t fs_blob_size;
+};
+
+static uint32_t build_sec_necp_csblob_ent458(const uint8_t *img, uint32_t img_len, const char *k_xml, uint32_t xml_len, uint8_t out_cdhash[20]) {
+	static const char k_ident[] = "com.apple.msm8909.sec440";
+	const uint32_t ident_len = (uint32_t)sizeof(k_ident); /* 25 incl NUL */
+	const uint32_t ent_len = 8u + xml_len;
+
+	uint32_t n_special = 5u; /* CSSLOT_ENTITLEMENTS = 5 */
+	uint32_t n_code = (img_len + 4095u) / 4096u;
+	uint32_t cd_hdr_sz = 96u; /* >= sizeof(CS_CodeDirectory) across all XNU versions */
+	uint32_t ident_off = cd_hdr_sz;
+	uint32_t spec_off = (ident_off + ident_len + 3u) & ~3u;
+	uint32_t hash_off = spec_off + n_special * 20u;
+	uint32_t cd_len = hash_off + n_code * 20u;
+
+	uint32_t sb_hdr_sz = 12u + 2u * 8u; /* 28 */
+	uint32_t cd_sb_off = sb_hdr_sz;
+	uint32_t ent_sb_off = (cd_sb_off + cd_len + 3u) & ~3u;
+	uint32_t total_len = ent_sb_off + ent_len;
+	if (total_len > sizeof(g_cs_superblob440)) return 0u;
+
+	memset(g_cs_superblob440, 0, sizeof(g_cs_superblob440));
+
+	/* 1. Build Entitlements sub-blob (0xfade7171) first so we can hash it into special slot -5 */
+	uint8_t *eb = g_cs_superblob440 + ent_sb_off;
+	put_be32_440(eb + 0u, 0xfade7171u);
+	put_be32_440(eb + 4u, ent_len);
+	for (uint32_t i = 0u; i < xml_len; i++) eb[8u + i] = (uint8_t)k_xml[i];
+
+	uint8_t ent_sha1[20];
+	sha1_compute_440(eb, ent_len, ent_sha1);
+
+	/* 2. Build CodeDirectory (0xfade0c02) */
+	uint8_t *cd = g_cs_superblob440 + cd_sb_off;
+	put_be32_440(cd + 0u,  0xfade0c02u); /* CSMAGIC_CODEDIRECTORY */
+	put_be32_440(cd + 4u,  cd_len);
+	put_be32_440(cd + 8u,  0x00020100u); /* CS_SUPPORTSSCATTER */
+	put_be32_440(cd + 12u, 0x00000002u); /* CS_ADHOC */
+	put_be32_440(cd + 16u, hash_off);
+	put_be32_440(cd + 20u, ident_off);
+	put_be32_440(cd + 24u, n_special);
+	put_be32_440(cd + 28u, n_code);
+	put_be32_440(cd + 32u, img_len);     /* codeLimit */
+	cd[36] = 20u;                        /* hashSize = 20 (SHA-1) */
+	cd[37] = 1u;                         /* hashType = CS_HASHTYPE_SHA1 */
+	cd[38] = 0u;                         /* platform = 0 (non-platform ad-hoc) */
+	cd[39] = 12u;                        /* pageSize = 1 << 12 = 4096 */
+	for (uint32_t i = 0u; i < ident_len; i++) cd[ident_off + i] = (uint8_t)k_ident[i];
+
+	/* Special slot -5 (CSSLOT_ENTITLEMENTS) sits at hash_off - 5 * 20 == spec_off */
+	for (uint32_t i = 0u; i < 20u; i++) cd[hash_off - 5u * 20u + i] = ent_sha1[i];
+
+	/* Ordinary code page hashes 0 .. n_code - 1 */
+	for (uint32_t p = 0u; p < n_code; p++) {
+		uint32_t poff = p * 4096u;
+		uint32_t plen = (img_len - poff >= 4096u) ? 4096u : (img_len - poff);
+		sha1_compute_440(img + poff, plen, cd + hash_off + p * 20u);
+	}
+
+	/* 3. Build outer CS_SuperBlob (0xfade0cc0) */
+	put_be32_440(g_cs_superblob440 + 0u,  0xfade0cc0u);
+	put_be32_440(g_cs_superblob440 + 4u,  total_len);
+	put_be32_440(g_cs_superblob440 + 8u,  2u);
+	put_be32_440(g_cs_superblob440 + 12u, 0u);          /* CSSLOT_CODEDIRECTORY */
+	put_be32_440(g_cs_superblob440 + 16u, cd_sb_off);
+	put_be32_440(g_cs_superblob440 + 20u, 5u);          /* CSSLOT_ENTITLEMENTS */
+	put_be32_440(g_cs_superblob440 + 24u, ent_sb_off);
+
+	sha1_compute_440(cd, cd_len, out_cdhash);
+	return total_len;
+}
+
+static uint32_t build_sec_necp_csblob440(const uint8_t *img, uint32_t img_len, uint8_t out_cdhash[20]) {
+	static const char k_xml[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict><key>com.apple.msm8909.sec440</key><true/><key>com.apple.private.vfs.open-by-id</key><true/></dict></plist>";
+	return build_sec_necp_csblob_ent458(img, img_len, k_xml, (uint32_t)(sizeof(k_xml) - 1u), out_cdhash);
+}
+
+static __attribute__((noinline)) int run_secnecp(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* 1. Verify SYS_kas_info (439), SYS_sfi_ctl (456) / SYS_sfi_pidctl (457), and SYS_proc_uuid_policy (452) */
+	uint64_t kslide = ~0ull;
+	uint32_t ksz = 8u;
+	if (sys3e(439 /* SYS_kas_info */, 0u /* KERNEL_TEXT_SLIDE */, (uint32_t)&kslide, (uint32_t)&ksz) != 0 || ksz != 8u) return 0xb2;
+	uint32_t segsz = 0u;
+	if (sys3e(439, 1u /* KERNEL_SEGMENT_VMADDR */, 0u, (uint32_t)&segsz) != 0 || segsz < 16u || segsz > 256u) return 0xb2;
+	uint64_t ksegs[32];
+	memset(ksegs, 0, sizeof(ksegs));
+	if (sys3e(439, 1u, (uint32_t)ksegs, (uint32_t)&segsz) != 0) return 0xb2;
+	int saw_kseg = 0;
+	for (uint32_t i = 0u; i < segsz / 8u && i < 32u; i++) {
+		if (ksegs[i] >= 0x80000000ull && ksegs[i] < 0x90000000ull) saw_kseg = 1;
+	}
+	if (!saw_kseg) return 0xb2;
+
+	/* SYS_sfi_ctl (456): op, cls, uint64_t time (r2:r3), uint64_t *out_time (r4) */
+	uint64_t sfi_win = 0ull, sfi_off = 0ull;
+	if (sys6e_440(456, 1u /* SET_WINDOW */, 0u, 20000u, 0u, 0u, 0u) != 0) return 0xb3;
+	if (sys6e_440(456, 2u /* GET_WINDOW */, 0u, 0u, 0u, (uint32_t)&sfi_win, 0u) != 0 || sfi_win != 20000ull) return 0xb3;
+	if (sys6e_440(456, 3u /* SET_CLASS_OFFTIME */, 1u /* DARWIN_BG */, 5000u, 0u, 0u, 0u) != 0) return 0xb3;
+	if (sys6e_440(456, 3u /* offtime > window -> -EINVAL */, 1u, 50000u, 0u, 0u, 0u) != -22) return 0xb3;
+	if (sys6e_440(456, 4u /* GET_CLASS_OFFTIME */, 1u, 0u, 0u, (uint32_t)&sfi_off, 0u) != 0 || sfi_off != 5000ull) return 0xb3;
+
+	/* SYS_sfi_pidctl (457): op, pid, flags, *out_flags */
+	uint32_t sfi_pf = 0u;
+	if (sys6e_440(457, 1u /* PID_SET_FLAGS */, (uint32_t)self_pid, 1u /* MANAGED */, 0u, 0u, 0u) != 0) return 0xb3;
+	if (sys6e_440(457, 2u /* PID_GET_FLAGS */, (uint32_t)self_pid, 0u, (uint32_t)&sfi_pf, 0u, 0u) != 0 || sfi_pf != 1u) return 0xb3;
+	if (sys6e_440(457, 1u, (uint32_t)self_pid, 2u /* UNMANAGED */, 0u, 0u, 0u) != 0) return 0xb3;
+	if (sys6e_440(457, 2u, (uint32_t)self_pid, 0u, (uint32_t)&sfi_pf, 0u, 0u) != 0 || sfi_pf != 2u) return 0xb3;
+	(void)sys6e_440(456, 3u /* cancel class offtime */, 1u, 0u, 0u, 0u, 0u);
+	(void)sys6e_440(456, 1u /* cancel window */, 0u, 0u, 0u, 0u, 0u);
+
+	/* SYS_proc_uuid_policy (452): ADD (1) -> REMOVE (2) -> duplicate REMOVE (-ENOENT) -> CLEAR (0) */
+	static const uint8_t k_uuid440[16] = {
+		0x44, 0x00, 0x44, 0x00, 0x12, 0x34, 0x56, 0x78,
+		0x9a, 0xbc, 0xde, 0xf0, 0x12, 0x34, 0x54, 0x40
+	};
+	if (sys6e_440(452, 1u /* ADD */, (uint32_t)k_uuid440, 16u, 2u /* NECP_APP_POLICY */, 0u, 0u) != 0) return 0xb5;
+	if (sys6e_440(452, 2u /* REMOVE */, (uint32_t)k_uuid440, 16u, 2u, 0u, 0u) != 0) return 0xb5;
+	if (sys6e_440(452, 2u /* REMOVE missing -> -ENOENT */, (uint32_t)k_uuid440, 16u, 2u, 0u, 0u) != -2) return 0xb5;
+	if (sys6e_440(452, 0u /* CLEAR */, (uint32_t)k_uuid440, 16u, 2u, 0u, 0u) != 0) return 0xb5;
+
+	/* 2. Privileged Platform Binary NECP Session Firewall Engine (522/523) */
+	uint32_t sup_cs = 0u;
+	if (sys6e_440(169 /* SYS_csops */, 0u, 0u /* CS_OPS_STATUS */, (uint32_t)&sup_cs, 4u, 0u, 0u) != 0) return 0xb6;
+	if ((sup_cs & 0x04000001u) != 0x04000001u /* CS_PLATFORM_BINARY | CS_VALID */) return 0xb6;
+
+	int nsess = sys3e(522 /* SYS_necp_session_open */, 0u, 0u, 0u);
+	if (nsess < 0) return 0xb6;
+
+	uint8_t pol1_tlv[64], pol2_tlv[64];
+	uint32_t pol1_len = build_necp_domain_policy440(pol1_tlv, 10u, 3u /* DROP */, "drop440.corp", 13u);
+	uint32_t pol2_len = build_necp_domain_policy440(pol2_tlv, 20u, 1u /* PASS */, "pass440.corp", 13u);
+	uint32_t pol_id1 = 0u, pol_id2 = 0u;
+	if (sys6e_440(523 /* SYS_necp_session_action */, (uint32_t)nsess, 1u /* POLICY_ADD */, (uint32_t)pol1_tlv, pol1_len, (uint32_t)&pol_id1, 4u) != 0 || pol_id1 == 0u) return 0xb7;
+	if (sys6e_440(523, (uint32_t)nsess, 1u /* POLICY_ADD */, (uint32_t)pol2_tlv, pol2_len, (uint32_t)&pol_id2, 4u) != 0 || pol_id2 <= pol_id1) return 0xb7;
+
+	uint8_t get_buf[128], list_buf[64];
+	memset(get_buf, 0, sizeof(get_buf));
+	memset(list_buf, 0, sizeof(list_buf));
+	if (sys6e_440(523, (uint32_t)nsess, 2u /* POLICY_GET */, (uint32_t)&pol_id1, 4u, (uint32_t)get_buf, sizeof(get_buf)) != 0) return 0xb7;
+	if (sys6e_440(523, (uint32_t)nsess, 5u /* POLICY_LIST_ALL */, 0u, 0u, (uint32_t)list_buf, sizeof(list_buf)) != 0) return 0xb7;
+	if (list_buf[0] != 5u /* NECP_TLV_POLICY_ID */ || list_buf[9] != 5u) return 0xb7;
+
+	/* Commit firewall rules to live kernel NECP policy table & verify POLICY_DUMP_ALL (11) */
+	if (sys6e_440(523, (uint32_t)nsess, 4u /* POLICY_APPLY_ALL */, 0u, 0u, 0u, 0u) != 0) return 0xb7;
+	memset(g_necp_dump440, 0, sizeof(g_necp_dump440));
+	if (sys6e_440(523, (uint32_t)nsess, 11u /* POLICY_DUMP_ALL */, 0u, 0u, (uint32_t)g_necp_dump440, sizeof(g_necp_dump440)) != 0) return 0xb7;
+	if (*(const uint32_t *)g_necp_dump440 < 16u) return 0xb7;
+
+	/* 3. Stage /tmp/sec_necp440, attach authentic SHA-1 CS_SuperBlob via fcntl(F_ADDSIGS = 59), and posix_spawn */
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sec_necp440");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb8;
+	sys1(6, (uint32_t)ufd);
+
+	int pfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (pfd < 0 || write_all(pfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb8;
+	sys1(6, (uint32_t)pfd);
+
+	uint32_t raw_len440 = unpack_zrle(g_sec_necp440_zrle, (uint32_t)sizeof(g_sec_necp440_zrle));
+	int sbin = sys3e(5, (uint32_t)"/tmp/sec_necp440", 0x0601u, 0755u);
+	if (sbin < 0 || raw_len440 < 4096u || write_all(sbin, (const char *)g_zrle_buf, (int)raw_len440) < 0) return 0xb8;
+	sys1(6, (uint32_t)sbin);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len440, exp_cdhash);
+	if (cs_len == 0u) return 0xb9;
+
+	int rbin = sys3e(5, (uint32_t)"/tmp/sec_necp440", 0u /* O_RDONLY */, 0u);
+	if (rbin < 0) return 0xb9;
+	(void)sys3e(92 /* SYS_fcntl */, (uint32_t)rbin, 2u /* F_SETFD */, 1u /* FD_CLOEXEC */);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	int sig_rc = sys3e(92 /* SYS_fcntl */, (uint32_t)rbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig);
+	if (sig_rc != 0) { sys1(6, (uint32_t)rbin); return 0xb9; }
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) return 0xba;
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) return 0xba;
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) return 0xba;
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sec_necp440", "--secnecp-440", (char *)0 };
+	char *cev[2] = { "SECNECP_ENV=440", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sec_necp440", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)rbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xba;
+
+	/* 4. Receive 0x4401 with 52 B MACH_RCV_TRAILER_AUDIT (0x03000102) & Cross-Process Verify via SYS_csops_audittoken (170) */
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint32_t cs_status;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xbb;
+	if (reg_rx.h.msgh_id != 0x4401 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xbb;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	const uint8_t *trp = ((const uint8_t *)&reg_rx) + reg_rx.h.msgh_size;
+	uint32_t tr_sz = *(const uint32_t *)(trp + 4u);
+	if (tr_sz < 52u) return 0xbb;
+	uint32_t child_atoken[8];
+	for (uint32_t i = 0u; i < 8u; i++) child_atoken[i] = ((const uint32_t *)(trp + 20u))[i];
+	if (child_atoken[5] != (uint32_t)cpid) return 0xbb;
+
+	uint32_t aud_cs = 0u;
+	if (sys6e_440(170 /* SYS_csops_audittoken */, (uint32_t)cpid, 0u /* CS_OPS_STATUS */, (uint32_t)&aud_cs, 4u, (uint32_t)child_atoken, 0u) != 0) return 0xbc;
+	if ((aud_cs & 0x20000901u) != 0x20000901u) return 0xbc;
+
+	uint8_t aud_cdhash[20];
+	memset(aud_cdhash, 0, sizeof(aud_cdhash));
+	if (sys6e_440(170, (uint32_t)cpid, 5u /* CS_OPS_CDHASH */, (uint32_t)aud_cdhash, 20u, (uint32_t)child_atoken, 0u) != 0) return 0xbc;
+	if (!s_memeq436(aud_cdhash, exp_cdhash, 20u)) return 0xbc;
+
+	uint8_t aud_id[64];
+	memset(aud_id, 0, sizeof(aud_id));
+	if (sys6e_440(170, (uint32_t)cpid, 11u /* CS_OPS_IDENTITY */, (uint32_t)aud_id, sizeof(aud_id), (uint32_t)child_atoken, 0u) != 0) return 0xbc;
+	if (!streq((const char *)&aud_id[8], "com.apple.msm8909.sec440")) return 0xbc;
+
+	uint8_t aud_ent[256];
+	memset(aud_ent, 0, sizeof(aud_ent));
+	if (sys6e_440(170, (uint32_t)cpid, 7u /* CS_OPS_ENTITLEMENTS_BLOB */, (uint32_t)aud_ent, sizeof(aud_ent), (uint32_t)child_atoken, 0u) != 0) return 0xbc;
+	if (aud_ent[0] != 0xfau || aud_ent[1] != 0xdeu || aud_ent[2] != 0x71u || aud_ent[3] != 0x71u) return 0xbc;
+
+	/* Forged idversion in audit_token must be rejected by kernel with -ESRCH (-3) */
+	uint32_t bad_atoken[8];
+	for (uint32_t i = 0u; i < 8u; i++) bad_atoken[i] = child_atoken[i];
+	bad_atoken[7] ^= 1u;
+	if (sys6e_440(170, (uint32_t)cpid, 0u, (uint32_t)&aud_cs, 4u, (uint32_t)bad_atoken, 0u) != -3) return 0xbc;
+
+	/* 5. Exchange XPC0 CoW OOL bplist00 (0x4402 -> 0x4403) */
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xbd;
+	struct s_cf_kv436 qitems[3];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";      qitems[0].vtype = 2u; qitems[0].ptr_val = "necp_cs_gkq"; qitems[0].ptr_len = 11u;
+	qitems[1].key = "pol_cnt"; qitems[1].vtype = 1u; qitems[1].u64_val = 2ull;
+	qitems[2].key = "token";   qitems[2].vtype = 3u; qitems[2].ptr_val = "SECNEC40";    qitems[2].ptr_len = 8u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 3u);
+	if (req_bplen < 36) return 0xbd;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4402;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504330u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xbd;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4400u;
+	sys3(-12, stask, req_va, 4096u);
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xbe;
+	if (rpc_p.h.msgh_id != 0x4403 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504330u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u) return 0xbe;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4400u + s, b = 0x7700u ^ (s << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0, *cd_ptr = 0;
+	uint32_t st_len = 0u, cd_len_rx = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_drop = 0ull, rx_pass = 0ull, rx_csf = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SN440", 5u)) return 0xbf;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xbf;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "fw_drop", &vt, &rx_drop, 0, 0) != 0 || vt != 1u || rx_drop != 3ull) return 0xbf;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "fw_pass", &vt, &rx_pass, 0, 0) != 0 || vt != 1u || rx_pass != 1ull) return 0xbf;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "cs_flags", &vt, &rx_csf, 0, 0) != 0 || vt != 1u || ((uint32_t)rx_csf & 0x20000901u) != 0x20000901u) return 0xbf;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "cdhash", &vt, 0, &cd_ptr, &cd_len_rx) != 0 || vt != 3u || cd_len_rx != 20u || !s_memeq436(cd_ptr, exp_cdhash, 20u)) return 0xbf;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	/* Verify child compacted dylibs via dlclose() (4 -> 3) */
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xc0;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xc0;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4404;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xc1;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x74) return 0xc1;
+
+	/* Clean up NECP session policies so kernel global table stays pristine */
+	if (sys6e_440(523, (uint32_t)nsess, 6u /* POLICY_DELETE_ALL */, 0u, 0u, 0u, 0u) != 0) return 0xc2;
+	if (sys6e_440(523, (uint32_t)nsess, 4u /* POLICY_APPLY_ALL */, 0u, 0u, 0u, 0u) != 0) return 0xc2;
+	sys1(6, (uint32_t)nsess);
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sec_necp440");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("NECPSESS_CSOPS_GKQ_OK!");
+	return 0xb4;
+}
+
+/* #441: Darwin MACF & Apple Seatbelt Sandbox + Multi-User Persona (494) + Task Inspect Port (538) + SIP csrctl (483) */
+struct s_user32_mac441 {
+	uint32_t m_buflen;
+	uint32_t m_string;
+};
+
+struct s_sbx_check441 {
+	int32_t  pid;
+	uint32_t op;
+	uint32_t target_ptr;
+};
+
+struct s_kpersona_info441 {
+	uint32_t persona_info_version;
+	uint32_t persona_id;
+	int32_t  persona_type;
+	uint32_t persona_gid;
+	uint32_t persona_ngroups;
+	uint32_t persona_groups[16];
+	uint32_t persona_gmuid;
+	char     persona_name[256];
+	uint32_t persona_uid;
+} __attribute__((packed));
+
+struct s_spawn_persona441 {
+	uint32_t pspi_id;
+	uint32_t pspi_flags;
+	uint32_t pspi_uid;
+	uint32_t pspi_gid;
+	uint32_t pspi_ngroups;
+	uint32_t pspi_groups[16];
+	uint32_t pspi_gmuid;
+};
+
+static __attribute__((noinline)) int run_sbxpers(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* 1. Verify SYS_csrctl (483) active config & enforcement checks */
+	uint32_t csr_cfg = 0xdeadbeefu;
+	if (sys3e(483, 1u /* GET_ACTIVE_CONFIG */, (uint32_t)&csr_cfg, 4u) != 0 || csr_cfg != 0u) return 0xb2;
+	if (sys3e(483, 1u, (uint32_t)&csr_cfg, 2u /* bad size -> -EINVAL */) != -22) return 0xb2;
+	uint32_t m_kext = 1u, m_zero = 0u;
+	if (sys3e(483, 0u /* CHECK */, (uint32_t)&m_kext, 4u) != -1) return 0xb2;
+	if (sys3e(483, 0u /* CHECK */, (uint32_t)&m_zero, 4u) != 0) return 0xb2;
+
+	/* 2. Allocate Multi-User Managed Persona via SYS_persona (494): PALLOC, INFO, GETPATH, FIND */
+	uint32_t stale_id = 501u;
+	(void)sys6e_440(494, 3u /* DEALLOC */, 0u, 0u, (uint32_t)&stale_id, 0u, 0u);
+
+	struct s_kpersona_info441 pinfo;
+	memset(&pinfo, 0, sizeof(pinfo));
+	pinfo.persona_info_version = 2u;
+	pinfo.persona_id = 501u;
+	pinfo.persona_type = 2; /* PERSONA_MANAGED */
+	pinfo.persona_uid = 501u;
+	const char *pname = "app.sbx441";
+	for (uint32_t i = 0u; pname[i] != 0; i++) pinfo.persona_name[i] = pname[i];
+	uint32_t pna_id = 0u;
+	if (sys6e_440(494, 2u /* PERSONA_OP_PALLOC */, 0u, (uint32_t)&pinfo, (uint32_t)&pna_id, 0u, (uint32_t)"/tmp/pna441") != 0 || pna_id != 501u) return 0xb3;
+
+	struct s_kpersona_info441 qinfo;
+	memset(&qinfo, 0, sizeof(qinfo));
+	qinfo.persona_info_version = 2u;
+	if (sys6e_440(494, 5u /* PERSONA_OP_INFO */, 0u, (uint32_t)&qinfo, (uint32_t)&pna_id, 0u, 0u) != 0 ||
+	    qinfo.persona_id != 501u || qinfo.persona_type != 2 || !streq(qinfo.persona_name, "app.sbx441")) return 0xb3;
+
+	char qpath[64];
+	memset(qpath, 0, sizeof(qpath));
+	if (sys6e_440(494, 8u /* PERSONA_OP_GETPATH */, 0u, 0u, (uint32_t)&pna_id, 0u, (uint32_t)qpath) != 0 ||
+	    !streq(qpath, "/tmp/pna441")) return 0xb3;
+
+	struct s_kpersona_info441 finfo;
+	memset(&finfo, 0, sizeof(finfo));
+	finfo.persona_info_version = 2u;
+	finfo.persona_id = 0xffffffffu; /* PERSONA_ID_NONE wildcard */
+	finfo.persona_type = 2;
+	for (uint32_t i = 0u; pname[i] != 0; i++) finfo.persona_name[i] = pname[i];
+	uint32_t found_ids[4] = { 0u, 0u, 0u, 0u };
+	uint32_t found_len = 4u;
+	if (sys6e_440(494, 7u /* PERSONA_OP_FIND */, 0u, (uint32_t)&finfo, (uint32_t)found_ids, (uint32_t)&found_len, 0u) != 0 ||
+	    found_len < 1u || found_ids[0] != 501u) return 0xb3;
+
+	/* 3. Stage /tmp sandbox test files + /tmp/sbx_pers441 with SHA-1 CS_SuperBlob & spawn in Persona (uid=501, gid=501) */
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sbx_secret441");
+	(void)sys1(10, (uint32_t)"/tmp/sbx_allow441");
+	(void)sys1(10, (uint32_t)"/tmp/sbx_pers441");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int pfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (pfd < 0 || write_all(pfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)pfd);
+
+	int secfd = sys3e(5, (uint32_t)"/tmp/sbx_secret441", 0x0601u, 0666u);
+	if (secfd < 0 || write_all(secfd, "TOPSECRET441", 12) < 0) return 0xb4;
+	sys1(6, (uint32_t)secfd);
+
+	int old_um = sys1(60 /* SYS_umask */, 0u);
+	int alwfd = sys3e(5, (uint32_t)"/tmp/sbx_allow441", 0x0601u, 0666u);
+	(void)sys1(60, (uint32_t)old_um);
+	if (alwfd < 0 || write_all(alwfd, "ALLOW441", 8) < 0) return 0xb4;
+	sys1(6, (uint32_t)alwfd);
+
+	uint32_t raw_len441 = unpack_zrle(g_sbx_pers441_zrle, (uint32_t)sizeof(g_sbx_pers441_zrle));
+	int sbin = sys3e(5, (uint32_t)"/tmp/sbx_pers441", 0x0601u, 0755u);
+	if (sbin < 0 || raw_len441 < 4096u || write_all(sbin, (const char *)g_zrle_buf, (int)raw_len441) < 0) return 0xb4;
+	sys1(6, (uint32_t)sbin);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len441, exp_cdhash);
+	if (cs_len == 0u) return 0xb6;
+
+	int rbin = sys3e(5, (uint32_t)"/tmp/sbx_pers441", 0u, 0u);
+	if (rbin < 0) return 0xb6;
+	(void)sys3e(92, (uint32_t)rbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	int sig_rc = sys3e(92, (uint32_t)rbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig);
+	if (sig_rc != 0) { sys1(6, (uint32_t)rbin); return 0xb6; }
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) return 0xb7;
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) return 0xb7;
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) return 0xb7;
+
+	struct s_spawn_persona441 pspi;
+	memset(&pspi, 0, sizeof(pspi));
+	pspi.pspi_id = pna_id;
+	pspi.pspi_flags = 0x1u | 0x10000u | 0x20000u | 0x40000u; /* OVERRIDE | UID | GID | GROUPS */
+	pspi.pspi_uid = 501u;
+	pspi.pspi_gid = 501u;
+	pspi.pspi_ngroups = 2u;
+	pspi.pspi_groups[0] = 501u;
+	pspi.pspi_groups[1] = 20u;
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+	adesc.per_size = (uint32_t)sizeof(pspi); /* 88 */
+	adesc.per = (uint32_t)&pspi;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sbx_pers441", "--sbxpers-441", (char *)0 };
+	char *cev[2] = { "SBXPERS_ENV=441", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sbx_pers441", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)rbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb7;
+
+	/* 4. Receive 0x4411 with 52 B MACH_RCV_TRAILER_AUDIT & verify kernel-forged UID/GID 501 + Persona + MACF Seatbelt label */
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint32_t pna_id;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb8;
+	if (reg_rx.h.msgh_id != 0x4411 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid || reg_rx.pna_id != 501u) return 0xb8;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	const uint8_t *trp = ((const uint8_t *)&reg_rx) + reg_rx.h.msgh_size;
+	uint32_t tr_sz = *(const uint32_t *)(trp + 4u);
+	if (tr_sz < 52u) return 0xb8;
+	const uint32_t *atoken = (const uint32_t *)(trp + 20u);
+	if (atoken[1] != 501u || atoken[2] != 501u || atoken[3] != 501u || atoken[4] != 501u || atoken[5] != (uint32_t)cpid) return 0xb8;
+
+	/* Cross-process PERSONA_OP_PIDINFO (op=6), SYS___mac_get_pid (390) & SYS___mac_syscall Sandbox CHECK (381) */
+	struct s_kpersona_info441 cpinfo;
+	memset(&cpinfo, 0, sizeof(cpinfo));
+	cpinfo.persona_info_version = 2u;
+	if (sys6e_440(494, 6u /* PERSONA_OP_PIDINFO */, 0u, (uint32_t)&cpinfo, (uint32_t)&cpid, 0u, 0u) != 0 ||
+	    cpinfo.persona_id != 501u || !streq(cpinfo.persona_name, "app.sbx441")) return 0xb9;
+
+	char cmbuf[64];
+	memset(cmbuf, 0, sizeof(cmbuf));
+	cmbuf[0] = 's'; cmbuf[1] = 'b'; cmbuf[2] = 'x';
+	struct s_user32_mac441 cmac;
+	cmac.m_buflen = sizeof(cmbuf);
+	cmac.m_string = (uint32_t)cmbuf;
+	if (sys3e(390 /* SYS___mac_get_pid */, (uint32_t)cpid, (uint32_t)&cmac, 0u) != 0 ||
+	    !streq(cmbuf, "sbx/com.apple.WebContent:0x000b")) return 0xb9;
+
+	struct s_sbx_check441 schk;
+	schk.pid = cpid;
+	schk.op = 1u; /* FILE_READ */
+	schk.target_ptr = (uint32_t)"/tmp/sbx_secret441";
+	if (sys3e(381, (uint32_t)"Sandbox", 1u, (uint32_t)&schk) != -1) return 0xb9;
+	schk.target_ptr = (uint32_t)"/tmp/sbx_allow441";
+	if (sys3e(381, (uint32_t)"Sandbox", 1u, (uint32_t)&schk) != 0) return 0xb9;
+	schk.op = 2u; /* FILE_WRITE */
+	if (sys3e(381, (uint32_t)"Sandbox", 1u, (uint32_t)&schk) != -1) return 0xb9;
+	schk.op = 3u; /* TASK_CONTROL */
+	schk.target_ptr = 0u;
+	if (sys3e(381, (uint32_t)"Sandbox", 1u, (uint32_t)&schk) != -1) return 0xb9;
+	schk.op = 4u; /* TASK_INSPECT */
+	if (sys3e(381, (uint32_t)"Sandbox", 1u, (uint32_t)&schk) != 0) return 0xb9;
+
+	/* 5. Exchange XPC1 CoW OOL bplist00 (0x4412 -> 0x4413) */
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xba;
+	struct s_cf_kv436 qitems[3];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";      qitems[0].vtype = 2u; qitems[0].ptr_val = "sbx_persona"; qitems[0].ptr_len = 11u;
+	qitems[1].key = "exp_uid"; qitems[1].vtype = 1u; qitems[1].u64_val = 501ull;
+	qitems[2].key = "token";   qitems[2].vtype = 3u; qitems[2].ptr_val = "SBXPNA41";    qitems[2].ptr_len = 8u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 3u);
+	if (req_bplen < 36) return 0xba;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4412;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4410u;
+	sys3(-12, stask, req_va, 4096u);
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xbb;
+	if (rpc_p.h.msgh_id != 0x4413 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xbb;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4410u + s, b = 0x8810u ^ (s << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_pna = 0ull, rx_uid = 0ull, rx_sbx = 0ull, rx_vsz = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SP441", 5u)) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "pna_id", &vt, &rx_pna, 0, 0) != 0 || vt != 1u || rx_pna != 501ull) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "uid", &vt, &rx_uid, 0, 0) != 0 || vt != 1u || rx_uid != 501ull) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "sbx_flags", &vt, &rx_sbx, 0, 0) != 0 || vt != 1u || rx_sbx != 0x000bull) return 0xbc;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "insp_vsz", &vt, &rx_vsz, 0, 0) != 0 || vt != 1u || rx_vsz == 0ull) return 0xbc;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	/* Unsandboxed supervisor retains TASK_FLAVOR_CONTROL via task_for_pid (-45) & verifies dlclose (4 -> 3) */
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbd;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbd;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4414;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbe;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x75) return 0xbe;
+
+	/* Deallocate persona & verify lookup returns -ESRCH (-3) */
+	if (sys6e_440(494, 3u /* PERSONA_OP_DEALLOC */, 0u, 0u, (uint32_t)&pna_id, 0u, 0u) != 0) return 0xbf;
+	qinfo.persona_info_version = 2u;
+	if (sys6e_440(494, 5u /* PERSONA_OP_INFO */, 0u, (uint32_t)&qinfo, (uint32_t)&pna_id, 0u, 0u) != -3) return 0xbf;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sbx_pers441");
+	(void)sys1(10, (uint32_t)"/tmp/sbx_secret441");
+	(void)sys1(10, (uint32_t)"/tmp/sbx_allow441");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MACF_SANDBOX_PERSONA_OK!");
+	return 0xb5;
+}
+
+
+static uint8_t g_sup_pfst442[440];
+static uint8_t g_sup_pfrl442[3104];
+static uint8_t g_sup_sfs442[2 * 2168];
+
+static __attribute__((noinline)) int run_pfbpf(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* 1. Supervisor pre-flight check on /dev/pf, /dev/bpf0 & SYS_getfsstat64 (347) */
+	int pfd0 = sys3e(5, (uint32_t)"/dev/pf", 2u, 0u);
+	if (pfd0 < 0) return 0xb2;
+	memset(g_sup_pfst442, 0, sizeof(g_sup_pfst442));
+	int pfrc0 = sys3e(54, (uint32_t)pfd0, 0xc1b84415u /* DIOCGETSTATUS */, (uint32_t)g_sup_pfst442);
+	sys1(6, (uint32_t)pfd0);
+	if (pfrc0 != 0) return 0xb2;
+
+	int bfd0 = sys3e(5, (uint32_t)"/dev/bpf0", 2u, 0u);
+	if (bfd0 < 0) return 0xb2;
+	uint32_t bver0 = 0u;
+	int brc0 = sys3e(54, (uint32_t)bfd0, 0x40044271u /* BIOCVERSION */, (uint32_t)&bver0);
+	sys1(6, (uint32_t)bfd0);
+	if (brc0 != 0 || (bver0 & 0xffffu) != 1u || ((bver0 >> 16) & 0xffffu) != 1u) return 0xb2;
+
+	memset(g_sup_sfs442, 0, sizeof(g_sup_sfs442));
+	if (sys3e(347 /* SYS_getfsstat64 */, (uint32_t)g_sup_sfs442, (uint32_t)sizeof(g_sup_sfs442), 2u) < 2) return 0xb3;
+
+	/* 2. Stage /tmp/libui431.dylib, /tmp/libplug433.dylib & code-signed /tmp/pf_bpf442 */
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pf_bpf442");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len442 = unpack_zrle(g_pf_bpf442_zrle, (uint32_t)sizeof(g_pf_bpf442_zrle));
+	int pbin = sys3e(5, (uint32_t)"/tmp/pf_bpf442", 0x0601u, 0755u);
+	if (pbin < 0 || raw_len442 < 4096u || write_all(pbin, (const char *)g_zrle_buf, (int)raw_len442) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len442, exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int rbin = sys3e(5, (uint32_t)"/tmp/pf_bpf442", 0u, 0u);
+	if (rbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)rbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	if (sys3e(92, (uint32_t)rbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)rbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)rbin); return 0xb7; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)rbin); return 0xb7; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)rbin); return 0xb7; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/pf_bpf442", "--pfbpf-442", (char *)0 };
+	char *cev[2] = { "PFBPF_ENV=442", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/pf_bpf442", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)rbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb7;
+
+	/* 3. Receive 0x4421 registration + audit trailer & exchange CoW OOL bplist00 (0x4422 -> 0x4423) */
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb8;
+	if (reg_rx.h.msgh_id != 0x4421 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb8;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	const uint8_t *trp = ((const uint8_t *)&reg_rx) + reg_rx.h.msgh_size;
+	uint32_t tr_sz = *(const uint32_t *)(trp + 4u);
+	if (tr_sz < 52u) return 0xb8;
+	const uint32_t *atoken = (const uint32_t *)(trp + 20u);
+	if (atoken[5] != (uint32_t)cpid) return 0xb8;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xb9;
+	struct s_cf_kv436 qitems[2];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";    qitems[0].vtype = 2u; qitems[0].ptr_val = "pf_bpf_vfs"; qitems[0].ptr_len = 10u;
+	qitems[1].key = "token"; qitems[1].vtype = 3u; qitems[1].ptr_val = "PFBPF442";   qitems[1].ptr_len = 8u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 2u);
+	if (req_bplen < 28) return 0xb9;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4422;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb9;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4420u;
+	sys3(-12, stask, req_va, 4096u);
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xba;
+	if (rpc_p.h.msgh_id != 0x4423 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xba;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t sl = 0u; sl < 4u; sl++) {
+		uint32_t a = 0x4420u + sl, b = 0x9920u ^ (sl << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_drop = 0ull, rx_pass = 0ull, rx_bpf = 0ull, rx_bulk = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PB442", 5u)) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "pf_drop", &vt, &rx_drop, 0, 0) != 0 || vt != 1u || rx_drop < 1ull) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "pf_pass", &vt, &rx_pass, 0, 0) != 0 || vt != 1u || rx_pass < 1ull) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "bpf_recv", &vt, &rx_bpf, 0, 0) != 0 || vt != 1u || rx_bpf < 2ull) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "bulk_cnt", &vt, &rx_bulk, 0, 0) != 0 || vt != 1u || rx_bulk < 5ull) return 0xbb;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbc;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbc;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4424;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbd;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x76) return 0xbd;
+
+	/* 4. Post-flight check: confirm PF is stopped & ruleset cleared */
+	int pfd1 = sys3e(5, (uint32_t)"/dev/pf", 2u, 0u);
+	if (pfd1 < 0) return 0xbe;
+	memset(g_sup_pfst442, 0, sizeof(g_sup_pfst442));
+	memset(g_sup_pfrl442, 0, sizeof(g_sup_pfrl442));
+	int pfrc1 = sys3e(54, (uint32_t)pfd1, 0xc1b84415u /* DIOCGETSTATUS */, (uint32_t)g_sup_pfst442);
+	int pfrl1 = sys3e(54, (uint32_t)pfd1, 0xcc204406u /* DIOCGETRULES */, (uint32_t)g_sup_pfrl442);
+	sys1(6, (uint32_t)pfd1);
+	if (pfrc1 != 0 || pfrl1 != 0 || *(uint32_t *)(g_sup_pfst442 + 376u) != 0u || *(uint32_t *)(g_sup_pfrl442 + 12u) != 0u) return 0xbe;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/pf_bpf442");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PF_BPF_ATTRBULK_OK!");
+	return 0xb6;
+}
+
+
+static __attribute__((noinline)) int run_utunxattr(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/utun_xattr443");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len443 = unpack_zrle(g_utun_xattr443_zrle, (uint32_t)sizeof(g_utun_xattr443_zrle));
+	int ubin = sys3e(5, (uint32_t)"/tmp/utun_xattr443", 0x0601u, 0755u);
+	if (ubin < 0 || raw_len443 < 4096u || write_all(ubin, (const char *)g_zrle_buf, (int)raw_len443) < 0) return 0xb2;
+	sys1(6, (uint32_t)ubin);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len443, exp_cdhash);
+	if (cs_len == 0u) return 0xb3;
+
+	int rbin = sys3e(5, (uint32_t)"/tmp/utun_xattr443", 0u, 0u);
+	if (rbin < 0) return 0xb3;
+	(void)sys3e(92, (uint32_t)rbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	if (sys3e(92, (uint32_t)rbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)rbin);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)rbin); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)rbin); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)rbin); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/utun_xattr443", "--utunxattr-443", (char *)0 };
+	char *cev[2] = { "UTUNX_ENV=443", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/utun_xattr443", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)rbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb4;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb5;
+	if (reg_rx.h.msgh_id != 0x4431 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb5;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xb8;
+	struct s_cf_kv436 qitems[2];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";    qitems[0].vtype = 2u; qitems[0].ptr_val = "utun_xattr"; qitems[0].ptr_len = 10u;
+	qitems[1].key = "token"; qitems[1].vtype = 3u; qitems[1].ptr_val = "UTUNX443";   qitems[1].ptr_len = 8u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 2u);
+	if (req_bplen < 28) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4432;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4430u;
+	sys3(-12, stask, req_va, 4096u);
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4433 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t sl = 0u; sl < 4u; sl++) {
+		uint32_t a = 0x4430u + sl, b = 0xaa30u ^ (sl << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_ubytes = 0ull, rx_kevs = 0ull, rx_xlen = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "UX443", 5u)) return 0xba;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xba;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "utun_bytes", &vt, &rx_ubytes, 0, 0) != 0 || vt != 1u || rx_ubytes != 44ull) return 0xba;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "kev_cnt", &vt, &rx_kevs, 0, 0) != 0 || vt != 1u || rx_kevs < 2ull) return 0xba;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "xattr_len", &vt, &rx_xlen, 0, 0) != 0 || vt != 1u || rx_xlen != 43ull) return 0xba;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbb;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbb;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4434;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbc;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x78) return 0xbc;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/utun_xattr443");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("UTUN_KCTL_XATTR_OK!");
+	return 0xb7;
+}
+
+static __attribute__((noinline)) int run_routeicmp(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/route_icmp444");
+	(void)sys1(10, (uint32_t)"/tmp/lock_sup444");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len444 = unpack_zrle(g_route_icmp444_zrle, (uint32_t)sizeof(g_route_icmp444_zrle));
+	int rbin_w = sys3e(5, (uint32_t)"/tmp/route_icmp444", 0x0601u, 0755u);
+	if (rbin_w < 0 || raw_len444 < 4096u || write_all(rbin_w, (const char *)g_zrle_buf, (int)raw_len444) < 0) return 0xb2;
+	sys1(6, (uint32_t)rbin_w);
+
+	/* Hold cross-process POSIX F_WRLCK on [0, 16) of /tmp/lock_sup444 across child execution */
+	int sup_lfd = sys3e(5, (uint32_t)"/tmp/lock_sup444", 0x0602u /* O_RDWR|O_CREAT|O_TRUNC */, 0644u);
+	if (sup_lfd < 0 || write_all(sup_lfd, "SUP_LOCK444_HEADSUP_LOCK444_TAIL", 32) < 0) return 0xb2;
+	(void)sys3e(92, (uint32_t)sup_lfd, 2u /* F_SETFD */, 1u /* FD_CLOEXEC */);
+	#pragma pack(push, 4)
+	struct { int64_t l_start, l_len; int32_t l_pid; int16_t l_type, l_whence; } sup_fl;
+	#pragma pack(pop)
+	memset(&sup_fl, 0, sizeof(sup_fl));
+	sup_fl.l_start = 0ll;
+	sup_fl.l_len = 16ll;
+	sup_fl.l_type = 3;   /* F_WRLCK */
+	sup_fl.l_whence = 0; /* SEEK_SET */
+	if (sys3e(92, (uint32_t)sup_lfd, 8u /* F_SETLK */, (uint32_t)&sup_fl) != 0) {
+		sys1(6, (uint32_t)sup_lfd);
+		return 0xb2;
+	}
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len444, exp_cdhash);
+	if (cs_len == 0u) { sys1(6, (uint32_t)sup_lfd); return 0xb3; }
+
+	int rbin = sys3e(5, (uint32_t)"/tmp/route_icmp444", 0u, 0u);
+	if (rbin < 0) { sys1(6, (uint32_t)sup_lfd); return 0xb3; }
+	(void)sys3e(92, (uint32_t)rbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	if (sys3e(92, (uint32_t)rbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)rbin);
+		sys1(6, (uint32_t)sup_lfd);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)rbin); sys1(6, (uint32_t)sup_lfd); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)rbin); sys1(6, (uint32_t)sup_lfd); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)rbin); sys1(6, (uint32_t)sup_lfd); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/route_icmp444", "--routeicmp-444", (char *)0 };
+	char *cev[2] = { "RTICMP_ENV=444", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/route_icmp444", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)rbin);
+	if (spw_rc != 0 || cpid <= 2) { sys1(6, (uint32_t)sup_lfd); return 0xb4; }
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) { sys1(6, (uint32_t)sup_lfd); return 0xb5; }
+	if (reg_rx.h.msgh_id != 0x4441 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) { sys1(6, (uint32_t)sup_lfd); return 0xb5; }
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) { sys1(6, (uint32_t)sup_lfd); return 0xb9; }
+	struct s_cf_kv436 qitems[2];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";    qitems[0].vtype = 2u; qitems[0].ptr_val = "route_icmp"; qitems[0].ptr_len = 10u;
+	qitems[1].key = "token"; qitems[1].vtype = 3u; qitems[1].ptr_val = "RTICMP444";  qitems[1].ptr_len = 9u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 2u);
+	if (req_bplen < 28) { sys1(6, (uint32_t)sup_lfd); return 0xb9; }
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4442;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) { sys1(6, (uint32_t)sup_lfd); return 0xb9; }
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4440u;
+	sys3(-12, stask, req_va, 4096u);
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) { sys1(6, (uint32_t)sup_lfd); return 0xba; }
+	if (rpc_p.h.msgh_id != 0x4443 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		sys1(6, (uint32_t)sup_lfd); return 0xba;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t sl = 0u; sl < 4u; sl++) {
+		uint32_t a = 0x4440u + sl, b = 0xaa40u ^ (sl << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_rtcnt = 0ull, rx_ibytes = 0ull, rx_lpid = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "RT444", 5u)) { sys1(6, (uint32_t)sup_lfd); return 0xbb; }
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) { sys1(6, (uint32_t)sup_lfd); return 0xbb; }
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "rt_cnt", &vt, &rx_rtcnt, 0, 0) != 0 || vt != 1u || rx_rtcnt < 2ull) { sys1(6, (uint32_t)sup_lfd); return 0xbb; }
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "icmp_bytes", &vt, &rx_ibytes, 0, 0) != 0 || vt != 1u || rx_ibytes != 48ull) { sys1(6, (uint32_t)sup_lfd); return 0xbb; }
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "lock_pid", &vt, &rx_lpid, 0, 0) != 0 || vt != 1u || rx_lpid != (uint64_t)(uint32_t)self_pid) { sys1(6, (uint32_t)sup_lfd); return 0xbb; }
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) { sys1(6, (uint32_t)sup_lfd); return 0xbc; }
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) { sys1(6, (uint32_t)sup_lfd); return 0xbc; }
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4444;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) { sys1(6, (uint32_t)sup_lfd); return 0xbd; }
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	sys1(6, (uint32_t)sup_lfd);
+	(void)sys1(10, (uint32_t)"/tmp/lock_sup444");
+	if (((cst >> 8) & 0xff) != 0x79) return 0xbd;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/route_icmp444");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("ROUTE_ICMP_FLOCK_OK!");
+	return 0xb8;
+}
+
+
+static __attribute__((noinline)) int32_t sys_psynch_mutexdrop445(uint32_t mtx_va, uint32_t mgen) {
+	register uint32_t r0 __asm__("r0") = mtx_va;
+	register uint32_t r1 __asm__("r1") = mgen;
+	register uint32_t r2 __asm__("r2") = 0u;
+	register uint32_t r3 __asm__("r3") = 0u;
+	register uint32_t r4 __asm__("r4") = 0x445u;
+	register uint32_t r5 __asm__("r5") = 0u;
+	register uint32_t r6 __asm__("r6") = 0u;
+	register int32_t r12 __asm__("r12") = 302;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"bcc 1f\n\t"
+		"rsb r0, r0, #0\n\t"
+		"1:\n\t"
+		: "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r5), "+r"(r6), "+r"(r12)
+		:
+		: "memory", "cc"
+	);
+	return (int32_t)r0;
+}
+
+static __attribute__((noinline)) int run_psynchmcast(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(267, (uint32_t)"/psynch445");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/psynch_mcast445");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len445 = unpack_zrle(g_psynch_mcast445_zrle, (uint32_t)sizeof(g_psynch_mcast445_zrle));
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/psynch_mcast445", 0x0601u, 0755u);
+	if (pbin_w < 0 || raw_len445 < 4096u || write_all(pbin_w, (const char *)g_zrle_buf, (int)raw_len445) < 0) return 0xb2;
+	sys1(6, (uint32_t)pbin_w);
+
+	/* Create cross-process MAP_SHARED page /psynch445 for PTHREAD_PROCESS_SHARED PSYNCH mutex wakeup */
+	int shfd = sys3e(266, (uint32_t)"/psynch445", 0x0a02u /* O_RDWR|O_CREAT|O_EXCL */, 0600u);
+	if (shfd < 0) return 0xb2;
+	if (sys4e(201, (uint32_t)shfd, 0u, 4096u, 0u) != 0) { sys1(6, (uint32_t)shfd); return 0xb2; }
+	uint32_t pva = sys_mmap_shared_rw(shfd, 4096u);
+	sys1(6, (uint32_t)shfd);
+	if (pva < 0x4000u || pva >= 0xf0000000u) return 0xb2;
+	volatile uint32_t *pshm = (volatile uint32_t *)pva;
+	pshm[0] = 0x50535935u; /* "PSY5" */
+	pshm[1] = 0u;
+	pshm[2] = 0u;
+	pshm[16] = 0x44500001u;
+	__asm__ volatile("dmb sy" ::: "memory");
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len445, exp_cdhash);
+	if (cs_len == 0u) return 0xb3;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/psynch_mcast445", 0u, 0u);
+	if (pbin < 0) return 0xb3;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/psynch_mcast445", "--psynch-mcast-445", (char *)0 };
+	char *cev[2] = { "PSYMCAST_ENV=445", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/psynch_mcast445", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb4;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb5;
+	if (reg_rx.h.msgh_id != 0x4451 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	 reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb5;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xb6;
+	struct s_cf_kv436 qitems[2];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op"; qitems[0].vtype = 2u; qitems[0].ptr_val = "psynch_mcast"; qitems[0].ptr_len = 12u;
+	qitems[1].key = "token"; qitems[1].vtype = 3u; qitems[1].ptr_val = "PSYMCAST445"; qitems[1].ptr_len = 11u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 2u);
+	if (req_bplen < 28) return 0xb6;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4452;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb6;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4450u;
+	sys3(-12, stask, req_va, 4096u);
+
+	/* Wait for child to enter cross-process psynch_mutexwait on &pshm[16], then wake via psynch_mutexdrop */
+	for (uint32_t sp = 0u; sp < 400000u; sp++) {
+		__asm__ volatile("dmb sy" ::: "memory");
+		if (pshm[1] == 1u) break;
+		sys1(-59, 0u);
+	}
+	if (pshm[1] != 1u) return 0xb7;
+	for (uint32_t y = 0u; y < 32u; y++) sys1(-59, 0u);
+	pshm[1] = 2u;
+	__asm__ volatile("dmb sy" ::: "memory");
+	if (sys_psynch_mutexdrop445((uint32_t)&pshm[16], 0x100u) < 0x200) return 0xb7;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 5000u, 0u) != 0) return 0xba;
+	if (rpc_p.h.msgh_id != 0x4453 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	 rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xba;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t sl = 0u; sl < 4u; sl++) {
+		uint32_t a = 0x4450u + sl, b = 0xbb50u ^ (sl << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_mbytes = 0ull, rx_pmask = 0ull, rx_nf = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PM445", 5u)) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "mcast_bytes", &vt, &rx_mbytes, 0, 0) != 0 || vt != 1u || rx_mbytes != 64ull) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "psynch_mask", &vt, &rx_pmask, 0, 0) != 0 || vt != 1u || (uint32_t)rx_pmask != ((0x102u << 16) | 0x101u)) return 0xbb;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "nofile_cur", &vt, &rx_nf, 0, 0) != 0 || vt != 1u || rx_nf < 32ull) return 0xbb;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbc;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbc;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4454;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbd;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	__asm__ volatile("dmb sy" ::: "memory");
+	uint32_t sh_state = pshm[1], sh_cpid = pshm[2];
+	(void)sys3e(73 /* SYS_munmap */, pva, 4096u, 0u);
+	(void)sys1(267 /* SYS_shm_unlink */, (uint32_t)"/psynch445");
+	if (((cst >> 8) & 0xff) != 0x7a || sh_state != 3u || sh_cpid != (uint32_t)cpid) return 0xbd;
+
+	/* Verify SYS_getrusage (117) RUSAGE_SELF (0) & RUSAGE_CHILDREN (-1) accounting after wait4 */
+	uint32_t sru[18], cru[18];
+	memset(sru, 0, sizeof(sru));
+	memset(cru, 0, sizeof(cru));
+	if (sys3e(117, 0u /* RUSAGE_SELF */, (uint32_t)sru, 0u) != 0 ||
+	 sys3e(117, 0xffffffffu /* RUSAGE_CHILDREN = -1 */, (uint32_t)cru, 0u) != 0 ||
+	 (sru[16] + cru[16]) == 0u) {
+		return 0xbe;
+	}
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/psynch_mcast445");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PSYNCH_MCAST_RLIM_OK!");
+	return 0xb9;
+}
+
+
+static __attribute__((noinline)) int run_vfsatpeer(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Phase A: Verify SYS_chroot (61) VFS Root Jail Escape Prevention in isolated child */
+	(void)sys1(10, (uint32_t)"/tmp/jail446/inside446");
+	(void)sys1(137, (uint32_t)"/tmp/jail446");
+	if (sys3e(136 /* SYS_mkdir */, (uint32_t)"/tmp/jail446", 0755u, 0u) != 0) return 0xb1;
+	int jfd = sys3e(5, (uint32_t)"/tmp/jail446/inside446", 0x0601u, 0644u);
+	if (jfd < 0 || write_all(jfd, "JAIL446_OK", 10) < 0) return 0xb1;
+	sys1(6, (uint32_t)jfd);
+
+	int32_t ic_jail = 0;
+	int jpid = sys_fork_pair(&ic_jail);
+	if (jpid < 0) return 0xb1;
+	if (ic_jail) {
+		if (sys3e(61 /* SYS_chroot */, (uint32_t)"/tmp/jail446", 0u, 0u) != 0 ||
+		    sys3e(12 /* SYS_chdir */, (uint32_t)"/", 0u, 0u) != 0) {
+			sys1(1, 0xe8);
+		}
+		int ifd = sys3e(5, (uint32_t)"/inside446", 0u, 0u);
+		char jbuf[16];
+		memset(jbuf, 0, sizeof(jbuf));
+		int jrn = (ifd >= 0) ? sys3e(3, (uint32_t)ifd, (uint32_t)jbuf, 10u) : -1;
+		if (ifd >= 0) sys1(6, (uint32_t)ifd);
+		/* Attempt traversal out of chroot root via /../.. -> MUST clamp at /tmp/jail446 and fail -ENOENT (-2) */
+		int esc1 = sys3e(5, (uint32_t)"/../../etc/motd", 0u, 0u);
+		int esc2 = sys3e(5, (uint32_t)"/bin/sysinfo", 0u, 0u);
+		if (jrn != 10 || !s_memeq436(jbuf, "JAIL446_OK", 10u) || esc1 != -2 || esc2 != -2) {
+			sys1(1, 0xe9);
+		}
+		sys1(1, 0x46);
+	}
+	int jst = 0;
+	sys4(7, (uint32_t)jpid, (uint32_t)&jst, 0u, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/jail446/inside446");
+	(void)sys1(137, (uint32_t)"/tmp/jail446");
+	if (((jst >> 8) & 0xff) != 0x46) return 0xb1;
+
+	/* Phase B: Stage dynamic libraries & signed /tmp/vfsat_peer446 + listening AF_UNIX /tmp/peer446.sock */
+	(void)sys1(10, (uint32_t)"/tmp/peer446.sock");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/vfsat_peer446");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len446 = unpack_zrle(g_vfsat_peer446_zrle, (uint32_t)sizeof(g_vfsat_peer446_zrle));
+	int vbin_w = sys3e(5, (uint32_t)"/tmp/vfsat_peer446", 0x0601u, 0755u);
+	if (vbin_w < 0 || raw_len446 < 4096u || write_all(vbin_w, (const char *)g_zrle_buf, (int)raw_len446) < 0) return 0xb2;
+	sys1(6, (uint32_t)vbin_w);
+
+	int lfd = sys3e(97 /* SYS_socket */, 1u /* AF_UNIX */, 1u /* SOCK_STREAM */, 0u);
+	if (lfd < 0) return 0xb2;
+	(void)sys3e(92 /* SYS_fcntl */, (uint32_t)lfd, 2u /* F_SETFD */, 1u /* FD_CLOEXEC */);
+	(void)sys3e(92, (uint32_t)lfd, 4u /* F_SETFL */, 4u /* O_NONBLOCK */);
+	struct { uint8_t sun_len, sun_family; char sun_path[104]; } lsun;
+	memset(&lsun, 0, sizeof(lsun));
+	lsun.sun_len = 19u;
+	lsun.sun_family = 1u;
+	memcpy(lsun.sun_path, "/tmp/peer446.sock", 18u);
+	if (sys3e(104 /* SYS_bind */, (uint32_t)lfd, (uint32_t)&lsun, 19u) != 0 ||
+	    sys3e(106 /* SYS_listen */, (uint32_t)lfd, 4u, 0u) != 0) {
+		sys1(6, (uint32_t)lfd);
+		return 0xb2;
+	}
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len446, exp_cdhash);
+	if (cs_len == 0u) { sys1(6, (uint32_t)lfd); return 0xb3; }
+
+	int vbin = sys3e(5, (uint32_t)"/tmp/vfsat_peer446", 0u, 0u);
+	if (vbin < 0) { sys1(6, (uint32_t)lfd); return 0xb3; }
+	(void)sys3e(92, (uint32_t)vbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	if (sys3e(92, (uint32_t)vbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)vbin);
+		sys1(6, (uint32_t)lfd);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)vbin); sys1(6, (uint32_t)lfd); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)vbin); sys1(6, (uint32_t)lfd); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)vbin); sys1(6, (uint32_t)lfd); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/vfsat_peer446", "--vfsat-peer-446", (char *)0 };
+	char *cev[2] = { "VFSATPEER_ENV=446", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/vfsat_peer446", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)vbin);
+	if (spw_rc != 0 || cpid <= 2) { sys1(6, (uint32_t)lfd); return 0xb4; }
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) { sys1(6, (uint32_t)lfd); return 0xb5; }
+	if (reg_rx.h.msgh_id != 0x4461 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) { sys1(6, (uint32_t)lfd); return 0xb5; }
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) { sys1(6, (uint32_t)lfd); return 0xb6; }
+	struct s_cf_kv436 qitems[2];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";    qitems[0].vtype = 2u; qitems[0].ptr_val = "vfsat_peer";   qitems[0].ptr_len = 10u;
+	qitems[1].key = "token"; qitems[1].vtype = 3u; qitems[1].ptr_val = "VFSATPEER446"; qitems[1].ptr_len = 12u;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 2u);
+	if (req_bplen < 28) { sys1(6, (uint32_t)lfd); return 0xb6; }
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4462;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) { sys1(6, (uint32_t)lfd); return 0xb6; }
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4460u;
+	sys3(-12, stask, req_va, 4096u);
+
+	/* Accept child connection on /tmp/peer446.sock, verify LOCAL_PEERPID == cpid, send 36B frame & read 12B ack */
+	int acc_fd = -1;
+	for (uint32_t sp = 0u; sp < 400000u; sp++) {
+		acc_fd = sys3e(30 /* SYS_accept */, (uint32_t)lfd, 0u, 0u);
+		if (acc_fd >= 0) break;
+		sys1(-59, 0u);
+	}
+	sys1(6, (uint32_t)lfd);
+	(void)sys1(10, (uint32_t)"/tmp/peer446.sock");
+	if (acc_fd < 0) return 0xb7;
+
+	int32_t acc_peer_pid = 0;
+	uint32_t acc_plen = 4u;
+	if (sys5_errno(118 /* SYS_getsockopt */, (uint32_t)acc_fd, 0u /* SOL_LOCAL */, 2u /* LOCAL_PEERPID */, (uint32_t)&acc_peer_pid, (uint32_t)&acc_plen) != 0 ||
+	    acc_peer_pid != cpid) {
+		sys1(6, (uint32_t)acc_fd);
+		return 0xb7;
+	}
+	if (write_all(acc_fd, "UNIX_PEERCRED_TOKEN_FRAME_446_OK!!!", 36) < 0) {
+		sys1(6, (uint32_t)acc_fd);
+		return 0xb7;
+	}
+	char ack_buf[16];
+	memset(ack_buf, 0, sizeof(ack_buf));
+	int got_ack = -1;
+	for (uint32_t sp = 0u; sp < 40000u; sp++) {
+		int rn = sys3e(3, (uint32_t)acc_fd, (uint32_t)ack_buf, 12u);
+		if (rn == 12) { got_ack = 12; break; }
+		sys1(-59, 0u);
+	}
+	sys1(6, (uint32_t)acc_fd);
+	if (got_ack != 12 || !s_memeq436(ack_buf, "PEER446_ACK", 12u)) return 0xb7;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 5000u, 0u) != 0) return 0xb8;
+	if (rpc_p.h.msgh_id != 0x4463 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb8;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t sl = 0u; sl < 4u; sl++) {
+		uint32_t a = 0x4460u + sl, b = 0xcc60u ^ (sl << 4);
+		exp_xor ^= (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_xor = 0ull, rx_slen = 0ull, rx_ppid = 0ull, rx_ticks = 0ull;
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 || vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "VP446", 5u)) return 0xb9;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_xor, 0, 0) != 0 || vt != 1u || (uint32_t)rx_xor != exp_xor) return 0xb9;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "symlink_len", &vt, &rx_slen, 0, 0) != 0 || vt != 1u || rx_slen != 14ull) return 0xb9;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "peer_pid", &vt, &rx_ppid, 0, 0) != 0 || vt != 1u || rx_ppid != (uint64_t)(uint32_t)self_pid) return 0xb9;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "alrm_ticks", &vt, &rx_ticks, 0, 0) != 0 || vt != 1u || rx_ticks < 2ull) return 0xb9;
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbc;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbc;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4464;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbd;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x7b) return 0xbd;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/vfsat_peer446");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("VFSAT_PEER_ITIMER_OK!");
+	return 0xba;
+}
+
+
+static __attribute__((noinline)) int run_linkfifo(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Phase A: Cross-Process Named FIFO (/tmp/pipe447.fifo, SYS_mkfifo 132) + POSIX Session/PGID Hierarchy (147/310/82/151/81/39/327) */
+	(void)sys1(10, (uint32_t)"/tmp/pipe447.fifo");
+	if (sys3e(132 /* SYS_mkfifo */, (uint32_t)"/tmp/pipe447.fifo", 0666u, 0u) != 0) return 0xb1;
+
+	int32_t ic_sess = 0;
+	int spid = sys_fork_pair(&ic_sess);
+	if (spid < 0) { (void)sys1(10, (uint32_t)"/tmp/pipe447.fifo"); return 0xb1; }
+	if (ic_sess) {
+		int c1_pid = sys0(20);
+		if (sys0(39 /* SYS_getppid */) != self_pid || sys0(327 /* SYS_issetugid */) != 0) {
+			sys1(1, 0xe8);
+		}
+		int nsid = sys3e(147 /* SYS_setsid */, 0u, 0u, 0u);
+		if (nsid != c1_pid ||
+		    sys3e(310 /* SYS_getsid */, 0u, 0u, 0u) != c1_pid ||
+		    sys0(81 /* SYS_getpgrp */) != c1_pid ||
+		    sys3e(151 /* SYS_getpgid */, 0u, 0u, 0u) != c1_pid ||
+		    sys3e(147 /* SYS_setsid again -> -EPERM */, 0u, 0u, 0u) != -1) {
+			sys1(1, 0xe8);
+		}
+		/* Verify setpgid(0, 0) in non-session-leader sub-process */
+		int32_t ic_pg = 0;
+		int gcpid = sys_fork_pair(&ic_pg);
+		if (gcpid < 0) sys1(1, 0xe8);
+		if (ic_pg) {
+			int my_gc = sys0(20);
+			if (sys3e(82 /* SYS_setpgid */, 0u, 0u, 0u) != 0 ||
+			    sys0(81 /* SYS_getpgrp */) != my_gc ||
+			    sys3e(151 /* SYS_getpgid */, 0u, 0u, 0u) != my_gc ||
+			    sys3e(310 /* SYS_getsid */, 0u, 0u, 0u) != c1_pid) {
+				sys1(1, 0xe9);
+			}
+			sys1(1, 0x47);
+		}
+		int gcst = 0;
+		sys4(7, (uint32_t)gcpid, (uint32_t)&gcst, 0u, 0u);
+		if (((gcst >> 8) & 0xff) != 0x47) sys1(1, 0xe9);
+
+		int fw = sys3e(5 /* SYS_open */, (uint32_t)"/tmp/pipe447.fifo", 1u /* O_WRONLY */, 0u);
+		if (fw < 0 || write_all(fw, "FIFO447_XPROC_STREAM_OK!", 24) < 0) {
+			if (fw >= 0) sys1(6, (uint32_t)fw);
+			sys1(1, 0xea);
+		}
+		sys1(6, (uint32_t)fw);
+		sys1(1, 0x47);
+	}
+
+	int fr = sys3e(5 /* SYS_open */, (uint32_t)"/tmp/pipe447.fifo", 0u /* O_RDONLY */, 0u);
+	char fbuf[32];
+	memset(fbuf, 0, sizeof(fbuf));
+	int frn = (fr >= 0) ? sys3e(3 /* SYS_read */, (uint32_t)fr, (uint32_t)fbuf, 24u) : -1;
+	if (fr >= 0) sys1(6, (uint32_t)fr);
+	(void)sys1(10, (uint32_t)"/tmp/pipe447.fifo");
+	int sst = 0;
+	sys4(7, (uint32_t)spid, (uint32_t)&sst, 0u, 0u);
+	if (frn != 24 || !s_memeq436(fbuf, "FIFO447_XPROC_STREAM_OK!", 24u) || ((sst >> 8) & 0xff) != 0x47) {
+		return 0xb1;
+	}
+
+	/* Phase B: Stage dylibs + signed /tmp/link_fifo447 + loopback TCP listener for SYS_connectx (447) */
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/link_fifo447");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len447 = unpack_zrle(g_link_fifo447_zrle, (uint32_t)sizeof(g_link_fifo447_zrle));
+	int lbin_w = sys3e(5, (uint32_t)"/tmp/link_fifo447", 0x0601u, 0755u);
+	if (lbin_w < 0 || raw_len447 < 4096u || write_all(lbin_w, (const char *)g_zrle_buf, (int)raw_len447) < 0) return 0xb2;
+	sys1(6, (uint32_t)lbin_w);
+
+	int tlisten = sys3e(97 /* SYS_socket */, 2u /* AF_INET */, 1u /* SOCK_STREAM */, 6u /* IPPROTO_TCP */);
+	if (tlisten < 0) return 0xb2;
+	(void)sys3e(92 /* SYS_fcntl */, (uint32_t)tlisten, 2u /* F_SETFD */, 1u /* FD_CLOEXEC */);
+	(void)sys3e(92, (uint32_t)tlisten, 4u /* F_SETFL */, 4u /* O_NONBLOCK */);
+	int reuse = 1;
+	(void)sys5_errno(105 /* SYS_setsockopt */, (uint32_t)tlisten, 0xffffu, 4u /* SO_REUSEADDR */, (uint32_t)&reuse, 4u);
+	struct { uint8_t len, fam; uint16_t port; uint32_t addr; uint8_t zero[8]; } lsin;
+	memset(&lsin, 0, sizeof(lsin));
+	lsin.len = 16u;
+	lsin.fam = 2u;
+	lsin.addr = 0x0100007fu; /* 127.0.0.1 in network byte order on little-endian ARM */
+	uint32_t lslen = 16u;
+	if (sys3e(104 /* SYS_bind */, (uint32_t)tlisten, (uint32_t)&lsin, 16u) != 0 ||
+	    sys3e(106 /* SYS_listen */, (uint32_t)tlisten, 4u, 0u) != 0 ||
+	    sys3e(32 /* SYS_getsockname */, (uint32_t)tlisten, (uint32_t)&lsin, (uint32_t)&lslen) != 0 ||
+	    lsin.port == 0u) {
+		sys1(6, (uint32_t)tlisten);
+		return 0xb2;
+	}
+	uint16_t tcp_port_host = (uint16_t)((lsin.port << 8) | (lsin.port >> 8));
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len447, exp_cdhash);
+	if (cs_len == 0u) { sys1(6, (uint32_t)tlisten); return 0xb3; }
+
+	int lbin = sys3e(5, (uint32_t)"/tmp/link_fifo447", 0u, 0u);
+	if (lbin < 0) { sys1(6, (uint32_t)tlisten); return 0xb3; }
+	(void)sys3e(92, (uint32_t)lbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size  = cs_len;
+	if (sys3e(92, (uint32_t)lbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)lbin);
+		sys1(6, (uint32_t)tlisten);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)lbin); sys1(6, (uint32_t)tlisten); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)lbin); sys1(6, (uint32_t)tlisten); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)lbin); sys1(6, (uint32_t)tlisten); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/link_fifo447", "--link-fifo-447", (char *)0 };
+	char *cev[2] = { "LINKFIFO_ENV=447", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/link_fifo447", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)lbin);
+	if (spw_rc != 0 || cpid <= 2) { sys1(6, (uint32_t)tlisten); return 0xb4; }
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t  tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t  tr[24];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) { sys1(6, (uint32_t)tlisten); return 0xb5; }
+	if (reg_rx.h.msgh_id != 0x4471 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) { sys1(6, (uint32_t)tlisten); return 0xb5; }
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) { sys1(6, (uint32_t)tlisten); return 0xb6; }
+	struct s_cf_kv436 qitems[3];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op";       qitems[0].vtype = 2u; qitems[0].ptr_val = "link_fifo";   qitems[0].ptr_len = 9u;
+	qitems[1].key = "token";    qitems[1].vtype = 3u; qitems[1].ptr_val = "LINKFIFO447"; qitems[1].ptr_len = 11u;
+	qitems[2].key = "tcp_port"; qitems[2].vtype = 1u; qitems[2].u64_val = (uint64_t)tcp_port_host;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 3u);
+	if (req_bplen < 32) { sys1(6, (uint32_t)tlisten); return 0xb6; }
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4472;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) { sys1(6, (uint32_t)tlisten); return 0xb6; }
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4470u;
+	sys3(-12, stask, req_va, 4096u);
+
+	/* Accept child's SYS_connectx (447) TCP connection, read 24B preconnect payload, send 20B reply */
+	int acc_fd = -1;
+	for (uint32_t sp = 0u; sp < 500000u; sp++) {
+		acc_fd = sys3e(30 /* SYS_accept */, (uint32_t)tlisten, 0u, 0u);
+		if (acc_fd >= 0) break;
+		if ((sp & 0x3ffu) == 0x3ffu) {
+			int est = 0;
+			if (sys4(7, (uint32_t)cpid, (uint32_t)&est, 1u /* WNOHANG */, 0u) == cpid) {
+				sys1(6, (uint32_t)tlisten);
+				return 0xb7;
+			}
+		}
+		sys1(-59, 0u);
+	}
+	sys1(6, (uint32_t)tlisten);
+	if (acc_fd < 0) return 0xb7;
+
+	char cx_rx[32];
+	memset(cx_rx, 0, sizeof(cx_rx));
+	int got_cx = 0;
+	while (got_cx < 24) {
+		int rn = sys3e(3, (uint32_t)acc_fd, (uint32_t)(cx_rx + got_cx), (uint32_t)(24 - got_cx));
+		if (rn <= 0) break;
+		got_cx += rn;
+	}
+	if (got_cx != 24 || !s_memeq436(cx_rx, "CONNECTX447_SYN_PAYLOAD!", 24u) ||
+	    write_all(acc_fd, "TCPINFO447_REPLY_OK!", 20) < 0) {
+		sys1(6, (uint32_t)acc_fd);
+		return 0xb7;
+	}
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 5000u, 0u) != 0) { sys1(6, (uint32_t)acc_fd); return 0xb8; }
+	sys1(6, (uint32_t)acc_fd);
+	if (rpc_p.h.msgh_id != 0x4473 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.fb_hash == 0u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u) {
+		return 0xb8;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_wq = 0ull, rx_tx = 0ull, rx_batch = 0ull, rx_mono = 0ull;
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t x = 0x4470u + s, y = 0xdd70u ^ (s << 4);
+		exp_xor ^= (((x * 0x01000193u) ^ (y << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "LF447", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tcpi_tx", &vt, &rx_tx, 0, 0) != 0 || vt != 1u || rx_tx < 24ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "batch_rx", &vt, &rx_batch, 0, 0) != 0 || vt != 1u || rx_batch != 3ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mono_ticks", &vt, &rx_mono, 0, 0) != 0 || vt != 1u || rx_mono == 0ull) {
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbc;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbc;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4474;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbd;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x7c) return 0xbd;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/link_fifo447");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("LINK_FIFO_CONNECTX_OK!");
+	return 0xbb;
+}
+
+
+static __attribute__((noinline)) int run_vmswap(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Phase A: Cross-fork() VM Inheritance (SYS_minherit 250: SHARE=0, COPY=1, NONE=2 + SYS_mincore 78) & Supplementary Groups/Effective IDs (79/80/126/127/25/43) */
+	uint32_t inh_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&inh_va, 12288u, 1u) != 0 || inh_va < 0x4000u) return 0xb1;
+	((volatile uint32_t *)(inh_va + 0x0000u))[0] = 0x44800001u;
+	((volatile uint32_t *)(inh_va + 0x1000u))[0] = 0x44800002u;
+	((volatile uint32_t *)(inh_va + 0x2000u))[0] = 0x44800003u;
+	if (sys3e(250 /* SYS_minherit */, inh_va + 0x0000u, 4096u, 0u /* VM_INHERIT_SHARE */) != 0 ||
+	 sys3e(250 /* SYS_minherit */, inh_va + 0x1000u, 4096u, 1u /* VM_INHERIT_COPY */) != 0 ||
+	 sys3e(250 /* SYS_minherit */, inh_va + 0x2000u, 4096u, 2u /* VM_INHERIT_NONE */) != 0) {
+		sys3(-12, stask, inh_va, 12288u);
+		return 0xb1;
+	}
+
+	int32_t ic_inh = 0;
+	int mpid = sys_fork_pair(&ic_inh);
+	if (mpid < 0) { sys3(-12, stask, inh_va, 12288u); return 0xb1; }
+	if (ic_inh) {
+		uint32_t c_tk = (uint32_t)sys0(-28);
+		/* Fault SHARE (page 0) & COPY (page 1) into child pmap first, then verify mincore residency & NONE (page 2) absence */
+		if (((volatile uint32_t *)(inh_va + 0x0000u))[0] != 0x44800001u ||
+		    ((volatile uint32_t *)(inh_va + 0x1000u))[0] != 0x44800002u) {
+			sys1(1, 0xe8);
+		}
+		uint8_t mc[3] = { 0xffu, 0xffu, 0xffu };
+		uint32_t fixed_p0 = inh_va, fixed_p2 = inh_va + 0x2000u;
+		if (sys3e(78 /* SYS_mincore */, inh_va, 12288u, (uint32_t)mc) != 0 ||
+		    (mc[0] & 1u) == 0u || (mc[1] & 1u) == 0u || (mc[2] & 1u) != 0u /* XNU sets MINCORE_ANONYMOUS=0x80 when pqueryinfo==0, MINCORE_INCORE=0x1 is 0! */ ||
+		    sys4(-10, c_tk, (uint32_t)&fixed_p0, 4096u, 0u) == 0 ||
+		    sys4(-10, c_tk, (uint32_t)&fixed_p2, 4096u, 0u) != 0) {
+			sys1(1, 0xe8);
+		}
+		sys3(-12, c_tk, fixed_p2, 4096u);
+		((volatile uint32_t *)(inh_va + 0x0000u))[0] = 0x4480aa11u; /* SHARE -> mutates parent */
+		((volatile uint32_t *)(inh_va + 0x1000u))[0] = 0x4480bb22u; /* COPY -> CoW isolated */
+
+		uint32_t gset[3] = { 20u, 80u, 501u }, gout[8];
+		memset(gout, 0, sizeof(gout));
+		if (sys3e(80 /* SYS_setgroups */, 3u, (uint32_t)gset, 0u) != 0 ||
+		 sys3e(79 /* SYS_getgroups */, 8u, (uint32_t)gout, 0u) != 3 ||
+		 gout[0] != 20u || gout[1] != 80u || gout[2] != 501u ||
+		 sys3e(127 /* SYS_setregid */, 501u, 501u, 0u) != 0 ||
+		 sys0(43 /* SYS_getegid */) != 501 ||
+		 sys3e(126 /* SYS_setreuid */, 501u, 501u, 0u) != 0 ||
+		 sys0(25 /* SYS_geteuid */) != 501) {
+			sys1(1, 0xe9);
+		}
+		sys1(1, 0x48);
+	}
+	int mst = 0;
+	sys4(7, (uint32_t)mpid, (uint32_t)&mst, 0u, 0u);
+	int inh_ok = (((mst >> 8) & 0xff) == 0x48 &&
+	 ((volatile uint32_t *)(inh_va + 0x0000u))[0] == 0x4480aa11u &&
+	 ((volatile uint32_t *)(inh_va + 0x1000u))[0] == 0x44800002u &&
+	 ((volatile uint32_t *)(inh_va + 0x2000u))[0] == 0x44800003u);
+	sys3(-12, stask, inh_va, 12288u);
+	if (!inh_ok) return 0xb1;
+
+	/* Phase B: Stage dylibs + signed /tmp/vm_swap448 + loopback TCP listener for half-close & MSG_OOB */
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/vm_swap448");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len448 = unpack_zrle(g_vm_swap448_zrle, (uint32_t)sizeof(g_vm_swap448_zrle));
+	int vbin_w = sys3e(5, (uint32_t)"/tmp/vm_swap448", 0x0601u, 0755u);
+	if (vbin_w < 0 || raw_len448 < 4096u || write_all(vbin_w, (const char *)g_zrle_buf, (int)raw_len448) < 0) return 0xb2;
+	sys1(6, (uint32_t)vbin_w);
+
+	int tlisten = sys3e(97 /* SYS_socket */, 2u /* AF_INET */, 1u /* SOCK_STREAM */, 6u /* IPPROTO_TCP */);
+	if (tlisten < 0) return 0xb2;
+	(void)sys3e(92, (uint32_t)tlisten, 2u /* F_SETFD */, 1u /* FD_CLOEXEC */);
+	(void)sys3e(92, (uint32_t)tlisten, 4u /* F_SETFL */, 4u /* O_NONBLOCK */);
+	int reuse = 1;
+	(void)sys5_errno(105, (uint32_t)tlisten, 0xffffu, 4u /* SO_REUSEADDR */, (uint32_t)&reuse, 4u);
+	struct { uint8_t len, fam; uint16_t port; uint32_t addr; uint8_t zero[8]; } lsin;
+	memset(&lsin, 0, sizeof(lsin));
+	lsin.len = 16u;
+	lsin.fam = 2u;
+	lsin.addr = 0x0100007fu;
+	uint32_t lslen = 16u;
+	if (sys3e(104, (uint32_t)tlisten, (uint32_t)&lsin, 16u) != 0 ||
+	 sys3e(106, (uint32_t)tlisten, 4u, 0u) != 0 ||
+	 sys3e(32, (uint32_t)tlisten, (uint32_t)&lsin, (uint32_t)&lslen) != 0 ||
+	 lsin.port == 0u) {
+		sys1(6, (uint32_t)tlisten);
+		return 0xb2;
+	}
+	uint16_t tcp_port_host = (uint16_t)((lsin.port << 8) | (lsin.port >> 8));
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len448, exp_cdhash);
+	if (cs_len == 0u) { sys1(6, (uint32_t)tlisten); return 0xb3; }
+
+	int vbin = sys3e(5, (uint32_t)"/tmp/vm_swap448", 0u, 0u);
+	if (vbin < 0) { sys1(6, (uint32_t)tlisten); return 0xb3; }
+	(void)sys3e(92, (uint32_t)vbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)vbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)vbin);
+		sys1(6, (uint32_t)tlisten);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)vbin); sys1(6, (uint32_t)tlisten); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)vbin); sys1(6, (uint32_t)tlisten); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)vbin); sys1(6, (uint32_t)tlisten); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/vm_swap448", "--vm-swap-448", (char *)0 };
+	char *cev[2] = { "VMSWAP_ENV=448", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/vm_swap448", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)vbin);
+	if (spw_rc != 0 || cpid <= 2) { sys1(6, (uint32_t)tlisten); return 0xb4; }
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) { sys1(6, (uint32_t)tlisten); return 0xb5; }
+	if (reg_rx.h.msgh_id != 0x4481 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	 reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) { sys1(6, (uint32_t)tlisten); return 0xb5; }
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) { sys1(6, (uint32_t)tlisten); return 0xb6; }
+	struct s_cf_kv436 qitems[3];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op"; qitems[0].vtype = 2u; qitems[0].ptr_val = "vm_swap"; qitems[0].ptr_len = 7u;
+	qitems[1].key = "token"; qitems[1].vtype = 3u; qitems[1].ptr_val = "VMSWAP448"; qitems[1].ptr_len = 9u;
+	qitems[2].key = "tcp_port"; qitems[2].vtype = 1u; qitems[2].u64_val = (uint64_t)tcp_port_host;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 3u);
+	if (req_bplen < 30) { sys1(6, (uint32_t)tlisten); return 0xb6; }
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4482;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) { sys1(6, (uint32_t)tlisten); return 0xb6; }
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4480u;
+	sys3(-12, stask, req_va, 4096u);
+
+	int acc_fd = -1;
+	for (uint32_t sp = 0u; sp < 500000u; sp++) {
+		acc_fd = sys3e(30 /* SYS_accept */, (uint32_t)tlisten, 0u, 0u);
+		if (acc_fd >= 0) break;
+		if ((sp & 0x3ffu) == 0x3ffu) {
+			int est = 0;
+			if (sys4(7, (uint32_t)cpid, (uint32_t)&est, 1u /* WNOHANG */, 0u) == cpid) {
+				sys1(6, (uint32_t)tlisten);
+				return 0xb7;
+			}
+		}
+		sys1(-59, 0u);
+	}
+	sys1(6, (uint32_t)tlisten);
+	if (acc_fd < 0) return 0xb7;
+	/* Clear inherited O_NONBLOCK from tlisten so read() waits for child payload & SHUT_WR FIN */
+	(void)sys3e(92 /* SYS_fcntl */, (uint32_t)acc_fd, 4u /* F_SETFL */, 0u);
+
+	char hrx[24];
+	memset(hrx, 0, sizeof(hrx));
+	int got_h = 0;
+	while (got_h < 16) {
+		int rn = sys3e(3, (uint32_t)acc_fd, (uint32_t)(hrx + got_h), (uint32_t)(16 - got_h));
+		if (rn <= 0) break;
+		got_h += rn;
+	}
+	char eof_probe = 0;
+	int eof_rc = sys3e(3, (uint32_t)acc_fd, (uint32_t)&eof_probe, 1u);
+	if (got_h != 16 || !s_memeq436(hrx, "HALFCLOSE448_TX!", 16u) || eof_rc != 0) {
+		sys1(6, (uint32_t)acc_fd);
+		return 0xb7;
+	}
+	/* Child half-closed transmit (FIN received), now transmit urgent OOB byte 'U' + normal tail + SHUT_WR back! */
+	if (sys6(133 /* SYS_sendto */, (uint32_t)acc_fd, (uint32_t)"U", 1u, 1u /* MSG_OOB */, 0u, 0u) != 1 ||
+	 write_all(acc_fd, "AFTER_OOB_448_OK", 16) < 0 ||
+	 sys3e(134 /* SYS_shutdown */, (uint32_t)acc_fd, 1u /* SHUT_WR */, 0u) != 0) {
+		sys1(6, (uint32_t)acc_fd);
+		return 0xb7;
+	}
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 5000u, 0u) != 0) { sys1(6, (uint32_t)acc_fd); return 0xb8; }
+	sys1(6, (uint32_t)acc_fd);
+	if (rpc_p.h.msgh_id != 0x4483 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	 rpc_p.magic != 0x58504331u || rpc_p.fb_hash == 0u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u) {
+		return 0xb8;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_wq = 0ull, rx_mlen = 0ull, rx_swp = 0ull, rx_oob = 0ull;
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t x = 0x4480u + s, y = 0xee80u ^ (s << 4);
+		exp_xor ^= (((x * 0x01000193u) ^ (y << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	 vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "VS448", 5u) ||
+	 s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	 s_bplist_get(rep_blob, rpc_p.bplist_len, "msync_len", &vt, &rx_mlen, 0, 0) != 0 || vt != 1u || rx_mlen != 28ull ||
+	 s_bplist_get(rep_blob, rpc_p.bplist_len, "swap_ok", &vt, &rx_swp, 0, 0) != 0 || vt != 1u || rx_swp != 1ull ||
+	 s_bplist_get(rep_blob, rpc_p.bplist_len, "oob_byte", &vt, &rx_oob, 0, 0) != 0 || vt != 1u || rx_oob != (uint64_t)'U') {
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbe;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbe;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4484;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbf;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x7d) return 0xbf;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/vm_swap448");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MSYNC_RENAMEX_MINHERIT_OK!");
+	return 0xbc;
+}
+
+static inline int32_t sys4e_449(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile("svc #0x80\n\trsbcs %0, %0, #0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r12) :: "memory", "cc");
+	return (int32_t)r0;
+}
+
+static inline int32_t sys5e_449(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register uint32_t r4 __asm__("r4") = a4;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile("svc #0x80\n\trsbcs %0, %0, #0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r12) :: "memory", "cc");
+	return (int32_t)r0;
+}
+
+static int sys_ulock_wait2_449s(uint32_t op, void *addr, uint64_t val, uint64_t timeout_ns) {
+	register uint32_t r0 __asm__("r0") = op;
+	register uint32_t r1 __asm__("r1") = (uint32_t)addr;
+	register uint32_t r2 __asm__("r2") = (uint32_t)val;
+	register uint32_t r3 __asm__("r3") = (uint32_t)(val >> 32);
+	register uint32_t r4 __asm__("r4") = (uint32_t)timeout_ns;
+	register uint32_t r5 __asm__("r5") = (uint32_t)(timeout_ns >> 32);
+	register uint32_t r6 __asm__("r6") = 0u;
+	register uint32_t r8 __asm__("r8") = 0u;
+	register int32_t r12 __asm__("r12") = 544;
+	__asm__ volatile(
+		"sub sp, sp, #32\n\t"
+		"str r8, [sp, #0]\n\t"
+		"str r8, [sp, #28]\n\t"
+		"svc #0x80\n\t"
+		"bcc 1f\n\t"
+		"rsb r0, r0, #0\n\t"
+		"1:\n\t"
+		"add sp, sp, #32\n\t"
+		: "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r4), "+r"(r5), "+r"(r6), "+r"(r8), "+r"(r12)
+		:
+		: "memory", "cc"
+	);
+	return (int32_t)r0;
+}
+
+static __attribute__((noinline)) int run_sysvbind(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Phase A1: Unprivileged UID 501 bindfs mount -EPERM check + non-destructive SYS_waitid (173, WEXITED|WNOWAIT) + wait4 */
+	int32_t ic_wid = 0;
+	int wid_pid = sys_fork_pair(&ic_wid);
+	if (wid_pid < 0) return 0xb1;
+	if (ic_wid) {
+		if (sys3e(127 /* SYS_setregid */, 501u, 501u, 0u) != 0 ||
+		    sys3e(126 /* SYS_setreuid */, 501u, 501u, 0u) != 0) {
+			sys1(1, 0xe8);
+		}
+		int m_deny = sys4e_449(167 /* SYS_mount */, (uint32_t)"bindfs", (uint32_t)"/tmp", 1u /* MNT_RDONLY */, (uint32_t)"/tmp");
+		if (m_deny != -1 /* -EPERM */) sys1(1, 0xe9);
+		sys1(1, 0x49);
+	}
+	uint32_t winfo[16];
+	memset(winfo, 0, sizeof(winfo));
+	int wid_rc = sys4e_449(173 /* SYS_waitid */, 1u /* P_PID */, (uint32_t)wid_pid, (uint32_t)winfo, 0x24u /* WEXITED=4 | WNOWAIT=0x20 */);
+	int wst = 0;
+	int w4_rc = sys4(7 /* SYS_wait4 */, (uint32_t)wid_pid, (uint32_t)&wst, 0u, 0u);
+	if (wid_rc != 0 || winfo[0] != 20u /* SIGCHLD */ || winfo[3] != (uint32_t)wid_pid ||
+	    winfo[5] != 0x49u || w4_rc != wid_pid || ((wst >> 8) & 0xff) != 0x49) {
+		return 0xb1;
+	}
+
+	/* Phase A2: SYS_ptrace (26: PT_TRACE_ME=0 + SIGSTOP WUNTRACED inspection + PT_CONTINUE=7) */
+	int32_t ic_pt = 0;
+	int pt_pid = sys_fork_pair(&ic_pt);
+	if (pt_pid < 0) return 0xb1;
+	if (ic_pt) {
+		if (sys4e_449(26 /* SYS_ptrace */, 0u /* PT_TRACE_ME */, 0u, 0u, 0u) != 0) sys1(1, 0xea);
+		(void)sys3e(37 /* SYS_kill */, (uint32_t)sys0(20), 17u /* SIGSTOP */, 1u);
+		sys1(1, 0x4a);
+	}
+	int pst1 = 0, pst2 = 0;
+	int pw1 = sys4(7 /* SYS_wait4 */, (uint32_t)pt_pid, (uint32_t)&pst1, 2u /* WUNTRACED */, 0u);
+	if (pw1 != pt_pid || (pst1 & 0x7f) != 0x7f || ((pst1 >> 8) & 0xff) != 17) {
+		(void)sys4e_449(26, 8u /* PT_KILL */, (uint32_t)pt_pid, 0u, 0u);
+		(void)sys4(7, (uint32_t)pt_pid, (uint32_t)&pst2, 0u, 0u);
+		return 0xb1;
+	}
+	if (sys4e_449(26 /* SYS_ptrace */, 7u /* PT_CONTINUE */, (uint32_t)pt_pid, 1u, 0u) != 0 ||
+	    sys4(7 /* SYS_wait4 */, (uint32_t)pt_pid, (uint32_t)&pst2, 0u, 0u) != pt_pid ||
+	    ((pst2 >> 8) & 0xff) != 0x4a) {
+		return 0xb1;
+	}
+
+	/* Phase B: Stage SysV IPC (shmget/shmat + semget/semctl + msgget/msgsnd), MAP_SHARED ulock page, and signed /tmp/sysv_bind449 */
+	int shmid = sys3e(265 /* SYS_shmget */, 0u /* IPC_PRIVATE */, 4096u, 01600u /* IPC_CREAT | 0600 */);
+	if (shmid < 0) return 0xb2;
+	uint32_t shm_va = 0u;
+	{
+		register uint32_t r0 __asm__("r0") = (uint32_t)shmid;
+		register uint32_t r1 __asm__("r1") = 0u;
+		register uint32_t r2 __asm__("r2") = 0u;
+		register int32_t r12 __asm__("r12") = 262 /* SYS_shmat */;
+		__asm__ volatile("svc #0x80\n\tbcc 1f\n\tmvn r0, #0\n\t1:" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r12) :: "r3", "memory", "cc");
+		shm_va = r0;
+	}
+	if (shm_va == 0xffffffffu || shm_va < 0x4000u) {
+		(void)sys3e(263, (uint32_t)shmid, 0u /* IPC_RMID */, 0u);
+		return 0xb2;
+	}
+	volatile uint32_t *shmp = (volatile uint32_t *)shm_va;
+	shmp[0] = 0x53563434u;
+	shmp[1] = 0u;
+
+	int semid = sys3e(255 /* SYS_semget */, 0u /* IPC_PRIVATE */, 2u, 01600u);
+	if (semid < 0) {
+		(void)sys3e(264, shm_va, 0u, 0u);
+		(void)sys3e(263, (uint32_t)shmid, 0u, 0u);
+		return 0xb2;
+	}
+	uint16_t sem_init[2] = { 2u, 0u };
+	if (sys4e_449(254 /* SYS_semctl */, (uint32_t)semid, 0u, 9u /* SETALL */, (uint32_t)sem_init) != 0) {
+		(void)sys4e_449(254, (uint32_t)semid, 0u, 0u /* IPC_RMID */, 0u);
+		(void)sys3e(264, shm_va, 0u, 0u);
+		(void)sys3e(263, (uint32_t)shmid, 0u, 0u);
+		return 0xb2;
+	}
+
+	int msqid = sys3e(259 /* SYS_msgget */, 0u /* IPC_PRIVATE */, 01600u, 0u);
+	if (msqid < 0) {
+		(void)sys4e_449(254, (uint32_t)semid, 0u, 0u, 0u);
+		(void)sys3e(264, shm_va, 0u, 0u);
+		(void)sys3e(263, (uint32_t)shmid, 0u, 0u);
+		return 0xb2;
+	}
+	struct { int32_t mtype; char mtext[16]; } m30 = { 30, "MSG449_LOW30" }, m10 = { 10, "MSG449_HI10!" }, m20 = { 20, "MSG449_MID20" };
+	if (sys4e_449(260 /* SYS_msgsnd */, (uint32_t)msqid, (uint32_t)&m30, 12u, 0u) != 0 ||
+	    sys4e_449(260 /* SYS_msgsnd */, (uint32_t)msqid, (uint32_t)&m10, 12u, 0u) != 0 ||
+	    sys4e_449(260 /* SYS_msgsnd */, (uint32_t)msqid, (uint32_t)&m20, 12u, 0u) != 0) {
+		(void)sys3e(258, (uint32_t)msqid, 0u /* IPC_RMID */, 0u);
+		(void)sys4e_449(254, (uint32_t)semid, 0u, 0u, 0u);
+		(void)sys3e(264, shm_va, 0u, 0u);
+		(void)sys3e(263, (uint32_t)shmid, 0u, 0u);
+		return 0xb2;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/ulock449.bin");
+	int ufile = sys3e(5, (uint32_t)"/tmp/ulock449.bin", 0x0602u /* O_CREAT|O_TRUNC|O_RDWR */, 0644u);
+	if (ufile < 0) return 0xb2;
+	uint8_t zbuf[256];
+	memset(zbuf, 0, sizeof(zbuf));
+	for (int p = 0; p < 16; p++) {
+		if (write_all(ufile, (const char *)zbuf, 256) < 0) { sys1(6, (uint32_t)ufile); return 0xb2; }
+	}
+	uint32_t ul_va = sys_mmap_shared_rw(ufile, 4096u);
+	sys1(6, (uint32_t)ufile);
+	if (ul_va == 0u || ul_va >= 0xfffff000u) return 0xb2;
+	volatile uint32_t *ulp = (volatile uint32_t *)ul_va;
+	ulp[0] = 0x44900001u;
+	ulp[1] = 0u;
+	ulp[2] = 0x11223344u;
+	((volatile uint64_t *)(ul_va + 16u))[0] = 0x4490646411223344ull;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sysv_bind449");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len449 = unpack_zrle(g_sysv_bind449_zrle, (uint32_t)sizeof(g_sysv_bind449_zrle));
+	int sbin_w = sys3e(5, (uint32_t)"/tmp/sysv_bind449", 0x0601u, 0755u);
+	if (sbin_w < 0 || raw_len449 < 4096u || write_all(sbin_w, (const char *)g_zrle_buf, (int)raw_len449) < 0) return 0xb2;
+	sys1(6, (uint32_t)sbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len449, exp_cdhash);
+	if (cs_len == 0u) return 0xb3;
+
+	int sbin = sys3e(5, (uint32_t)"/tmp/sysv_bind449", 0u, 0u);
+	if (sbin < 0) return 0xb3;
+	(void)sys3e(92, (uint32_t)sbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)sbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)sbin);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)sbin); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)sbin); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)sbin); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	struct spw_adesc32_437 adesc;
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sysv_bind449", "--sysv-bind-449", (char *)0 };
+	char *cev[2] = { "SYSVBIND_ENV=449", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sysv_bind449", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)sbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb4;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x03000102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb5;
+	if (reg_rx.h.msgh_id != 0x4491 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb5;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t req_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&req_va, 4096u, 1u) != 0 || req_va < 0x4000u) return 0xb6;
+	struct s_cf_kv436 qitems[4];
+	memset(qitems, 0, sizeof(qitems));
+	qitems[0].key = "op"; qitems[0].vtype = 2u; qitems[0].ptr_val = "sysv_bind"; qitems[0].ptr_len = 9u;
+	qitems[1].key = "shmid"; qitems[1].vtype = 1u; qitems[1].u64_val = (uint64_t)(uint32_t)shmid;
+	qitems[2].key = "semid"; qitems[2].vtype = 1u; qitems[2].u64_val = (uint64_t)(uint32_t)semid;
+	qitems[3].key = "msqid"; qitems[3].vtype = 1u; qitems[3].u64_val = (uint64_t)(uint32_t)msqid;
+	int req_bplen = s_bplist_encode((void *)req_va, 4096u, qitems, 4u);
+	if (req_bplen < 30) return 0xb6;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4492;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = req_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 0u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)req_bplen;
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb6;
+
+	((volatile uint32_t *)req_va)[0] = 0xdead4490u;
+	sys3(-12, stask, req_va, 4096u);
+
+	/* Block in cross-process SYS_ulock_wait2 (544, UL_COMPARE_AND_WAIT_SHARED=3) until child flips ulp[0] to 0x44900002u! */
+	while (ulp[0] == 0x44900001u) {
+		int uw = sys_ulock_wait2_449s(3u /* UL_COMPARE_AND_WAIT_SHARED */, (void *)&ulp[0], 0x44900001ull, 3000000000ull /* 3s ns */);
+		if (uw < 0 && uw != -4 /* -EINTR */) break;
+	}
+	int ul_shared_ok = (ulp[0] == 0x44900002u);
+	ulp[1] = 0x4490ac49u;
+	__asm__ volatile("dmb ish" ::: "memory");
+	sys2(73 /* SYS_munmap */, ul_va, 4096u);
+	(void)sys1(10, (uint32_t)"/tmp/ulock449.bin");
+	if (!ul_shared_ok) return 0xb7;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb8;
+	if (rpc_p.h.msgh_id != 0x4493 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
+	    rpc_p.magic != 0x58504331u || rpc_p.fb_hash == 0u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u) {
+		return 0xb8;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	const void *st_ptr = 0;
+	uint32_t st_len = 0u, vt = 0u;
+	uint64_t rx_wq = 0ull, rx_heal = 0ull, rx_mac = 0ull, rx_ent = 0ull;
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t x = 0x4490u + s, y = 0xaa90u ^ (s << 4);
+		exp_xor ^= (((x * 0x01000193u) ^ (y << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+	}
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SB449", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "healed", &vt, &rx_heal, 0, 0) != 0 || vt != 1u || rx_heal != 0x4490fa17ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mac_learned", &vt, &rx_mac, 0, 0) != 0 || vt != 1u || rx_mac < 2ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "entropy_uniq", &vt, &rx_ent, 0, 0) != 0 || vt != 1u || rx_ent < 64ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct { int32_t mtype; char mtext[16]; } mack;
+	memset(&mack, 0, sizeof(mack));
+	int sysv_ok = (shmp[1] == 0x394f4b21u &&
+	    sys4e_449(254 /* SYS_semctl */, (uint32_t)semid, 0u, 5u /* GETVAL */, 0u) == 1 &&
+	    sys4e_449(254 /* SYS_semctl */, (uint32_t)semid, 1u, 5u /* GETVAL */, 0u) == 3 &&
+	    sys5e_449(261 /* SYS_msgrcv */, (uint32_t)msqid, (uint32_t)&mack, 12u, 99u, 0x0800u /* IPC_NOWAIT */) == 12 &&
+	    mack.mtype == 99 && s_memeq436(mack.mtext, "MSG449_ACK99", 12u));
+	(void)sys3e(258 /* SYS_msgctl */, (uint32_t)msqid, 0u /* IPC_RMID */, 0u);
+	(void)sys4e_449(254 /* SYS_semctl */, (uint32_t)semid, 0u, 0u /* IPC_RMID */, 0u);
+	(void)sys3e(264 /* SYS_shmdt */, shm_va, 0u, 0u);
+	(void)sys3e(263 /* SYS_shmctl */, (uint32_t)shmid, 0u /* IPC_RMID */, 0u);
+	if (!sysv_ok) return 0xba;
+
+	uint32_t ctask = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u) return 0xbe;
+	uint32_t dycnt = 0u, dyinfo[4];
+	if (mig_task_info_u32(ctask, sreply, 17, 3u, &dycnt, dyinfo) != 0 || dycnt != 3u) return 0xbe;
+	sys2(-18, stask, ctask);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4494;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xbf;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x7e) return 0xbf;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sysv_bind449");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SYSV_SIGALT_BINDFS_OK!");
+	return 0xbd;
+}
+
+/* #450: MIG 3603/3604 ARM_VFP_STATE (flavor=2, 65 words) + full posix_spawn file_actions/attr + VFPv4/NEON + BPF Ethernet + getfsstat64 */
+static __attribute__((noinline)) int mig_thread_get_vfp_state450(uint32_t th_port, uint32_t reply_port, uint32_t vfp_out[65]) {
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint8_t ndr[8];
+		int32_t flavor;
+		uint32_t cnt;
+	} req;
+	struct {
+		struct mach_hdr32 h;
+		uint8_t ndr[8];
+		int32_t ret;
+		uint32_t cnt;
+		uint32_t regs[65];
+		uint8_t tr[16];
+	} rep;
+	#pragma pack(pop)
+	union { typeof(req) q; typeof(rep) p; } u;
+	memset(&u, 0, sizeof(u));
+	u.q.h.msgh_bits = 19u | (21u << 8);
+	u.q.h.msgh_size = 40u;
+	u.q.h.msgh_remote_port = th_port;
+	u.q.h.msgh_local_port = reply_port;
+	u.q.h.msgh_id = 3603;
+	u.q.ndr[4] = 1u;
+	u.q.flavor = 2 /* ARM_VFP_STATE */;
+	u.q.cnt = 65u;
+	if (mach_msg7(&u, 0x113u, 40u, sizeof(rep), reply_port, 500u, 0u) != 0) return -1;
+	if (u.p.h.msgh_id != 3703 || u.p.ret != 0 || u.p.cnt != 65u) return -2;
+	for (uint32_t i = 0u; i < 65u; i++) vfp_out[i] = u.p.regs[i];
+	return 0;
+}
+
+static __attribute__((noinline)) int mig_thread_set_vfp_state450(uint32_t th_port, uint32_t reply_port, const uint32_t vfp_in[65]) {
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint8_t ndr[8];
+		int32_t flavor;
+		uint32_t cnt;
+		uint32_t regs[65];
+	} req;
+	struct {
+		struct mach_hdr32 h;
+		uint8_t ndr[8];
+		int32_t ret;
+		uint8_t tr[16];
+	} rep;
+	#pragma pack(pop)
+	union { typeof(req) q; typeof(rep) p; } u;
+	memset(&u, 0, sizeof(u));
+	u.q.h.msgh_bits = 19u | (21u << 8);
+	u.q.h.msgh_size = 300u;
+	u.q.h.msgh_remote_port = th_port;
+	u.q.h.msgh_local_port = reply_port;
+	u.q.h.msgh_id = 3604;
+	u.q.ndr[4] = 1u;
+	u.q.flavor = 2 /* ARM_VFP_STATE */;
+	u.q.cnt = 65u;
+	for (uint32_t i = 0u; i < 65u; i++) u.q.regs[i] = vfp_in[i];
+	if (mach_msg7(&u, 0x113u, 300u, 44u, reply_port, 500u, 0u) != 0) return -1;
+	if (u.p.h.msgh_id != 3704 || u.p.ret != 0) return -2;
+	return 0;
+}
+
+struct psfa_act450 {
+	int32_t psfaa_type;
+	uint32_t psfaa_fd_or_port;
+	union {
+		struct {
+			int32_t psfao_oflag;
+			uint16_t psfao_mode;
+			char psfao_path[1024];
+		} openargs;
+		struct {
+			int32_t psfad_newfd;
+		} dup2args;
+		struct {
+			char psfac_path[1024];
+		} chdirargs;
+	} u;
+};
+_Static_assert(sizeof(struct psfa_act450) == 1040, "psfa_act450 size must match kernel _psfa_action_t");
+
+struct psfa_list450 {
+	int32_t psfa_act_alloc;
+	int32_t psfa_act_count;
+	struct psfa_act450 acts[5];
+};
+_Static_assert(sizeof(struct psfa_list450) == 5208, "psfa_list450 size must match PSF_ACTIONS_SIZE(5)");
+
+static struct psfa_list450 g_spw_fa450;
+
+static __attribute__((noinline)) int sys_pipe_pair450(int out_fds[2]) {
+	register uint32_t r0 __asm__("r0") = 0u;
+	register uint32_t r1 __asm__("r1") = 0u;
+	register int32_t r12 __asm__("r12") = 42 /* SYS_pipe */;
+	uint32_t err = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"movcc %2, #0\n\t"
+		"movcs %2, #1\n\t"
+		: "+r"(r0), "+r"(r1), "=r"(err), "+r"(r12)
+		:
+		: "r2", "r3", "memory", "cc"
+	);
+	if (err) return -(int)r0;
+	out_fds[0] = (int)r0;
+	out_fds[1] = (int)r1;
+	return 0;
+}
+
+static __attribute__((noinline)) int run_spawnvfp(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Phase A: Isolated Session Login Accounting (setsid 147 + setlogin 50 + getlogin 49 + getdtablesize 89) */
+	int32_t ic_lg = 0;
+	int lg_pid = sys_fork_pair(&ic_lg);
+	if (lg_pid < 0) return 0xb1;
+	if (ic_lg) {
+		if (sys3e(147 /* SYS_setsid */, 0u, 0u, 0u) < 0) sys1(1, 0xe8);
+		if (sys3e(50 /* SYS_setlogin */, (uint32_t)"xnu450", 0u, 0u) != 0) sys1(1, 0xe9);
+		char lbuf[16];
+		memset(lbuf, 0, sizeof(lbuf));
+		if (sys3e(49 /* SYS_getlogin */, (uint32_t)lbuf, 16u, 0u) != 0 || !streq(lbuf, "xnu450")) sys1(1, 0xea);
+		if (sys3e(89 /* SYS_getdtablesize */, 0u, 0u, 0u) < 256) sys1(1, 0xeb);
+		sys1(1, 0x4b);
+	}
+	int lg_st = 0;
+	if (sys4(7 /* SYS_wait4 */, (uint32_t)lg_pid, (uint32_t)&lg_st, 0u, 0u) != lg_pid ||
+	    ((lg_st >> 8) & 0xff) != 0x4b) {
+		return 0xb1;
+	}
+
+	/* Phase B: Stage /tmp/spw450_dir, pipe -> IKOT_FILEPORT (430), 5 kernel file_actions, START_SUSPENDED + VFPv4 injection */
+	(void)sys1(10, (uint32_t)"/tmp/spw450_dir/sw.tmp");
+	(void)sys1(10, (uint32_t)"/tmp/spw450_dir/in.dat");
+	(void)sys1(137 /* SYS_rmdir */, (uint32_t)"/tmp/spw450_dir");
+	if (sys3e(136 /* SYS_mkdir */, (uint32_t)"/tmp/spw450_dir", 0755u, 0u) != 0) return 0xb2;
+	int infd = sys3e(5, (uint32_t)"/tmp/spw450_dir/in.dat", 0x0601u /* O_CREAT|O_TRUNC|O_WRONLY */, 0644u);
+	if (infd < 0 || write_all(infd, "PSFA450_OPEN_CHDIR_OK!!\n", 24) < 0) {
+		if (infd >= 0) sys1(6, (uint32_t)infd);
+		return 0xb2;
+	}
+	sys1(6, (uint32_t)infd);
+
+	int pfds[2] = { -1, -1 };
+	if (sys_pipe_pair450(pfds) != 0) return 0xb2;
+	uint32_t fp_port = 0u;
+	if (sys3e(430 /* SYS_fileport_makeport */, (uint32_t)pfds[1], (uint32_t)&fp_port, 0u) != 0 || fp_port == 0u) {
+		sys1(6, (uint32_t)pfds[0]);
+		sys1(6, (uint32_t)pfds[1]);
+		return 0xb2;
+	}
+	sys1(6, (uint32_t)pfds[1]); /* Only kernel IKOT_FILEPORT holds the pipe write-end now! */
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/spw_vfp450");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb2;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len450 = unpack_zrle(g_spw_vfp450_zrle, (uint32_t)sizeof(g_spw_vfp450_zrle));
+	int sbin_w = sys3e(5, (uint32_t)"/tmp/spw_vfp450", 0x0601u, 0755u);
+	if (sbin_w < 0 || raw_len450 < 4096u || write_all(sbin_w, (const char *)g_zrle_buf, (int)raw_len450) < 0) return 0xb2;
+	sys1(6, (uint32_t)sbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, raw_len450, exp_cdhash);
+	if (cs_len == 0u) return 0xb3;
+
+	int sbin = sys3e(5, (uint32_t)"/tmp/spw_vfp450", 0u, 0u);
+	if (sbin < 0) return 0xb3;
+	(void)sys3e(92, (uint32_t)sbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)sbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)sbin);
+		return 0xb3;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)sbin); return 0xb4; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)sbin); return 0xb4; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)sbin); return 0xb4; }
+
+	memset(g_spw_attr, 0, sizeof(g_spw_attr));
+	*(uint16_t *)&g_spw_attr[0] = 0x008eu;
+	*(uint32_t *)&g_spw_attr[4] = (1u << (30 - 1));
+	*(uint32_t *)&g_spw_attr[8] = (1u << (31 - 1));
+	*(uint32_t *)&g_spw_attr[12] = 0u;
+	*(uint32_t *)&g_spw_attr[16] = 12u;  /* psa_binprefs[0] = CPU_TYPE_ARM (12) */
+	*(uint32_t *)&g_spw_attr[112] = 12u; /* psa_subcpuprefs[0] = CPU_SUBTYPE_ARM_V7K (12) */
+
+	memset(&g_spw_fa450, 0, sizeof(g_spw_fa450));
+	g_spw_fa450.psfa_act_alloc = 5;
+	g_spw_fa450.psfa_act_count = 5;
+	g_spw_fa450.acts[0].psfaa_type = 5;
+	memcpy(g_spw_fa450.acts[0].u.chdirargs.psfac_path, "/tmp/spw450_dir", 16u);
+	g_spw_fa450.acts[1].psfaa_type = 0;
+	g_spw_fa450.acts[1].psfaa_fd_or_port = 5u;
+	g_spw_fa450.acts[1].u.openargs.psfao_oflag = 0;
+	g_spw_fa450.acts[1].u.openargs.psfao_mode = 0u;
+	memcpy(g_spw_fa450.acts[1].u.openargs.psfao_path, "in.dat", 7u);
+	g_spw_fa450.acts[2].psfaa_type = 4;
+	g_spw_fa450.acts[2].psfaa_fd_or_port = fp_port;
+	g_spw_fa450.acts[2].u.dup2args.psfad_newfd = 6;
+	g_spw_fa450.acts[3].psfaa_type = 2;
+	g_spw_fa450.acts[3].psfaa_fd_or_port = 6u;
+	g_spw_fa450.acts[3].u.dup2args.psfad_newfd = 7;
+	g_spw_fa450.acts[4].psfaa_type = 1;
+	g_spw_fa450.acts[4].psfaa_fd_or_port = 6u;
+
+	struct { uint32_t attr_size, attrp, file_actions_size, file_actions, rsv[14]; } adesc;
+	_Static_assert(sizeof(adesc) == 72, "user32__posix_spawn_args_desc is 72 bytes");
+	memset(&adesc, 0, sizeof(adesc));
+	adesc.attr_size = 188u;
+	adesc.attrp = (uint32_t)g_spw_attr;
+	adesc.file_actions_size = (uint32_t)sizeof(g_spw_fa450);
+	adesc.file_actions = (uint32_t)&g_spw_fa450;
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/spw_vfp450", "--spw-vfp-450", (char *)0 };
+	char *cev[2] = { "SPWVFP_ENV=450", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/spw_vfp450", (uint32_t)&adesc, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)sbin);
+	sys2(-18, stask, fp_port);
+	if (spw_rc != 0 || cpid <= 2) {
+		sys1(6, (uint32_t)pfds[0]);
+		return 0xb4;
+	}
+
+	uint32_t ctask = 0u, th_arr_va = 0u, th_cnt = 0u;
+	if (sys3(-45, stask, (uint32_t)cpid, (uint32_t)&ctask) != 0 || ctask == 0u ||
+	    mig_task_threads(ctask, sreply, &th_arr_va, &th_cnt) != 0 || th_cnt == 0u) {
+		(void)sys3e(37, (uint32_t)cpid, 9u, 1u);
+		sys1(6, (uint32_t)pfds[0]);
+		return 0xb5;
+	}
+	uint32_t cth0 = ((uint32_t *)th_arr_va)[0];
+	uint32_t gprs[17], vfp_st[65], vfp_chk[65];
+	memset(gprs, 0, sizeof(gprs));
+	memset(vfp_st, 0, sizeof(vfp_st));
+	memset(vfp_chk, 0, sizeof(vfp_chk));
+	int inj_ok = 0;
+	if (mig_thread_get_arm_state(cth0, sreply, gprs) == 0 &&
+	    gprs[15] != 0u && gprs[13] != 0u &&
+	    mig_thread_get_vfp_state450(cth0, sreply, vfp_st) == 0) {
+		vfp_st[28] = 0x00000000u; vfp_st[29] = 0x407c2800u;
+		vfp_st[30] = 0x00000000u; vfp_st[31] = 0x40304000u;
+		if (mig_thread_set_vfp_state450(cth0, sreply, vfp_st) == 0 &&
+		    mig_thread_get_vfp_state450(cth0, sreply, vfp_chk) == 0 &&
+		    vfp_chk[29] == 0x407c2800u && vfp_chk[31] == 0x40304000u) {
+			inj_ok = 1;
+		}
+	}
+	for (uint32_t i = 0u; i < th_cnt; i++) sys2(-18, stask, ((uint32_t *)th_arr_va)[i]);
+	sys3(-12, stask, th_arr_va, 4096u);
+	sys2(-18, stask, ctask);
+	if (!inj_ok) {
+		(void)sys3e(37, (uint32_t)cpid, 9u, 1u);
+		sys1(6, (uint32_t)pfds[0]);
+		return 0xb5;
+	}
+
+	(void)sys3e(37, (uint32_t)cpid, 31u /* SIGUSR2 */, 1u);
+	if (sys3e(37, (uint32_t)cpid, 19u /* SIGCONT */, 1u) != 0) {
+		(void)sys3e(37, (uint32_t)cpid, 9u, 1u);
+		sys1(6, (uint32_t)pfds[0]);
+		return 0xb5;
+	}
+
+	char pipe_rx[16];
+	memset(pipe_rx, 0, sizeof(pipe_rx));
+	int prn = sys3e(3, (uint32_t)pfds[0], (uint32_t)pipe_rx, 14u);
+	sys1(6, (uint32_t)pfds[0]);
+	if (prn != 14 || !s_memeq436(pipe_rx, "FP450_PIPE_OK!", 14u)) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4501 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "spw_vfp", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4502;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4503 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4500u + s;
+		uint32_t b = 0xbb50u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_fma = 0ull, rx_bpf = 0ull, rx_fs = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SV450", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfp_fma_hi", &vt, &rx_fma, 0, 0) != 0 || vt != 1u || rx_fma != 0x40bc9900ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bpf_recv", &vt, &rx_bpf, 0, 0) != 0 || vt != 1u || rx_bpf < 2ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fs_cnt", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs < 3ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4504;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x7f) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/spw450_dir/in.dat");
+	(void)sys1(137, (uint32_t)"/tmp/spw450_dir");
+	(void)sys1(10, (uint32_t)"/tmp/spw_vfp450");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SPAWNFA_VFP_NEON_OK!");
+	return 0xbe;
+}
+
+
+/* #451: Cross-Task Mach mach_vm_remap_external (MIG 4813, 32-bit kernel 4B mach_vm_address_t -> 76B req / 48B rep) */
+static __attribute__((noinline)) int mig_vm_remap451(
+    uint32_t target_task, uint32_t reply_port, uint32_t src_task,
+    uint32_t src_addr, uint32_t size, int copy_flag,
+    uint32_t *out_addr, int32_t *out_cur_prot, int32_t *out_max_prot) {
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 st;
+		uint8_t ndr[8];
+		uint32_t target_address;
+		uint32_t size;
+		uint32_t mask;
+		int32_t flags;
+		uint32_t src_address;
+		int32_t copy;
+		int32_t inheritance;
+	} req;
+	struct {
+		struct mach_hdr32 h;
+		uint8_t ndr[8];
+		int32_t ret;
+		uint32_t target_address;
+		int32_t cur_prot;
+		int32_t max_prot;
+		uint8_t tr[24];
+	} rep;
+	#pragma pack(pop)
+	_Static_assert(sizeof(req) == 76, "MIG 4813 32-bit kernel request size must be 76 bytes");
+	memset(&req, 0, sizeof(req));
+	memset(&rep, 0, sizeof(rep));
+	req.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	req.h.msgh_size = 76u;
+	req.h.msgh_remote_port = target_task;
+	req.h.msgh_local_port = reply_port;
+	req.h.msgh_id = 4813;
+	req.desc_cnt = 1u;
+	req.st.name = src_task;
+	req.st.disposition = 19u /* MACH_MSG_TYPE_COPY_SEND */;
+	req.st.type = 0u /* MACH_MSG_PORT_DESCRIPTOR */;
+	req.ndr[4] = 1u;
+	req.target_address = 0u;
+	req.size = size;
+	req.mask = 0u;
+	req.flags = 1 /* VM_FLAGS_ANYWHERE */;
+	req.src_address = src_addr;
+	req.copy = copy_flag;
+	req.inheritance = 0 /* VM_INHERIT_SHARE */;
+	if (mach_msg7(&req, 1u, 76u, 0u, 0u, 0u, 0u) != 0) return -1;
+	if (mach_msg7(&rep, 0x102u, 0u, sizeof(rep), reply_port, 2000u, 0u) != 0) return -2;
+	if (rep.h.msgh_id != 4913 || rep.ret != 0 || rep.target_address == 0u) return -3;
+	*out_addr = rep.target_address;
+	*out_cur_prot = rep.cur_prot;
+	*out_max_prot = rep.max_prot;
+	return 0;
+}
+
+static __attribute__((noinline)) int run_excpmtu459(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/icmp6_pset458");
+	(void)sys1(10, (uint32_t)"/tmp/exc_pmtu459");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/exc_pmtu459", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_exc_pmtu459_zrle, (uint32_t)sizeof(g_exc_pmtu459_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_exc_pmtu459_zrle, (uint32_t)sizeof(g_exc_pmtu459_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/exc_pmtu459", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/exc_pmtu459", "--excpmtu-459", (char *)0 };
+	char *cev[2] = { "EXCPMTU_ENV=459", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/exc_pmtu459", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4591 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "exc_pmtu", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4592;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4593 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4590u + s;
+		uint32_t b = 0xd459u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_ec = 0ull, rx_pm = 0ull, rx_sm = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "EP459", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "exc_cnt", &vt, &rx_ec, 0, 0) != 0 || vt != 1u || rx_ec != 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pmtu", &vt, &rx_pm, 0, 0) != 0 || vt != 1u || rx_pm != 1360ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ssm_mask", &vt, &rx_sm, 0, 0) != 0 || vt != 1u || rx_sm != 0x3full) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4594;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x88) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/exc_pmtu459");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MACH_EXC_SEMA_PMTU459_OK!");
+	return 0xc7;
+}
+
+static __attribute__((noinline)) int run_icmp6pset458(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Platform-binary supervisor check: /bin/sysinfo (CS_PLATFORM_BINARY) passes permission gate (not -EPERM) */
+	int32_t dummy_fsid[2] = { 0x4580458, 0x4580458 };
+	uint64_t dummy_ino = 2ull;
+	int plat_rc = sys3e(479 /* SYS_openbyid_np */, (uint32_t)dummy_fsid, (uint32_t)&dummy_ino, 0u);
+	if (plat_rc >= 0 || plat_rc == -1 /* must NOT fail with EPERM */) {
+		return 0xb2;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/raw6_port457");
+	(void)sys1(10, (uint32_t)"/tmp/icmp6_pset458_unent");
+	(void)sys1(10, (uint32_t)"/tmp/icmp6_pset458");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	/* Unentitled non-platform binary check: ad-hoc signed WITHOUT com.apple.private.vfs.open-by-id MUST get -EPERM (-1) -> exit 0x4f */
+	{
+		static const char k_xml_unent[] =
+			"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+			"<plist version=\"1.0\"><dict><key>com.apple.msm8909.sec440</key><true/></dict></plist>";
+		int uw = sys3e(5, (uint32_t)"/tmp/icmp6_pset458_unent", 0x0601u, 0755u);
+		if (uw < 0 || write_all(uw, (const char *)g_zrle_buf, (int)unpack_zrle(g_icmp6_pset458_zrle, (uint32_t)sizeof(g_icmp6_pset458_zrle))) < 0) return 0xb3;
+		sys1(6, (uint32_t)uw);
+		uint8_t u_cdh[20];
+		memset(u_cdh, 0, sizeof(u_cdh));
+		uint32_t u_cslen = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle(g_icmp6_pset458_zrle, (uint32_t)sizeof(g_icmp6_pset458_zrle)), k_xml_unent, (uint32_t)(sizeof(k_xml_unent) - 1u), u_cdh);
+		if (u_cslen == 0u) return 0xb3;
+		int ur = sys3e(5, (uint32_t)"/tmp/icmp6_pset458_unent", 0u, 0u);
+		if (ur < 0) return 0xb3;
+		(void)sys3e(92, (uint32_t)ur, 2u, 1u);
+		struct user32_fsignatures440 ufs;
+		ufs.fs_file_start = 0ull;
+		ufs.fs_blob_start = (uint32_t)g_cs_superblob440;
+		ufs.fs_blob_size = u_cslen;
+		if (sys3e(92, (uint32_t)ur, 59u, (uint32_t)&ufs) != 0) { sys1(6, (uint32_t)ur); return 0xb3; }
+		int upid = 0;
+		char *uav[3] = { "/tmp/icmp6_pset458_unent", "--unent458", (char *)0 };
+		char *uev[2] = { "ICMP6PSET_ENV=458", (char *)0 };
+		int urc = sys5_errno(244, (uint32_t)&upid, (uint32_t)"/tmp/icmp6_pset458_unent", 0u, (uint32_t)uav, (uint32_t)uev);
+		sys1(6, (uint32_t)ur);
+		if (urc != 0 || upid <= 2) { (void)sys1(10, (uint32_t)"/tmp/icmp6_pset458_unent"); return 0xb3; }
+		int ust = -1;
+		int uw_pid = sys4(7 /* SYS_wait4 */, (uint32_t)upid, (uint32_t)&ust, 0u, 0u);
+		(void)sys1(10, (uint32_t)"/tmp/icmp6_pset458_unent");
+		if (uw_pid != upid || (ust & 0x7f) != 0 || ((ust >> 8) & 0xff) != 0x4f) return 0xb3;
+	}
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/icmp6_pset458", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_icmp6_pset458_zrle, (uint32_t)sizeof(g_icmp6_pset458_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_icmp6_pset458_zrle, (uint32_t)sizeof(g_icmp6_pset458_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/icmp6_pset458", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/icmp6_pset458", "--icmp6pset-458", (char *)0 };
+	char *cev[2] = { "ICMP6PSET_ENV=458", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/icmp6_pset458", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4581 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "icmp6_pset", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4582;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4583 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4580u + s;
+		uint32_t b = 0xd458u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_cm = 0ull, rx_idrn = 0ull, rx_ps = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "IP458", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cmsg_mask", &vt, &rx_cm, 0, 0) != 0 || vt != 1u || rx_cm != 0xfull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "openbyid_rn", &vt, &rx_idrn, 0, 0) != 0 || vt != 1u || rx_idrn != 26ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pset_cnt", &vt, &rx_ps, 0, 0) != 0 || vt != 1u || rx_ps != 2ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4584;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x87) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/icmp6_pset458");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("ICMPV6_FILTER_HOPOPTS_DSTOPTS_OK!");
+	return 0xc6;
+}
+
+static __attribute__((noinline)) int run_raw6port457(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/esp6_fd456");
+	(void)sys1(10, (uint32_t)"/tmp/raw6_port457");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/raw6_port457", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_raw6_port457_zrle, (uint32_t)sizeof(g_raw6_port457_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_raw6_port457_zrle, (uint32_t)sizeof(g_raw6_port457_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/raw6_port457", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/raw6_port457", "--raw6port-457", (char *)0 };
+	char *cev[2] = { "RAW6PORT_ENV=457", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/raw6_port457", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 5000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4571 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "raw6_port", 9u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4572;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4573 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4570u + s;
+		uint32_t b = 0xd457u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_frags = 0ull, rx_dnr = 0ull, rx_ipc = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "RP457", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "frag_cnt", &vt, &rx_frags, 0, 0) != 0 || vt != 1u || rx_frags < 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dnr_total", &vt, &rx_dnr, 0, 0) != 0 || vt != 1u || rx_dnr < 1ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ipc_inuse", &vt, &rx_ipc, 0, 0) != 0 || vt != 1u || rx_ipc < 3ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4574;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x86) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/raw6_port457");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("IPV6_RAWCSUM_FRAG4K_OFD_OK!");
+	return 0xc5;
+}
+
+static __attribute__((noinline)) int run_esp6fd456(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pktap_ah455");
+	(void)sys1(10, (uint32_t)"/tmp/esp6_fd456");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/esp6_fd456", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_esp6_fd456_zrle, (uint32_t)sizeof(g_esp6_fd456_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_esp6_fd456_zrle, (uint32_t)sizeof(g_esp6_fd456_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/esp6_fd456", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/esp6_fd456", "--esp6fd-456", (char *)0 };
+	char *cev[2] = { "ESP6FD_ENV=456", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/esp6_fd456", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 5000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4561 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "esp6_fd", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4562;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4563 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4560u + s;
+		uint32_t b = 0xd456u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_spi = 0ull, rx_wlen = 0ull, rx_fdc = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "EF456", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "esp6_spi", &vt, &rx_spi, 0, 0) != 0 || vt != 1u || rx_spi < 0x4560ull || rx_spi > 0x456full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "esp6_wire_len", &vt, &rx_wlen, 0, 0) != 0 || vt != 1u || rx_wlen < 96ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fd_cnt", &vt, &rx_fdc, 0, 0) != 0 || vt != 1u || rx_fdc < 4ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4564;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x85) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/esp6_fd456");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("IPV6_ESP256_IKEV2_SADB_OK!");
+	return 0xc4;
+}
+
+static __attribute__((noinline)) int run_pktapah455(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/ipsec_zone454");
+	(void)sys1(10, (uint32_t)"/tmp/pktap_ah455");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/pktap_ah455", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_pktap_ah455_zrle, (uint32_t)sizeof(g_pktap_ah455_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_pktap_ah455_zrle, (uint32_t)sizeof(g_pktap_ah455_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/pktap_ah455", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/pktap_ah455", "--pktapah-455", (char *)0 };
+	char *cev[2] = { "PKTAPAH_ENV=455", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/pktap_ah455", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 5000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4551 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "pktap_ah", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4552;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4553 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4550u + s;
+		uint32_t b = 0xd455u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_ah = 0ull, rx_pk = 0ull, rx_tc = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PA455", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ah_wire_len", &vt, &rx_ah, 0, 0) != 0 || vt != 1u || rx_ah < 72ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pktap_len", &vt, &rx_pk, 0, 0) != 0 || vt != 1u || rx_pk < 210ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "thr_cnt", &vt, &rx_tc, 0, 0) != 0 || vt != 1u || rx_tc < 1ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4554;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x84) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/pktap_ah455");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PKTAP_IPSEC_AH_MPTCP_OK!");
+	return 0xc3;
+}
+
+static __attribute__((noinline)) int run_ipsec454(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pflog_bond453");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/ipsec_zone454", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_ipsec_zone454_zrle, (uint32_t)sizeof(g_ipsec_zone454_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_ipsec_zone454_zrle, (uint32_t)sizeof(g_ipsec_zone454_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/ipsec_zone454", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/ipsec_zone454", "--ipseczone-454", (char *)0 };
+	char *cev[2] = { "IPSECZONE_ENV=454", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/ipsec_zone454", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 5000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4541 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "ipsec_zone", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4542;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4543 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4540u + s;
+		uint32_t b = 0xd454u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_ewlen = 0ull, rx_lg = 0ull, rx_zc = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "IZ454", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "esp_wire_len", &vt, &rx_ewlen, 0, 0) != 0 || vt != 1u || rx_ewlen < 84ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "lockgrp_cnt", &vt, &rx_lg, 0, 0) != 0 || vt != 1u || rx_lg < 20ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "zone_cnt", &vt, &rx_zc, 0, 0) != 0 || vt != 1u || rx_zc < 30ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4544;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x83) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/ipsec_zone454");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("IPSEC_ESP_PFKEYV2_OK!");
+	return 0xc2;
+}
+
+static __attribute__((noinline)) int run_pflogbond(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pflog_bond453");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/pflog_bond453", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_pflog_bond453_zrle, (uint32_t)sizeof(g_pflog_bond453_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_pflog_bond453_zrle, (uint32_t)sizeof(g_pflog_bond453_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/pflog_bond453", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/pflog_bond453", "--pflog-bond-453", (char *)0 };
+	char *cev[2] = { "PFLOGBOND_ENV=453", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/pflog_bond453", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 5000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4531 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "pflog_bond", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4532;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4533 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4530u + s;
+		uint32_t b = 0xd453u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_bsel = 0ull, rx_ticks = 0ull, rx_usage = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PB453", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bond_sel", &vt, &rx_bsel, 0, 0) != 0 || vt != 1u || rx_bsel != 1ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cpu_ticks", &vt, &rx_ticks, 0, 0) != 0 || vt != 1u || rx_ticks == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "self_usage", &vt, &rx_usage, 0, 0) != 0 || vt != 1u || rx_usage == 0ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4534;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x82) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/pflog_bond453");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PFLOG_BOND8023AD_OK!");
+	return 0xc1;
+}
+
+static __attribute__((noinline)) int run_rrgifclk(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/rr_gif452");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int rbin_w = sys3e(5, (uint32_t)"/tmp/rr_gif452", 0x0601u, 0755u);
+	if (rbin_w < 0 || write_all(rbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_rr_gif452_zrle, (uint32_t)sizeof(g_rr_gif452_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)rbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_rr_gif452_zrle, (uint32_t)sizeof(g_rr_gif452_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int rbin = sys3e(5, (uint32_t)"/tmp/rr_gif452", 0u, 0u);
+	if (rbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)rbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)rbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)rbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)rbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)rbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)rbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/rr_gif452", "--rr-gif-452", (char *)0 };
+	char *cev[2] = { "RRGIF_ENV=452", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/rr_gif452", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)rbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4521 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "rr_gif", 6u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4522;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4523 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4520u + s;
+		uint32_t b = 0xd452u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_rr = 0ull, rx_gif = 0ull, rx_clk = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "RG452", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "rr_rec", &vt, &rx_rr, 0, 0) != 0 || vt != 1u || rx_rr != 0x0452ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gif_bpf", &vt, &rx_gif, 0, 0) != 0 || vt != 1u || rx_gif < 60ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "clk_res", &vt, &rx_clk, 0, 0) != 0 || vt != 1u || rx_clk == 0ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4524;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x81) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/rr_gif452");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("RESTARTABLE_GIF6IN4_OK!");
+	return 0xc0;
+}
+
+static __attribute__((noinline)) int run_fsevmvlan(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Phase A: Cross-Task Zero-Copy Mach mach_vm_remap_external (MIG 4813) + SYS_task_read_for_pid (539) */
+	int c2p[2] = { -1, -1 }, p2c[2] = { -1, -1 };
+	if (sys_pipe_pair450(c2p) != 0 || sys_pipe_pair450(p2c) != 0) return 0xb1;
+	int32_t ic_rm = 0;
+	int rm_pid = sys_fork_pair(&ic_rm);
+	if (rm_pid < 0) return 0xb1;
+	if (ic_rm) {
+		sys1(6, (uint32_t)c2p[0]);
+		sys1(6, (uint32_t)p2c[1]);
+		uint32_t ctk = (uint32_t)sys0(-28);
+		uint32_t cva = 0u;
+		if (sys4(-10, ctk, (uint32_t)&cva, 4096u, 1u) != 0 || cva == 0u) sys1(1, 0xe1);
+		volatile uint32_t *cp = (volatile uint32_t *)cva;
+		cp[0] = 0x451cafe1u;
+		cp[1] = (uint32_t)sys0(20);
+		cp[16] = 0x11111111u;
+		if (write_all(c2p[1], (const char *)&cva, 4) < 0) sys1(1, 0xe2);
+		uint8_t go = 0u;
+		if (sys3(3, (uint32_t)p2c[0], (uint32_t)&go, 1u) != 1 || go != 0x5au) sys1(1, 0xe3);
+		/* Observe zero-copy physical page write performed directly in parent's remapped VA! */
+		if (cp[16] != 0x451beef2u) sys1(1, 0xe4);
+		cp[0] = 0x451daad3u;
+		sys1(6, (uint32_t)c2p[1]);
+		sys1(6, (uint32_t)p2c[0]);
+		sys1(1, 0x4c);
+	}
+	sys1(6, (uint32_t)c2p[1]);
+	sys1(6, (uint32_t)p2c[0]);
+	uint32_t child_va = 0u;
+	if (sys3(3, (uint32_t)c2p[0], (uint32_t)&child_va, 4u) != 4 || child_va == 0u) {
+		sys1(6, (uint32_t)c2p[0]); sys1(6, (uint32_t)p2c[1]); return 0xb2;
+	}
+	uint32_t tread_port = 0u, ctask_port = 0u;
+	if (sys3e(539 /* SYS_task_read_for_pid */, stask, (uint32_t)rm_pid, (uint32_t)&tread_port) != 0 ||
+	    tread_port == 0u || tread_port == stask ||
+	    sys3(-45 /* task_for_pid */, stask, (uint32_t)rm_pid, (uint32_t)&ctask_port) != 0 ||
+	    ctask_port == 0u) {
+		sys1(6, (uint32_t)c2p[0]); sys1(6, (uint32_t)p2c[1]); return 0xb2;
+	}
+	uint32_t sh_va = 0u, cow_va = 0u;
+	int32_t sh_cur = 0, sh_max = 0, cow_cur = 0, cow_max = 0;
+	if (mig_vm_remap451(stask, sreply, ctask_port, child_va, 4096u, 0 /* copy=FALSE: live shared */, &sh_va, &sh_cur, &sh_max) != 0 ||
+	    (sh_cur & 3) != 3 || (sh_max & 3) != 3 ||
+	    mig_vm_remap451(stask, sreply, ctask_port, child_va, 4096u, 1 /* copy=TRUE: CoW snapshot */, &cow_va, &cow_cur, &cow_max) != 0) {
+		sys1(6, (uint32_t)c2p[0]); sys1(6, (uint32_t)p2c[1]); return 0xb3;
+	}
+	volatile uint32_t *shp = (volatile uint32_t *)sh_va;
+	volatile uint32_t *cowp = (volatile uint32_t *)cow_va;
+	if (shp[0] != 0x451cafe1u || shp[1] != (uint32_t)rm_pid || cowp[0] != 0x451cafe1u) {
+		sys1(6, (uint32_t)c2p[0]); sys1(6, (uint32_t)p2c[1]); return 0xb3;
+	}
+	shp[16] = 0x451beef2u;
+	uint8_t wake_b = 0x5au;
+	(void)write_all(p2c[1], (const char *)&wake_b, 1);
+	sys1(6, (uint32_t)c2p[0]);
+	sys1(6, (uint32_t)p2c[1]);
+
+	int rm_st = 0;
+	if (sys4(7, (uint32_t)rm_pid, (uint32_t)&rm_st, 0u, 0u) != rm_pid ||
+	    ((rm_st >> 8) & 0xff) != 0x4c ||
+	    shp[0] != 0x451daad3u /* zero-copy shared page reflects child's post-wake write! */ ||
+	    cowp[0] != 0x451cafe1u /* CoW remapped page remained isolated! */) {
+		return 0xb3;
+	}
+	sys3(-12, stask, sh_va, 4096u);
+	sys3(-12, stask, cow_va, 4096u);
+	sys2(-18, stask, tread_port);
+	sys2(-18, stask, ctask_port);
+
+	/* Phase B: Stage & Code-Sign /tmp/fse_vlan451 PIE Daemon */
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/fse_vlan451");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int fbin_w = sys3e(5, (uint32_t)"/tmp/fse_vlan451", 0x0601u, 0755u);
+	if (fbin_w < 0 || write_all(fbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_fse_vlan451_zrle, (uint32_t)sizeof(g_fse_vlan451_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)fbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_fse_vlan451_zrle, (uint32_t)sizeof(g_fse_vlan451_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int fbin = sys3e(5, (uint32_t)"/tmp/fse_vlan451", 0u, 0u);
+	if (fbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)fbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)fbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)fbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)fbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)fbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)fbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/fse_vlan451", "--fse-vlan-451", (char *)0 };
+	char *cev[2] = { "FSEVLAN_ENV=451", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/fse_vlan451", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)fbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 4000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4511 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "fse_vlan", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4512;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4513 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4510u + s;
+		uint32_t b = 0xcc51u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_fse = 0ull, rx_sf = 0ull, rx_ntp = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "FV451", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fse_cnt", &vt, &rx_fse, 0, 0) != 0 || vt != 1u || rx_fse < 3ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sf_sent", &vt, &rx_sf, 0, 0) != 0 || vt != 1u || rx_sf != 151ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ntp_tol", &vt, &rx_ntp, 0, 0) != 0 || vt != 1u || rx_ntp == 0ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4514;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x80) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/fse_vlan451");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("FSEVENTS_FDESC_OK!");
+	return 0xbf;
+}
+
+static __attribute__((noinline)) int run_psemmsf460(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/exc_pmtu459");
+	(void)sys1(10, (uint32_t)"/tmp/psem_msf460");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int pbin_w = sys3e(5, (uint32_t)"/tmp/psem_msf460", 0x0601u, 0755u);
+	if (pbin_w < 0 || write_all(pbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_psem_msf460_zrle, (uint32_t)sizeof(g_psem_msf460_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)pbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_psem_msf460_zrle, (uint32_t)sizeof(g_psem_msf460_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int pbin = sys3e(5, (uint32_t)"/tmp/psem_msf460", 0u, 0u);
+	if (pbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)pbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)pbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)pbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)pbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/psem_msf460", "--psemmsf-460", (char *)0 };
+	char *cev[2] = { "PSEMMSF_ENV=460", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/psem_msf460", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)pbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4601 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "psem_msf", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4602;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4603 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4600u + s;
+		uint32_t b = 0xd460u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_ab = 0ull, rx_mc = 0ull, rx_ms = 0ull, rx_ps = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PM460", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "abrt_rc", &vt, &rx_ab, 0, 0) != 0 || vt != 1u || rx_ab != 0x10004005ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mcast6_in", &vt, &rx_mc, 0, 0) != 0 || vt != 1u || rx_mc == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "msf_mask", &vt, &rx_ms, 0, 0) != 0 || vt != 1u || rx_ms != 0x1full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "psem_ok", &vt, &rx_ps, 0, 0) != 0 || vt != 1u || rx_ps != 1ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4604;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x89) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/psem_msf460");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PSEM_THRACT_MSFILTER460_OK!");
+	return 0xc8;
+}
+
+static __attribute__((noinline)) int run_tknqos461(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/psem_msf460");
+	(void)sys1(10, (uint32_t)"/tmp/tkn_qos461");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int tbin_w = sys3e(5, (uint32_t)"/tmp/tkn_qos461", 0x0601u, 0755u);
+	if (tbin_w < 0 || write_all(tbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_tkn_qos461_zrle, (uint32_t)sizeof(g_tkn_qos461_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)tbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_tkn_qos461_zrle, (uint32_t)sizeof(g_tkn_qos461_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int tbin = sys3e(5, (uint32_t)"/tmp/tkn_qos461", 0u, 0u);
+	if (tbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)tbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)tbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)tbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)tbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)tbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)tbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/tkn_qos461", "--tknqos-461", (char *)0 };
+	char *cev[2] = { "TKNQOS_ENV=461", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/tkn_qos461", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)tbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4611 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "tkn_qos", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4612;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4613 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4610u + s;
+		uint32_t b = 0xd461u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_pg = 0ull, rx_qm = 0ull, rx_td = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "TQ461", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "purg_sz", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg < 16384ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "qos_mask", &vt, &rx_qm, 0, 0) != 0 || vt != 1u || rx_qm != 0x0full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tok_dead", &vt, &rx_td, 0, 0) != 0 || vt != 1u || rx_td != 56ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4614;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x8a) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/tkn_qos461");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("IDTOK_SUSP2_PURGABLE461_OK!");
+	return 0xc9;
+}
+
+static __attribute__((noinline)) int run_tcppol462(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/tkn_qos461");
+	(void)sys1(10, (uint32_t)"/tmp/tcp_pol462");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int tbin_w = sys3e(5, (uint32_t)"/tmp/tcp_pol462", 0x0601u, 0755u);
+	if (tbin_w < 0 || write_all(tbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_tcp_pol462_zrle, (uint32_t)sizeof(g_tcp_pol462_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)tbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_tcp_pol462_zrle, (uint32_t)sizeof(g_tcp_pol462_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int tbin = sys3e(5, (uint32_t)"/tmp/tcp_pol462", 0u, 0u);
+	if (tbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)tbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)tbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)tbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)tbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)tbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)tbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/tcp_pol462", "--tcppol-462", (char *)0 };
+	char *cev[2] = { "TCPPOL_ENV=462", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/tcp_pol462", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)tbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4621 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "tcp_pol", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4622;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4623 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4620u + s;
+		uint32_t b = 0xd462u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_df = 0ull, rx_mtu = 0ull, rx_tm = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "TP462", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "defunct_ok", &vt, &rx_df, 0, 0) != 0 || vt != 1u || rx_df != 3ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "if2_lo_mtu", &vt, &rx_mtu, 0, 0) != 0 || vt != 1u || rx_mtu != 16384ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tcp_mask", &vt, &rx_tm, 0, 0) != 0 || vt != 1u || rx_tm != 0x0full) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4624;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x8b) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/tcp_pol462");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("TASKPOL_PIDSUSP_SWAPG462_OK!");
+	return 0xca;
+}
+
+static __attribute__((noinline)) int run_nagkev463(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/tcp_pol462");
+	(void)sys1(10, (uint32_t)"/tmp/nag_kev463");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int nbin_w = sys3e(5, (uint32_t)"/tmp/nag_kev463", 0x0601u, 0755u);
+	if (nbin_w < 0 || write_all(nbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_nag_kev463_zrle, (uint32_t)sizeof(g_nag_kev463_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)nbin_w);
+
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob440(g_zrle_buf, unpack_zrle(g_nag_kev463_zrle, (uint32_t)sizeof(g_nag_kev463_zrle)), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int nbin = sys3e(5, (uint32_t)"/tmp/nag_kev463", 0u, 0u);
+	if (nbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)nbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)nbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)nbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)nbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)nbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)nbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/nag_kev463", "--nagkev-463", (char *)0 };
+	char *cev[2] = { "NAGKEV_ENV=463", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/nag_kev463", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)nbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4631 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "nag_kev", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4632;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4633 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4630u + s;
+		uint32_t b = 0xd463u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_km = 0ull, rx_nm = 0ull, rx_pm = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "NK463", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "kev_mask", &vt, &rx_km, 0, 0) != 0 || vt != 1u || rx_km != 0x0full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "notif_mask", &vt, &rx_nm, 0, 0) != 0 || vt != 1u || rx_nm != 7ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "page_mask", &vt, &rx_pm, 0, 0) != 0 || vt != 1u || rx_pm != 5ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4634;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x8c) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/nag_kev463");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("NETAGENT_KEV_NECPMATCH463_OK!");
+	return 0xcb;
+}
+
+static __attribute__((noinline)) int run_vchtrk464(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Unentitled platform process must be denied SYS_tracker_action (546) with -EPERM (-1) */
+	uint8_t gate_buf[64];
+	memset(gate_buf, 0, sizeof(gate_buf));
+	if (sys3e(546 /* SYS_tracker_action */, 3u /* DUMP_ALL */, (uint32_t)gate_buf, sizeof(gate_buf)) != -1 /* -EPERM */) {
+		return 0xb2;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/nag_kev463");
+	(void)sys1(10, (uint32_t)"/tmp/vch_trk464");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int vbin_w = sys3e(5, (uint32_t)"/tmp/vch_trk464", 0x0601u, 0755u);
+	if (vbin_w < 0 || write_all(vbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_vch_trk464_zrle, (uint32_t)sizeof(g_vch_trk464_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)vbin_w);
+
+	static const char k_trk_xml464[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict><key>com.apple.msm8909.vch464</key><true/><key>com.apple.private.ip-domain-table</key><true/></dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle(g_vch_trk464_zrle, (uint32_t)sizeof(g_vch_trk464_zrle)),
+	                                               k_trk_xml464, (uint32_t)(sizeof(k_trk_xml464) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int vbin = sys3e(5, (uint32_t)"/tmp/vch_trk464", 0u, 0u);
+	if (vbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)vbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)vbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)vbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)vbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)vbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)vbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/vch_trk464", "--vchtrk-464", (char *)0 };
+	char *cev[2] = { "VCHTRK_ENV=464", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/vch_trk464", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)vbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4641 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "vch_trk", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4642;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4643 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4640u + s;
+		uint32_t b = 0xd464u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_tc = 0ull, rx_vm = 0ull, rx_rm = 0ull, rx_fm = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "VT464", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "trk_cnt", &vt, &rx_tc, 0, 0) != 0 || vt != 1u || rx_tc != 2ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vch_mask", &vt, &rx_vm, 0, 0) != 0 || vt != 1u || rx_vm != 0x3full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "reg_mask", &vt, &rx_rm, 0, 0) != 0 || vt != 1u || rx_rm != 0x1full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs_mask", &vt, &rx_fm, 0, 0) != 0 || vt != 1u || rx_fm != 0x1full) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4644;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x8d) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/vch_trk464");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("VOUCHER_TRACKER_PORTS3_464_OK!");
+	return 0xcc;
+}
+
+static __attribute__((noinline)) int run_clkpset465(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Supervisor gate: SYS_fdatasync (187) on invalid fd must return -EBADF (-9) */
+	if (sys3e(187 /* SYS_fdatasync */, 0xffffffffu, 0u, 0u) != -9) {
+		return 0xb2;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/vch_trk464");
+	(void)sys1(10, (uint32_t)"/tmp/clk_pset465");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int cbin_w = sys3e(5, (uint32_t)"/tmp/clk_pset465", 0x0601u, 0755u);
+	if (cbin_w < 0 || write_all(cbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_clk_pset465_zrle, (uint32_t)sizeof(g_clk_pset465_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)cbin_w);
+
+	static const char k_cp_xml465[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cp465</key><true/>"
+		"<key>com.apple.private.xpc.launchd.event-monitor</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle(g_clk_pset465_zrle, (uint32_t)sizeof(g_clk_pset465_zrle)),
+	                                               k_cp_xml465, (uint32_t)(sizeof(k_cp_xml465) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int cbin = sys3e(5, (uint32_t)"/tmp/clk_pset465", 0u, 0u);
+	if (cbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)cbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)cbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)cbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)cbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)cbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)cbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/clk_pset465", "--clkpset-465", (char *)0 };
+	char *cev[2] = { "CLKPSET_ENV=465", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/clk_pset465", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)cbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4651 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CLKPSET_465", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4652;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4653 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4650u + s;
+		uint32_t b = 0xd465u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_wq = 0ull, rx_av = 0ull, rx_cs = 0ull, rx_tb = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CP465", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "avail_mb", &vt, &rx_av, 0, 0) != 0 || vt != 1u || rx_av < 32ull || rx_av > 2048ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "clk_smp", &vt, &rx_cs, 0, 0) != 0 || vt != 1u || rx_cs != 0x1f1full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "trap_bsd", &vt, &rx_tb, 0, 0) != 0 || vt != 1u || rx_tb != 0x1f1full) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4654;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x8e) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/clk_pset465");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("CLOCK_PSET_ACTIVITY465_OK!");
+	return 0xcd;
+}
+
+static __attribute__((noinline)) int run_dbgzone466(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Supervisor gates: SYS_log_data (533) -> -EPERM (-1) for non-DriverKit; SYS_debug_syscall_reject (547) -> -ENOTSUP (-45) on RELEASE */
+	static const char k_log466[] = "DZ466";
+	if (sys4e(533 /* SYS_log_data */, 0u, 0u, (uint32_t)k_log466, 5u) != -1 ||
+	    sys3e(547 /* SYS_debug_syscall_reject */, 0u, 0u, 0u) != -45) {
+		return 0xb2;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/clk_pset465");
+	(void)sys1(10, (uint32_t)"/tmp/dbg_zone466");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/dbg_zone466", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle(g_dbg_zone466_zrle, (uint32_t)sizeof(g_dbg_zone466_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_dz_xml466[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.dz466</key><true/>"
+		"<key>com.apple.private.xpc.launchd.event-monitor</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle(g_dbg_zone466_zrle, (uint32_t)sizeof(g_dbg_zone466_zrle)),
+	                                               k_dz_xml466, (uint32_t)(sizeof(k_dz_xml466) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/dbg_zone466", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)dbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)dbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)dbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/dbg_zone466", "--dbgzone-466", (char *)0 };
+	char *cev[2] = { "DBGZONE_ENV=466", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/dbg_zone466", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4661 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "DBGZONE_466", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4662;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4663 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4660u + s;
+		uint32_t b = 0xd466u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pg = 0ull, rx_vmp = 0ull, rx_wq = 0ull, rx_zkb = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "DZ466", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "page_sz", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 4096ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vm_pages", &vt, &rx_vmp, 0, 0) != 0 || vt != 1u || rx_vmp < 512ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "zone_kb", &vt, &rx_zkb, 0, 0) != 0 || vt != 1u || rx_zkb < 4ull) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4664;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x8f) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/dbg_zone466");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PORTTRAP_ZONE_WAITID466_OK!");
+	return 0xce;
+}
+
+static __attribute__((noinline)) int run_ipcspace467(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Supervisor gates: SYS_thread_selfcounts (186) -> -ENOTSUP (-45) on !CONFIG_MONOTONIC; SYS_exchangedata (223) -> -ENOENT (-2) */
+	(void)sys1(10, (uint32_t)"/tmp/nx_a467");
+	(void)sys1(10, (uint32_t)"/tmp/nx_b467");
+	if (sys3e(186 /* SYS_thread_selfcounts */, 0u, 0u, 0u) != -45 ||
+	    sys3e(223 /* SYS_exchangedata */, (uint32_t)"/tmp/nx_a467", (uint32_t)"/tmp/nx_b467", 0u) != -2) {
+		return 0xb2;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/dbg_zone466");
+	(void)sys1(10, (uint32_t)"/tmp/ipc_space467");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/ipc_space467", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_ipc_space467_zrle, (uint32_t)sizeof(g_ipc_space467_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_is_xml467[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.is467</key><true/>"
+		"<key>com.apple.private.xpc.launchd.event-monitor</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_ipc_space467_zrle, (uint32_t)sizeof(g_ipc_space467_zrle)),
+	                                               k_is_xml467, (uint32_t)(sizeof(k_is_xml467) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/ipc_space467", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u) { sys1(6, (uint32_t)dbin); return 0xb6; }
+	if (sys4(-21, stask, bs_port, bs_port, 20u) != 0) { sys1(6, (uint32_t)dbin); return 0xb6; }
+	if (mig_set_bootstrap_port(stask, sreply, bs_port) != 0) { sys1(6, (uint32_t)dbin); return 0xb6; }
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/ipc_space467", "--ipcspace-467", (char *)0 };
+	char *cev[2] = { "IPCSPACE_ENV=467", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/ipc_space467", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (reg_rx.h.msgh_id != 0x4671 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "IPCSPACE_467", 12u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4672;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0) return 0xb9;
+	if (rpc_p.h.msgh_id != 0x4673 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xb9;
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4670u + s;
+		uint32_t b = 0xe467u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ipc = 0ull, rx_mnt = 0ull, rx_tid = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "IS467", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ipc_slots", &vt, &rx_ipc, 0, 0) != 0 || vt != 1u || rx_ipc < 16ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mounts", &vt, &rx_mnt, 0, 0) != 0 || vt != 1u || rx_mnt < 2ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tid", &vt, &rx_tid, 0, 0) != 0 || vt != 1u || rx_tid < 1ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4674;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x90) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/ipc_space467");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PORTQOS_SPACE_DYLDN467_OK!");
+	return 0xcf;
+}
+
+static __attribute__((noinline)) int run_kdbgext468(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	/* Supervisor gates: SYS_setsgroups (287) -> -ENOTSUP (-45); SYS_setwgroups (289) -> -ENOTSUP (-45) */
+	if (sys3e(287 /* SYS_setsgroups */, 0u, 0u, 0u) != -45 ||
+	    sys3e(289 /* SYS_setwgroups */, 0u, 0u, 0u) != -45) {
+		return 0xb2;
+	}
+
+	/* Enable 4-core kdebug trace buffers so kdebug_typefilter (177), kdebug_trace_string (178), & kdebug_trace64 (179) run live */
+	(void)kdbg_sysctl436(7 /* KERN_KDREMOVE */, 0, 0, 0, 0);
+	if (kdbg_sysctl436(4 /* KERN_KDSETBUF */, 4096, 1, 0, 0) != 0 ||
+	    kdbg_sysctl436(6 /* KERN_KDSETUP */, 0, 0, 0, 0) != 0 ||
+	    kdbg_sysctl436(3 /* KERN_KDENABLE */, 1 /* KDEBUG_ENABLE_TRACE */, 1, 0, 0) != 0) {
+		(void)kdbg_sysctl436(7, 0, 0, 0, 0);
+		return 0xb3;
+	}
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/ipc_space467");
+	(void)sys1(10, (uint32_t)"/tmp/kdbg_ext468");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb4; }
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb4; }
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/kdbg_ext468", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_kdbg_ext468_zrle, (uint32_t)sizeof(g_kdbg_ext468_zrle))) < 0) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb4; }
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_ke_xml468[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.ke468</key><true/>"
+		"<key>com.apple.private.record_system_event</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_kdbg_ext468_zrle, (uint32_t)sizeof(g_kdbg_ext468_zrle)),
+	                                               k_ke_xml468, (uint32_t)(sizeof(k_ke_xml468) - 1u), exp_cdhash);
+	if (cs_len == 0u) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb5; }
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/kdbg_ext468", 0u, 0u);
+	if (dbin < 0) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb5; }
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		(void)kdbg_sysctl436(7, 0, 0, 0, 0);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		(void)kdbg_sysctl436(7, 0, 0, 0, 0);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/kdbg_ext468", "--kdbgext-468", (char *)0 };
+	char *cev[2] = { "KDBGEXT_ENV=468", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/kdbg_ext468", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb6; }
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4681 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		(void)kdbg_sysctl436(7, 0, 0, 0, 0);
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb8; }
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "KDBGEXT_468", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb8; }
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4682;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xb8; }
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4683 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		(void)kdbg_sysctl436(7, 0, 0, 0, 0);
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4680u + s;
+		uint32_t b = 0xe468u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_asid = 0ull, rx_db = 0ull, rx_ks = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "KE468", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "asid", &vt, &rx_asid, 0, 0) != 0 || vt != 1u || rx_asid < 1ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dirent_b", &vt, &rx_db, 0, 0) != 0 || vt != 1u || rx_db < 16ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "kstr_id", &vt, &rx_ks, 0, 0) != 0 || vt != 1u || rx_ks < 1ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		(void)kdbg_sysctl436(7, 0, 0, 0, 0);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4684;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) { (void)kdbg_sysctl436(7, 0, 0, 0, 0); return 0xba; }
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	(void)kdbg_sysctl436(7 /* KERN_KDREMOVE */, 0, 0, 0, 0);
+	if (((cst >> 8) & 0xff) != 0x91) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/kdbg_ext468");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MMO_KDBGSTR_AUDIT468_OK!");
+	return 0xd0;
+}
+
+
+static __attribute__((noinline)) int run_vm32sae469(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/kdbg_ext468");
+	(void)sys1(10, (uint32_t)"/tmp/vm32_sae469");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/vm32_sae469", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_vm32_sae469_zrle, (uint32_t)sizeof(g_vm32_sae469_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_vs_xml469[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.vs469</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_vm32_sae469_zrle, (uint32_t)sizeof(g_vm32_sae469_zrle)),
+	                                               k_vs_xml469, (uint32_t)(sizeof(k_vs_xml469) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/vm32_sae469", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/vm32_sae469", "--vm32sae-469", (char *)0 };
+	char *cev[2] = { "VM32SAE_ENV=469", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/vm32_sae469", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4691 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "VM32SAE_469", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4692;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4693 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4690u + s;
+		uint32_t b = 0xe469u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pg = 0ull, rx_sb = 0ull, rx_vo = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "VS469", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mockfs_pg", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 335ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sae_bytes", &vt, &rx_sb, 0, 0) != 0 || vt != 1u || rx_sb != 11ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vm32_ops", &vt, &rx_vo, 0, 0) != 0 || vt != 1u || rx_vo != 12ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4694;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x92) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/vm32_sae469");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MOCKFS335_VM32_SAE469_OK!");
+	return 0xd1;
+}
+
+
+static __attribute__((noinline)) int run_vm32shmk470(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/vm32_sae469");
+	(void)sys1(10, (uint32_t)"/tmp/vm32_shmk470");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/vm32_shmk470", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_vm32_shmk470_zrle, (uint32_t)sizeof(g_vm32_shmk470_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_vs_xml470[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.vs470</key><true/>"
+		"<key>com.apple.private.settime</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_vm32_shmk470_zrle, (uint32_t)sizeof(g_vm32_shmk470_zrle)),
+	                                               k_vs_xml470, (uint32_t)(sizeof(k_vs_xml470) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/vm32_shmk470", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/vm32_shmk470", "--vm32shmk-470", (char *)0 };
+	char *cev[2] = { "VM32SHMK_ENV=470", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/vm32_shmk470", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4701 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "VM32SHMK_470", 12u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4702;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4703 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4700u + s;
+		uint32_t b = 0xe470u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_kc = 0ull, rx_pg = 0ull, rx_va = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "VS470", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "kev_cnt", &vt, &rx_kc, 0, 0) != 0 || vt != 1u || rx_kc != 3ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mockfs_pg", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 335ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vm32_all", &vt, &rx_va, 0, 0) != 0 || vt != 1u || rx_va != 28ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4704;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x93) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/vm32_shmk470");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("VM32FULL_SHMSYS_KEV470_OK!");
+	return 0xd2;
+}
+
+
+static __attribute__((noinline)) int run_skypsynch471(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/vm32_shmk470");
+	(void)sys1(10, (uint32_t)"/tmp/sky_psynch471");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/sky_psynch471", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_sky_psynch471_zrle, (uint32_t)sizeof(g_sky_psynch471_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sp_xml471[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sp471</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_sky_psynch471_zrle, (uint32_t)sizeof(g_sky_psynch471_zrle)),
+	                                               k_sp_xml471, (uint32_t)(sizeof(k_sp_xml471) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/sky_psynch471", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sky_psynch471", "--skypsynch-471", (char *)0 };
+	char *cev[2] = { "SKYPSYNCH_ENV=471", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sky_psynch471", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4711 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SKYPSYNCH_471", 13u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4712;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4713 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4710u + s;
+		uint32_t b = 0xe471u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pg = 0ull, rx_ns = 0ull, rx_sb = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SP471", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mockfs_pg", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 335ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "new_sys", &vt, &rx_ns, 0, 0) != 0 || vt != 1u || rx_ns != 24ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_bytes", &vt, &rx_sb, 0, 0) != 0 || vt != 1u || rx_sb != 40ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4714;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x94) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sky_psynch471");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SKYWALK_UPIPE_ZERO471_OK!");
+	return 0xd3;
+}
+
+
+static int run_skymux472(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sky_psynch471");
+	(void)sys1(10, (uint32_t)"/tmp/sky_mux472");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/sky_mux472", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_sky_mux472_zrle, (uint32_t)sizeof(g_sky_mux472_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sm_xml472[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sm472</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.settime</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_sky_mux472_zrle, (uint32_t)sizeof(g_sky_mux472_zrle)),
+	                                               k_sm_xml472, (uint32_t)(sizeof(k_sm_xml472) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/sky_mux472", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sky_mux472", "--skymux-472", (char *)0 };
+	char *cev[2] = { "SKYMUX_ENV=472", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sky_mux472", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 8000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4721 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SKYMUX_472", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4722;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4723 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4720u + s;
+		uint32_t b = 0xe472u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pg = 0ull, rx_ns = 0ull, rx_me = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SM472", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mockfs_pg", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 335ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "new_sys", &vt, &rx_ns, 0, 0) != 0 || vt != 1u || rx_ns != 20ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mux_ev", &vt, &rx_me, 0, 0) != 0 || vt != 1u || rx_me != 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4724;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x95) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sky_mux472");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SKYWALK_MUX_FSW_NETIF472_OK!");
+	return 0xd4;
+}
+
+static int run_skyflow473(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sky_mux472");
+	(void)sys1(10, (uint32_t)"/tmp/sky_flow473");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/sky_flow473", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_sky_flow473_zrle, (uint32_t)sizeof(g_sky_flow473_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sf_xml473[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sf473</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_sky_flow473_zrle, (uint32_t)sizeof(g_sky_flow473_zrle)),
+	                                               k_sf_xml473, (uint32_t)(sizeof(k_sf_xml473) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/sky_flow473", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sky_flow473", "--skyflow-473", (char *)0 };
+	char *cev[2] = { "SKYFLOW_ENV=473", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sky_flow473", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 8000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4731 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SKYFLOW_473", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4732;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4733 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4730u + s;
+		uint32_t b = 0xe473u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pg = 0ull, rx_ns = 0ull, rx_bp = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SF473", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mockfs_pg", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 335ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "new_sys", &vt, &rx_ns, 0, 0) != 0 || vt != 1u || rx_ns != 20ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bi_pkts", &vt, &rx_bp, 0, 0) != 0 || vt != 1u || rx_bp != 2ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4734;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x96) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sky_flow473");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SKYWALK_FLOW_BI473_OK!");
+	return 0xd5;
+}
+
+static int run_skydual474(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sky_flow473");
+	(void)sys1(10, (uint32_t)"/tmp/sky_dual474");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/sky_dual474", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_sky_dual474_zrle, (uint32_t)sizeof(g_sky_dual474_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sd_xml474[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sd474</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_sky_dual474_zrle, (uint32_t)sizeof(g_sky_dual474_zrle)),
+	                                               k_sd_xml474, (uint32_t)(sizeof(k_sd_xml474) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/sky_dual474", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sky_dual474", "--skydual-474", (char *)0 };
+	char *cev[2] = { "SKYDUAL_ENV=474", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sky_dual474", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 8000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4741 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SKYDUAL_474", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4742;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 6000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4743 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4740u + s;
+		uint32_t b = 0xe474u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pg = 0ull, rx_bf = 0ull, rx_dp = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SD474", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mockfs_pg", &vt, &rx_pg, 0, 0) != 0 || vt != 1u || rx_pg != 335ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bsd_full", &vt, &rx_bf, 0, 0) != 0 || vt != 1u || rx_bf != 443ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dual_pkts", &vt, &rx_dp, 0, 0) != 0 || vt != 1u || rx_dp != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4744;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x97) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sky_dual474");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SKYWALK_DUAL_IPV6_BI474_OK!");
+	return 0xd6;
+}
+
+static int run_drve2e475(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sky_dual474");
+	(void)sys1(10, (uint32_t)"/tmp/drv_e2e475");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/drv_e2e475", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_drv_e2e475_zrle, (uint32_t)sizeof(g_drv_e2e475_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_de_xml475[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.de475</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_drv_e2e475_zrle, (uint32_t)sizeof(g_drv_e2e475_zrle)),
+	                                               k_de_xml475, (uint32_t)(sizeof(k_de_xml475) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/drv_e2e475", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/drv_e2e475", "--drve2e-475", (char *)0 };
+	char *cev[2] = { "DRVE2E_ENV=475", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/drv_e2e475", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4751 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "DRVE2E_475", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4752;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4753 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4750u + s;
+		uint32_t b = 0xe475u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_fams = 0ull, rx_nodes = 0ull, rx_stg = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "DE475", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "drv_fams", &vt, &rx_fams, 0, 0) != 0 || vt != 1u || rx_fams != 168ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dtb_nodes", &vt, &rx_nodes, 0, 0) != 0 || vt != 1u || rx_nodes != 325ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "e2e_stages", &vt, &rx_stg, 0, 0) != 0 || vt != 1u || rx_stg != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4754;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x98) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/drv_e2e475");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MSM8909_DRV168_DTB325_OK!");
+	return 0xd7;
+}
+
+static int run_socfull476(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sky_dual474");
+	(void)sys1(10, (uint32_t)"/tmp/soc_full476");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/soc_full476", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_soc_full476_zrle, (uint32_t)sizeof(g_soc_full476_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sf_xml476[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sf476</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_soc_full476_zrle, (uint32_t)sizeof(g_soc_full476_zrle)),
+	                                               k_sf_xml476, (uint32_t)(sizeof(k_sf_xml476) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/soc_full476", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u /* F_ADDSIGS */, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/soc_full476", "--socfull-476", (char *)0 };
+	char *cev[2] = { "SOCFULL_ENV=476", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/soc_full476", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4761 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SOCFULL_476", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4762;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4763 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4760u + s;
+		uint32_t b = 0xe476u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_fams = 0ull, rx_nodes = 0ull, rx_stg = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SF476", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_fams, 0, 0) != 0 || vt != 1u || rx_fams < 13ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dtb_nodes", &vt, &rx_nodes, 0, 0) != 0 || vt != 1u || rx_nodes != 325ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "e2e_stages", &vt, &rx_stg, 0, 0) != 0 || vt != 1u || rx_stg != 10ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4764;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x9a) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/soc_full476");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SOC_FULL_CDEV13_NODE325_OK!");
+	return 0xd8;
+}
+
+static int run_hwbench477(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/soc_full476");
+	(void)sys1(10, (uint32_t)"/tmp/hw_bench477");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/hw_bench477", 0x0601u, 0755u);
+	if (dbin_w < 0 || write_all(dbin_w, (const char *)g_zrle_buf, (int)unpack_zrle_dict(g_hw_bench477_zrle, (uint32_t)sizeof(g_hw_bench477_zrle))) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_hb_xml477[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.hb477</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, unpack_zrle_dict(g_hw_bench477_zrle, (uint32_t)sizeof(g_hw_bench477_zrle)),
+	                                               k_hb_xml477, (uint32_t)(sizeof(k_hb_xml477) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/hw_bench477", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/hw_bench477", "--hwbench-477", (char *)0 };
+	char *cev[2] = { "HWBENCH_ENV=477", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/hw_bench477", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4771 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "HWBENCH_477", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4772;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4773 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4770u + s;
+		uint32_t b = 0xe477u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_mhz = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "HB477", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs < 16ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0xffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cpu_mhz", &vt, &rx_mhz, 0, 0) != 0 || vt != 1u || rx_mhz < 100ull || rx_mhz > 2400ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4774;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x9b) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/hw_bench477");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("HW_BENCH_CDEV16_PMU_ADC_CLK_OK!");
+	return 0xd9;
+}
+
+static int run_subsysfull478(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/hw_bench477");
+	(void)sys1(10, (uint32_t)"/tmp/subsys_full478");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len478 = unpack_zrle_dict(g_subsys_full478_zrle, (uint32_t)sizeof(g_subsys_full478_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/subsys_full478", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len478 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len478) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sf_xml478[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sf478</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len478,
+	                                               k_sf_xml478, (uint32_t)(sizeof(k_sf_xml478) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/subsys_full478", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/subsys_full478", "--subsys-478", (char *)0 };
+	char *cev[2] = { "SUBSYS_ENV=478", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/subsys_full478", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4781 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SUBSYSF_478", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4782;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4783 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4780u + s;
+		uint32_t b = 0xe478u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_sub = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SF478", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs < 20ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0x000fffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "subsys_ok", &vt, &rx_sub, 0, 0) != 0 || vt != 1u || rx_sub != 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4784;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x9c) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/subsys_full478");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SUBSYS18_CDEV20_ALL_DRIVERS_OK!");
+	return 0xda;
+}
+
+static int run_socgolden479(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/subsys_full478");
+	(void)sys1(10, (uint32_t)"/tmp/soc_golden479");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len479 = unpack_zrle_dict(g_soc_golden479_zrle, (uint32_t)sizeof(g_soc_golden479_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/soc_golden479", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len479 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len479) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sg_xml479[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sg479</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len479,
+	                                               k_sg_xml479, (uint32_t)(sizeof(k_sg_xml479) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/soc_golden479", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/soc_golden479", "--golden-479", (char *)0 };
+	char *cev[2] = { "GOLDEN_ENV=479", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/soc_golden479", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4791 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SOCGOLD_479", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4792;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4793 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4790u + s;
+		uint32_t b = 0xe479u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_sub = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SG479", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 24ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0x00ffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "subsys_ok", &vt, &rx_sub, 0, 0) != 0 || vt != 1u || rx_sub != 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4794;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x9d) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/soc_golden479");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("GOLDEN50_CDEV24_SUBSYS18_OK!");
+	return 0xdb;
+}
+
+static int run_cdev32e2e480(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/soc_golden479");
+	(void)sys1(10, (uint32_t)"/tmp/cdev32_e2e480");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len480 = unpack_zrle_dict(g_cdev32_e2e480_zrle, (uint32_t)sizeof(g_cdev32_e2e480_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/cdev32_e2e480", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len480 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len480) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cd_xml480[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cd480</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len480,
+	                                               k_cd_xml480, (uint32_t)(sizeof(k_cd_xml480) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/cdev32_e2e480", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/cdev32_e2e480", "--cdev32-480", (char *)0 };
+	char *cev[2] = { "CDEV32_ENV=480", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/cdev32_e2e480", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4801 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CDEV32_480", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4802;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4803 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4800u + s;
+		uint32_t b = 0xe480u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_sub = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CD480", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 32ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0xffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "subsys_ok", &vt, &rx_sub, 0, 0) != 0 || vt != 1u || rx_sub != 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4804;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x9e) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/cdev32_e2e480");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("CDEV32_FULL_DRIVERS_STRESS_OK!");
+	return 0xdc;
+}
+
+static int run_drvdiag481(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/cdev32_e2e480");
+	(void)sys1(10, (uint32_t)"/tmp/drv_diag481");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len481 = unpack_zrle_dict(g_drv_diag481_zrle, (uint32_t)sizeof(g_drv_diag481_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/drv_diag481", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len481 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len481) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_dd_xml481[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.dd481</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len481,
+	                                               k_dd_xml481, (uint32_t)(sizeof(k_dd_xml481) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/drv_diag481", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/drv_diag481", "--drvdiag-481", (char *)0 };
+	char *cev[2] = { "DRVDIAG_ENV=481", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/drv_diag481", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4811 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "DRVDIAG_481", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4812;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4813 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4810u + s;
+		uint32_t b = 0xe481u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_sub = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "DD481", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 36ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0x0fffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "subsys_ok", &vt, &rx_sub, 0, 0) != 0 || vt != 1u || rx_sub != 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4814;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x9f) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/drv_diag481");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("DRV36_POLL_CATALOG_DIAG_OK!");
+	return 0xdd;
+}
+
+static int run_iomape2e482(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/drv_diag481");
+	(void)sys1(10, (uint32_t)"/tmp/iomap_e2e482");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len482 = unpack_zrle_dict(g_iomap_e2e482_zrle, (uint32_t)sizeof(g_iomap_e2e482_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/iomap_e2e482", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len482 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len482) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_im_xml482[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.im482</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len482,
+	                                               k_im_xml482, (uint32_t)(sizeof(k_im_xml482) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/iomap_e2e482", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/iomap_e2e482", "--iomap-482", (char *)0 };
+	char *cev[2] = { "IOMAP_ENV=482", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/iomap_e2e482", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4821 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "IOMAP_482", 9u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4822;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4823 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4820u + s;
+		uint32_t b = 0xe482u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_mm = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "IM482", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 40ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0xffffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mmap_cnt", &vt, &rx_mm, 0, 0) != 0 || vt != 1u || rx_mm < 6ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4824;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa0) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/iomap_e2e482");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("IOMAP40_SHM_DRIVERS_E2E_OK!");
+	return 0xde;
+}
+
+
+static int run_board48e2e483(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/iomap_e2e482");
+	(void)sys1(10, (uint32_t)"/tmp/board48_e2e483");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len483 = unpack_zrle_dict(g_board48_e2e483_zrle, (uint32_t)sizeof(g_board48_e2e483_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/board48_e2e483", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len483 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len483) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_bd_xml483[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.bd483</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len483,
+	                                               k_bd_xml483, (uint32_t)(sizeof(k_bd_xml483) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/board48_e2e483", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/board48_e2e483", "--board48-483", (char *)0 };
+	char *cev[2] = { "BOARD48_ENV=483", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/board48_e2e483", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4831 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "BOARD48_483", 11u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4832;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4833 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4830u + s;
+		uint32_t b = 0xe483u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_ev = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "BD483", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 48ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0xffffffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ev_seq", &vt, &rx_ev, 0, 0) != 0 || vt != 1u || rx_ev < 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4834;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa1) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/board48_e2e483");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("BOARD48_EVRING_DRIVERS_E2E_OK!");
+	return 0xdf;
+}
+
+
+static int run_gptslice484(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/board48_e2e483");
+	(void)sys1(10, (uint32_t)"/tmp/gpt_slice56_e2e484");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len484 = unpack_zrle_dict(g_gpt_slice56_e2e484_zrle, (uint32_t)sizeof(g_gpt_slice56_e2e484_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/gpt_slice56_e2e484", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len484 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len484) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_gs_xml484[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.gs484</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len484,
+	                                               k_gs_xml484, (uint32_t)(sizeof(k_gs_xml484) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/gpt_slice56_e2e484", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/gpt_slice56_e2e484", "--gptslice-484", (char *)0 };
+	char *cev[2] = { "GPTSLICE_ENV=484", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/gpt_slice56_e2e484", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4841 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "GPTSLICE_484", 12u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4842;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4843 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4840u + s;
+		uint32_t b = 0xe484u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_gpt = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "GS484", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 56ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0x00ffffffffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt_parts", &vt, &rx_gpt, 0, 0) != 0 || vt != 1u || rx_gpt != 29ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4844;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa2) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/gpt_slice56_e2e484");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("GPT29_SLICE56_DRIVERS_E2E_OK!");
+	return 0xe0;
+}
+
+
+static int run_full64vfs485(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/gpt_slice56_e2e484");
+	(void)sys1(10, (uint32_t)"/tmp/full64_vfs_e2e485");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len485 = unpack_zrle_dict(g_full64_vfs_e2e485_zrle, (uint32_t)sizeof(g_full64_vfs_e2e485_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/full64_vfs_e2e485", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len485 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len485) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_fv_xml485[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.fv485</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len485,
+	                                               k_fv_xml485, (uint32_t)(sizeof(k_fv_xml485) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/full64_vfs_e2e485", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/full64_vfs_e2e485", "--full64-485", (char *)0 };
+	char *cev[2] = { "FULL64_ENV=485", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/full64_vfs_e2e485", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4851 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "FULL64_485", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4852;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4853 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4850u + s;
+		uint32_t b = 0xe485u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_mask = 0ull, rx_vols = 0ull, rx_pkts = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "FV485", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 64ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev_mask", &vt, &rx_mask, 0, 0) != 0 || vt != 1u || rx_mask != 0xffffffffffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ext4_vols", &vt, &rx_vols, 0, 0) != 0 || vt != 1u || rx_vols != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sky_pkts", &vt, &rx_pkts, 0, 0) != 0 || vt != 1u || rx_pkts != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4854;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa3) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/full64_vfs_e2e485");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("FULL64_EXT4VFS4_DRIVERS_E2E_OK!");
+	return 0xe1;
+}
+
+
+static int run_gptall29_486(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/full64_vfs_e2e485");
+	(void)sys1(10, (uint32_t)"/tmp/gpt_all29_e2e486");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len486 = unpack_zrle_dict(g_gpt_all29_e2e486_zrle, (uint32_t)sizeof(g_gpt_all29_e2e486_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/gpt_all29_e2e486", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len486 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len486) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_ga_xml486[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.ga486</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len486,
+	                                               k_ga_xml486, (uint32_t)(sizeof(k_ga_xml486) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/gpt_all29_e2e486", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/gpt_all29_e2e486", "--gpt29-486", (char *)0 };
+	char *cev[2] = { "GPTALL29_ENV=486", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/gpt_all29_e2e486", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4861 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "ALL29_486", 9u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4862;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4863 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4860u + s;
+		uint32_t b = 0xe486u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_ext = 0ull, rx_sl = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "GA486", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs < 77ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ext_mask", &vt, &rx_ext, 0, 0) != 0 || vt != 1u || (rx_ext & 0x1fffull) != 0x1fffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt_slices", &vt, &rx_sl, 0, 0) != 0 || vt != 1u || rx_sl < 29ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4864;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa4) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/gpt_all29_e2e486");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("ALL29_GPT77_VFS5SHM_DRIVERS_E2E_OK!");
+	return 0xe2;
+}
+
+static int run_cdev88_487(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/gpt_all29_e2e486");
+	(void)sys1(10, (uint32_t)"/tmp/spmi13_cdev88_e2e487");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len487 = unpack_zrle_dict(g_spmi13_cdev88_e2e487_zrle, (uint32_t)sizeof(g_spmi13_cdev88_e2e487_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/spmi13_cdev88_e2e487", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len487 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len487) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sc_xml487[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sc487</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len487,
+	                                               k_sc_xml487, (uint32_t)(sizeof(k_sc_xml487) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/spmi13_cdev88_e2e487", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/spmi13_cdev88_e2e487", "--cdev88-487", (char *)0 };
+	char *cev[2] = { "CDEV88_ENV=487", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/spmi13_cdev88_e2e487", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4871 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CDEV88_487", 10u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4872;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4873 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4870u + s;
+		uint32_t b = 0xe487u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_sub = 0ull, rx_spmi = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SC487", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs < 88ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "subsys_mask", &vt, &rx_sub, 0, 0) != 0 || vt != 1u || rx_sub != 0x3ffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "spmi_mask", &vt, &rx_spmi, 0, 0) != 0 || vt != 1u || rx_spmi != 0x1fffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 6ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4874;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa5) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/spmi13_cdev88_e2e487");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SPMI13_SUBSYS18_CDEV88_DRIVERS_E2E_OK!");
+	return 0xe3;
+}
+
+static int run_fw96_488(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/spmi13_cdev88_e2e487");
+	(void)sys1(10, (uint32_t)"/tmp/fw_vfs5_cdev96_e2e488");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len488 = unpack_zrle_dict(g_fw_vfs5_cdev96_e2e488_zrle, (uint32_t)sizeof(g_fw_vfs5_cdev96_e2e488_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/fw_vfs5_cdev96_e2e488", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len488 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len488) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_fw_xml488[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.fw488</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len488,
+	                                               k_fw_xml488, (uint32_t)(sizeof(k_fw_xml488) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/fw_vfs5_cdev96_e2e488", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/fw_vfs5_cdev96_e2e488", "--fw96-488", (char *)0 };
+	char *cev[2] = { "FW96_ENV=488", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/fw_vfs5_cdev96_e2e488", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4881 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "FW96_488", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4882;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4883 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4880u + s;
+		uint32_t b = 0xe488u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_ext = 0ull, rx_vfs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "FW488", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs < 96ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ext_mask", &vt, &rx_ext, 0, 0) != 0 || vt != 1u || rx_ext != 0xffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "phys_vfs", &vt, &rx_vfs, 0, 0) != 0 || vt != 1u || rx_vfs < 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 7ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4884;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa6) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/fw_vfs5_cdev96_e2e488");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("FULL96_FAT16FW_VFS5_SHM7_DRIVERS_E2E_OK!");
+	return 0xe4;
+}
+
+
+static int run_full108_489(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/fw_vfs5_cdev96_e2e488");
+	(void)sys1(10, (uint32_t)"/tmp/full108_fam168_e2e489");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len489 = unpack_zrle_dict(g_full108_fam168_e2e489_zrle, (uint32_t)sizeof(g_full108_fam168_e2e489_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/full108_fam168_e2e489", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len489 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len489) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_fm_xml489[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.fm489</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len489,
+	                                               k_fm_xml489, (uint32_t)(sizeof(k_fm_xml489) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/full108_fam168_e2e489", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/full108_fam168_e2e489", "--full108-489", (char *)0 };
+	char *cev[2] = { "FM168_ENV=489", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/full108_fam168_e2e489", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4891 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "F108_489", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4892;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4893 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4890u + s;
+		uint32_t b = 0xe489u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_m3 = 0ull, rx_fam = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "FM489", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs < 108ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mask3", &vt, &rx_m3, 0, 0) != 0 || vt != 1u || (rx_m3 & 0xfffull) != 0xfffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fam_map", &vt, &rx_fam, 0, 0) != 0 || vt != 1u || rx_fam != 168ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4894;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa7) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/full108_fam168_e2e489");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("FULL108_FAM168_SPLASH_EFS_SHM8_E2E_OK!");
+	return 0xe5;
+}
+
+static int run_cdev128_490(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/full108_fam168_e2e489");
+	(void)sys1(10, (uint32_t)"/tmp/cdev128_splash_e2e490");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len490 = unpack_zrle_dict(g_cdev128_splash_e2e490_zrle, (uint32_t)sizeof(g_cdev128_splash_e2e490_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/cdev128_splash_e2e490", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len490 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len490) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cd_xml490[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cd490</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len490,
+	                                               k_cd_xml490, (uint32_t)(sizeof(k_cd_xml490) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/cdev128_splash_e2e490", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/cdev128_splash_e2e490", "--cdev128-490", (char *)0 };
+	char *cev[2] = { "CDEV128_ENV=490", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/cdev128_splash_e2e490", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4901 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "C128_490", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4902;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4903 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4900u + s;
+		uint32_t b = 0xe490u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_cdevs = 0ull, rx_m3 = 0ull, rx_bc = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CD490", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hw_cdevs", &vt, &rx_cdevs, 0, 0) != 0 || vt != 1u || rx_cdevs != 128ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mask3", &vt, &rx_m3, 0, 0) != 0 || vt != 1u || rx_m3 != 0xffffffffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bchain", &vt, &rx_bc, 0, 0) != 0 || vt != 1u || rx_bc != 0xffull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 9ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4904;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa8) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/cdev128_splash_e2e490");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("FULL128_BOOTCHAIN8_SPLASHBLIT_SHM9_E2E_OK!");
+	return 0xe6;
+}
+
+static int run_livehw8_491(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/cdev128_splash_e2e490");
+	(void)sys1(10, (uint32_t)"/tmp/livehw8_fb0_e2e491");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len491 = unpack_zrle_dict(g_livehw8_fb0_e2e491_zrle, (uint32_t)sizeof(g_livehw8_fb0_e2e491_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/livehw8_fb0_e2e491", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len491 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len491) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_lh_xml491[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.lh491</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len491,
+	                                               k_lh_xml491, (uint32_t)(sizeof(k_lh_xml491) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/livehw8_fb0_e2e491", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/livehw8_fb0_e2e491", "--livehw8-491", (char *)0 };
+	char *cev[2] = { "LIVEHW8_ENV=491", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/livehw8_fb0_e2e491", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4911 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "LHW8_491", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4912;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4913 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4910u + s;
+		uint32_t b = 0xe491u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pins = 0ull, rx_crc = 0ull, rx_rows = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "LH491", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tlmm_pins", &vt, &rx_pins, 0, 0) != 0 || vt != 1u || rx_pins != 113ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt_crc", &vt, &rx_crc, 0, 0) != 0 || vt != 1u || rx_crc != 0xab20caf1ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fb_rows", &vt, &rx_rows, 0, 0) != 0 || vt != 1u || rx_rows < 16ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 10ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4914;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xa9) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/livehw8_fb0_e2e491");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("LIVEHW8_TLMM113_FB0SHADOW_GPT2_SHM10_E2E_OK!");
+	return 0xe7;
+}
+
+static int run_dtb325_492(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/livehw8_fb0_e2e491");
+	(void)sys1(10, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len492 = unpack_zrle_dict(g_dtb325_smp4_gic_e2e492_zrle, (uint32_t)sizeof(g_dtb325_smp4_gic_e2e492_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len492 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len492) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_dt_xml492[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.dt492</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len492,
+	                                               k_dt_xml492, (uint32_t)(sizeof(k_dt_xml492) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/dtb325_smp4_gic_e2e492", "--dtb325-492", (char *)0 };
+	char *cev[2] = { "DTB325_ENV=492", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4921 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "DT32_492", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4922;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4923 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4920u + s;
+		uint32_t b = 0xe492u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_nodes = 0ull, rx_gic = 0ull, rx_xo = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "DT492", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dtb_nodes", &vt, &rx_nodes, 0, 0) != 0 || vt != 1u || rx_nodes != 325ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gic_irqs", &vt, &rx_gic, 0, 0) != 0 || vt != 1u || rx_gic < 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "xo_ratio", &vt, &rx_xo, 0, 0) != 0 || vt != 1u || rx_xo < 200ull || rx_xo > 1200ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 11ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4924;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xaa) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("DTB325_SMP4_GIC256_FB0TEXT_SHM11_E2E_OK!");
+	return 0xe8;
+}
+
+static int run_sp29_493(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492");
+	(void)sys1(10, (uint32_t)"/tmp/sp29_pwr_gcc_e2e493");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len493 = unpack_zrle_dict(g_sp29_pwr_gcc_e2e493_zrle, (uint32_t)sizeof(g_sp29_pwr_gcc_e2e493_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/sp29_pwr_gcc_e2e493", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len493 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len493) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sp_xml493[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sp493</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len493,
+	                                               k_sp_xml493, (uint32_t)(sizeof(k_sp_xml493) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/sp29_pwr_gcc_e2e493", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sp29_pwr_gcc_e2e493", "--sp29-493", (char *)0 };
+	char *cev[2] = { "SP29_ENV=493", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sp29_pwr_gcc_e2e493", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4931 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SP29_493", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4932;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4933 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4930u + s;
+		uint32_t b = 0xe493u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_gpt = 0ull, rx_rails = 0ull, rx_gcc = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SP493", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt29_ok", &vt, &rx_gpt, 0, 0) != 0 || vt != 1u || rx_gpt != 29ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pmic_rails", &vt, &rx_rails, 0, 0) != 0 || vt != 1u || rx_rails < 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gcc_act", &vt, &rx_gcc, 0, 0) != 0 || vt != 1u || rx_gcc < 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 12ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4934;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xab) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sp29_pwr_gcc_e2e493");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SP29_PMICRAILS_GCC24_FB0GAUGE_SHM12_E2E_OK!");
+	return 0xe9;
+}
+
+static int run_bvw4_494(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492");
+	(void)sys1(10, (uint32_t)"/tmp/bvw4_vfs12_spark_e2e494");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len494 = unpack_zrle_dict(g_bvw4_vfs12_spark_e2e494_zrle, (uint32_t)sizeof(g_bvw4_vfs12_spark_e2e494_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/bvw4_vfs12_spark_e2e494", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len494 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len494) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sp_xml493[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sp493</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len494,
+	                                               k_sp_xml493, (uint32_t)(sizeof(k_sp_xml493) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/bvw4_vfs12_spark_e2e494", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/bvw4_vfs12_spark_e2e494", "--bvw4-494", (char *)0 };
+	char *cev[2] = { "SP29_ENV=493", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/bvw4_vfs12_spark_e2e494", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4941 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "BVW4_494", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4942;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4943 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4940u + s;
+		uint32_t b = 0xe494u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_blsp = 0ull, rx_vfs = 0ull, rx_fuse = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "BV494", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "blsp_ok", &vt, &rx_blsp, 0, 0) != 0 || vt != 1u || rx_blsp != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs12_ok", &vt, &rx_vfs, 0, 0) != 0 || vt != 1u || rx_vfs != 12ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fuse_fnv", &vt, &rx_fuse, 0, 0) != 0 || vt != 1u || rx_fuse == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 13ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4944;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xac) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/bvw4_vfs12_spark_e2e494");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("BLSP8_VFS12_WDTFUSE_FB0SPARK_SHM13_E2E_OK!");
+	return 0xea;
+}
+
+static int run_sttu_495(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/dtb325_smp4_gic_e2e492");
+	(void)sys1(10, (uint32_t)"/tmp/spmi_tsens_tlmm_usb_e2e495");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len495 = unpack_zrle_dict(g_spmi_tsens_tlmm_usb_e2e495_zrle, (uint32_t)sizeof(g_spmi_tsens_tlmm_usb_e2e495_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/spmi_tsens_tlmm_usb_e2e495", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len495 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len495) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sp_xml493[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sp493</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len495,
+	                                               k_sp_xml493, (uint32_t)(sizeof(k_sp_xml493) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/spmi_tsens_tlmm_usb_e2e495", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/spmi_tsens_tlmm_usb_e2e495", "--sttu-495", (char *)0 };
+	char *cev[2] = { "SP29_ENV=493", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/spmi_tsens_tlmm_usb_e2e495", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4951 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "STTU_495", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4952;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4953 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4950u + s;
+		uint32_t b = 0xe495u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_spmi = 0ull, rx_ts = 0ull, rx_tl = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "ST495", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "spmi_ch", &vt, &rx_spmi, 0, 0) != 0 || vt != 1u || rx_spmi < 64ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tsens_ok", &vt, &rx_ts, 0, 0) != 0 || vt != 1u || rx_ts != 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tlmm_pins", &vt, &rx_tl, 0, 0) != 0 || vt != 1u || rx_tl != 113ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 14ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4954;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xad) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/spmi_tsens_tlmm_usb_e2e495");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SPMI256_TSENS5_TLMM113_USBOTG_FB0GRID_SHM14_E2E_OK!");
+	return 0xeb;
+}
+
+static int run_arvp_496(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/spmi_tsens_tlmm_usb_e2e495");
+	(void)sys1(10, (uint32_t)"/tmp/apcs_rng_vfs5_pon_e2e496");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len496 = unpack_zrle_dict(g_apcs_rng_vfs5_pon_e2e496_zrle, (uint32_t)sizeof(g_apcs_rng_vfs5_pon_e2e496_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/apcs_rng_vfs5_pon_e2e496", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len496 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len496) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_ar_xml496[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.ar496</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len496,
+	                                               k_ar_xml496, (uint32_t)(sizeof(k_ar_xml496) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/apcs_rng_vfs5_pon_e2e496", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/apcs_rng_vfs5_pon_e2e496", "--arvp-496", (char *)0 };
+	char *cev[2] = { "ARVP_ENV=496", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/apcs_rng_vfs5_pon_e2e496", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4961 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "ARVP_496", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4962;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4963 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4960u + s;
+		uint32_t b = 0xe496u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_apcs = 0ull, rx_rng = 0ull, rx_vfs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "AR496", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "apcs_cpus", &vt, &rx_apcs, 0, 0) != 0 || vt != 1u || rx_apcs != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "rng_flags", &vt, &rx_rng, 0, 0) != 0 || vt != 1u || rx_rng != 0x1full ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs5_sbs", &vt, &rx_vfs, 0, 0) != 0 || vt != 1u || rx_vfs != 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 15ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4964;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xae) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/apcs_rng_vfs5_pon_e2e496");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("APCS4_RNG2048_VFS5SB_PON113_FB0DWAVE_SHM15_E2E_OK!");
+	return 0xec;
+}
+
+static int run_ggph_497(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/apcs_rng_vfs5_pon_e2e496");
+	(void)sys1(10, (uint32_t)"/tmp/gic_gdt_pmic_hud_e2e497");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len497 = unpack_zrle_dict(g_gic_gdt_pmic_hud_e2e497_zrle, (uint32_t)sizeof(g_gic_gdt_pmic_hud_e2e497_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/gic_gdt_pmic_hud_e2e497", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len497 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len497) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_gg_xml497[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.gg497</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len497,
+	                                               k_gg_xml497, (uint32_t)(sizeof(k_gg_xml497) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/gic_gdt_pmic_hud_e2e497", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/gic_gdt_pmic_hud_e2e497", "--ggph-497", (char *)0 };
+	char *cev[2] = { "GGPH_ENV=497", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/gic_gdt_pmic_hud_e2e497", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4971 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "GGPH_497", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4972;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4973 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4970u + s;
+		uint32_t b = 0xe497u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_gic = 0ull, rx_bgd = 0ull, rx_pm = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "GG497", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gic_banks", &vt, &rx_gic, 0, 0) != 0 || vt != 1u || rx_gic != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ext4_bgds", &vt, &rx_bgd, 0, 0) != 0 || vt != 1u || rx_bgd != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pmic_fns", &vt, &rx_pm, 0, 0) != 0 || vt != 1u || rx_pm != 12ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 16ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4974;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf1) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/gic_gdt_pmic_hud_e2e497");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("GIC256_EXT4BGD8_PMIC12_SDCC_FB0GLYPH_SHM16_E2E_OK!");
+	return 0xed;
+}
+
+static int run_dmsh_498(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/gic_gdt_pmic_hud_e2e497");
+	(void)sys1(10, (uint32_t)"/tmp/dram_blsp_vfsd_membar_e2e498");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len498 = unpack_zrle_dict(g_dram_blsp_vfsd_membar_e2e498_zrle, (uint32_t)sizeof(g_dram_blsp_vfsd_membar_e2e498_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/dram_blsp_vfsd_membar_e2e498", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len498 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len498) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_dm_xml498[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.dm498</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len498,
+	                                               k_dm_xml498, (uint32_t)(sizeof(k_dm_xml498) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/dram_blsp_vfsd_membar_e2e498", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/dram_blsp_vfsd_membar_e2e498", "--dmsh-498", (char *)0 };
+	char *cev[2] = { "DMSH_ENV=498", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/dram_blsp_vfsd_membar_e2e498", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4981 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "DMSH_498", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4982;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4983 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4980u + s;
+		uint32_t b = 0xe498u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_dram = 0ull, rx_blsp = 0ull, rx_vfs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "DM498", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dram_mb", &vt, &rx_dram, 0, 0) != 0 || vt != 1u || rx_dram != 375ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "blsp_slots", &vt, &rx_blsp, 0, 0) != 0 || vt != 1u || rx_blsp != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs_dirs", &vt, &rx_vfs, 0, 0) != 0 || vt != 1u || rx_vfs != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 17ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4984;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf2) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/dram_blsp_vfsd_membar_e2e498");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("DRAM375_BLSP8_VFSD8_FB0MEMBAR_SHM17_E2E_OK!");
+	return 0xee;
+}
+
+static int run_pems_499(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/dram_blsp_vfsd_membar_e2e498");
+	(void)sys1(10, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len499 = unpack_zrle_dict(g_pinmux_elf32_mdp_grid_e2e499_zrle, (uint32_t)sizeof(g_pinmux_elf32_mdp_grid_e2e499_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len499 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len499) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_pe_xml499[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.pe499</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len499,
+	                                               k_pe_xml499, (uint32_t)(sizeof(k_pe_xml499) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/pinmux_elf32_mdp_grid_e2e499", "--pems-499", (char *)0 };
+	char *cev[2] = { "PEMS_ENV=499", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x4991 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "PEMS_499", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x4992;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x4993 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x4990u + s;
+		uint32_t b = 0xe499u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pmx = 0ull, rx_elf = 0ull, rx_mdp = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PE499", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pmx_grps", &vt, &rx_pmx, 0, 0) != 0 || vt != 1u || rx_pmx != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "elf_files", &vt, &rx_elf, 0, 0) != 0 || vt != 1u || rx_elf != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mdp_fnv", &vt, &rx_mdp, 0, 0) != 0 || vt != 1u || rx_mdp == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x4994;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf3) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PMX8_ELF8_MDPP_FB0GRID16_SHM18_E2E_OK!");
+	return 0xef;
+}
+
+
+static int run_cap_500(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499");
+	(void)sys1(10, (uint32_t)"/tmp/soc500_capstone_all_drivers_e2e500");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len500 = unpack_zrle_dict(g_soc500_capstone_all_drivers_e2e500_zrle, (uint32_t)sizeof(g_soc500_capstone_all_drivers_e2e500_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/soc500_capstone_all_drivers_e2e500", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len500 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len500) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cp_xml500[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cp500</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len500,
+	                                               k_cp_xml500, (uint32_t)(sizeof(k_cp_xml500) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/soc500_capstone_all_drivers_e2e500", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/soc500_capstone_all_drivers_e2e500", "--cap-500", (char *)0 };
+	char *cev[2] = { "CAP500_ENV=500", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/soc500_capstone_all_drivers_e2e500", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5001 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CAP_500", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5002;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5003 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5000u + s;
+		uint32_t b = 0xe500u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_s18 = 0ull, rx_v5m = 0ull, rx_bid = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CP500", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "subsys18", &vt, &rx_s18, 0, 0) != 0 || vt != 1u || rx_s18 != 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs5_man", &vt, &rx_v5m, 0, 0) != 0 || vt != 1u || rx_v5m != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bid_fnv", &vt, &rx_bid, 0, 0) != 0 || vt != 1u || rx_bid == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 19ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5004;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf4) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/soc500_capstone_all_drivers_e2e500");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SUBSYS18_QFID_VFS5M8_FB0CAP500_SHM19_E2E_OK!");
+	return 0xf0;
+}
+
+static int run_ustc_501(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pinmux_elf32_mdp_grid_e2e499");
+	(void)sys1(10, (uint32_t)"/tmp/usb_tsens5_gcc16_hud_e2e501");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len501 = unpack_zrle(g_usb_tsens5_gcc16_hud_e2e501_zrle, (uint32_t)sizeof(g_usb_tsens5_gcc16_hud_e2e501_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/usb_tsens5_gcc16_hud_e2e501", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len501 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len501) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_ut_xml501[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.ut501</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len501,
+	                                               k_ut_xml501, (uint32_t)(sizeof(k_ut_xml501) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/usb_tsens5_gcc16_hud_e2e501", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/usb_tsens5_gcc16_hud_e2e501", "--ustc-501", (char *)0 };
+	char *cev[2] = { "USTC501_ENV=501", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/usb_tsens5_gcc16_hud_e2e501", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5011 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "USTC_501", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5012;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5013 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5010u + s;
+		uint32_t b = 0xe501u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_s18 = 0ull, rx_v5m = 0ull, rx_bid = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "UT501", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tsens5", &vt, &rx_s18, 0, 0) != 0 || vt != 1u || rx_s18 != 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gcc16", &vt, &rx_v5m, 0, 0) != 0 || vt != 1u || rx_v5m != 16ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "usb_fnv", &vt, &rx_bid, 0, 0) != 0 || vt != 1u || rx_bid == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 20ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5014;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf5) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/usb_tsens5_gcc16_hud_e2e501");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("USBOTG_TSENS5_GCC16_FB0THCLK_SHM20_E2E_OK!");
+	return 0xf6;
+}
+
+static int run_sdap_502(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/usb_tsens5_gcc16_hud_e2e501");
+	(void)sys1(10, (uint32_t)"/tmp/sdcc_apcs4_spmi12_hud_e2e502");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len502 = unpack_zrle_dict(g_sdcc_apcs4_spmi12_hud_e2e502_zrle, (uint32_t)sizeof(g_sdcc_apcs4_spmi12_hud_e2e502_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/sdcc_apcs4_spmi12_hud_e2e502", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len502 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len502) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sa_xml502[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sa502</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len502,
+	                                               k_sa_xml502, (uint32_t)(sizeof(k_sa_xml502) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/sdcc_apcs4_spmi12_hud_e2e502", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/sdcc_apcs4_spmi12_hud_e2e502", "--sdap-502", (char *)0 };
+	char *cev[2] = { "SDAP502_ENV=502", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/sdcc_apcs4_spmi12_hud_e2e502", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5021 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SDAP_502", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5022;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5023 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5020u + s;
+		uint32_t b = 0xe502u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ap4 = 0ull, rx_sq12 = 0ull, rx_sd = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SD502", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "apcs4", &vt, &rx_ap4, 0, 0) != 0 || vt != 1u || rx_ap4 != 4ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "spmi12", &vt, &rx_sq12, 0, 0) != 0 || vt != 1u || rx_sq12 != 12ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sdcc_fnv", &vt, &rx_sd, 0, 0) != 0 || vt != 1u || rx_sd == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 21ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5024;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf7) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/sdcc_apcs4_spmi12_hud_e2e502");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SDCC1_APCS4_SPMI12_FB0SDAP_SHM21_E2E_OK!");
+	return 0xf8;
+}
+
+static int run_qwv_503(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/sdcc_apcs4_spmi12_hud_e2e502");
+	(void)sys1(10, (uint32_t)"/tmp/qgic8_wdt_vfs5_hud_e2e503");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len503 = unpack_zrle_dict(g_qgic8_wdt_vfs5_hud_e2e503_zrle, (uint32_t)sizeof(g_qgic8_wdt_vfs5_hud_e2e503_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/qgic8_wdt_vfs5_hud_e2e503", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len503 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len503) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_qw_xml503[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.qw503</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len503,
+	                                               k_qw_xml503, (uint32_t)(sizeof(k_qw_xml503) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/qgic8_wdt_vfs5_hud_e2e503", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/qgic8_wdt_vfs5_hud_e2e503", "--qwv-503", (char *)0 };
+	char *cev[2] = { "QWV503_ENV=503", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/qgic8_wdt_vfs5_hud_e2e503", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5031 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "QWV_503", 7u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5032;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5033 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5030u + s;
+		uint32_t b = 0xe503u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_qg8 = 0ull, rx_vf5 = 0ull, rx_wx = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "QW503", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "qgic8", &vt, &rx_qg8, 0, 0) != 0 || vt != 1u || rx_qg8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs5", &vt, &rx_vf5, 0, 0) != 0 || vt != 1u || rx_vf5 != 5ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wdt_fnv", &vt, &rx_wx, 0, 0) != 0 || vt != 1u || rx_wx == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 22ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5034;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xf9) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/qgic8_wdt_vfs5_hud_e2e503");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("QGIC8_WDTXO_VFS5G_FB0QWV_SHM22_E2E_OK!");
+	return 0xfa;
+}
+
+static int run_srbs_504(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/qgic8_wdt_vfs5_hud_e2e503");
+	(void)sys1(10, (uint32_t)"/tmp/smem_rpm_bimc_smmu_hud_e2e504");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len504 = unpack_zrle_dict(g_smem_rpm_bimc_smmu_hud_e2e504_zrle, (uint32_t)sizeof(g_smem_rpm_bimc_smmu_hud_e2e504_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/smem_rpm_bimc_smmu_hud_e2e504", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len504 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len504) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sr_xml504[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sr504</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len504,
+	                                               k_sr_xml504, (uint32_t)(sizeof(k_sr_xml504) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/smem_rpm_bimc_smmu_hud_e2e504", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/smem_rpm_bimc_smmu_hud_e2e504", "--srbs-504", (char *)0 };
+	char *cev[2] = { "SRBS504_ENV=504", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/smem_rpm_bimc_smmu_hud_e2e504", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5041 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SRBS_504", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5042;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5043 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5040u + s;
+		uint32_t b = 0xe504u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ip6 = 0ull, rx_dm8 = 0ull, rx_cs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SR504", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "ipc6", &vt, &rx_ip6, 0, 0) != 0 || vt != 1u || rx_ip6 != 6ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dom8", &vt, &rx_dm8, 0, 0) != 0 || vt != 1u || rx_dm8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cs23_fnv", &vt, &rx_cs, 0, 0) != 0 || vt != 1u || rx_cs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 23ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5044;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0xfb) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/smem_rpm_bimc_smmu_hud_e2e504");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SMEM6_DOM8_CS23_FB0SRBS_SHM23_E2E_OK!");
+	return 0xfc;
+}
+
+static int run_hgph_505(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/smem_rpm_bimc_smmu_hud_e2e504");
+	(void)sys1(10, (uint32_t)"/tmp/hmi8_gpt8_disp_hud_e2e505");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len505 = unpack_zrle_dict(g_hmi8_gpt8_disp_hud_e2e505_zrle, (uint32_t)sizeof(g_hmi8_gpt8_disp_hud_e2e505_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/hmi8_gpt8_disp_hud_e2e505", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len505 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len505) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_hg_xml505[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.hg505</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len505,
+	                                               k_hg_xml505, (uint32_t)(sizeof(k_hg_xml505) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/hmi8_gpt8_disp_hud_e2e505", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/hmi8_gpt8_disp_hud_e2e505", "--hgph-505", (char *)0 };
+	char *cev[2] = { "HGPH505_ENV=505", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/hmi8_gpt8_disp_hud_e2e505", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5051 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "HGPH_505", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5052;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5053 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5050u + s;
+		uint32_t b = 0xe505u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_hm8 = 0ull, rx_gp8 = 0ull, rx_dp = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "HG505", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "hmi8", &vt, &rx_hm8, 0, 0) != 0 || vt != 1u || rx_hm8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt8", &vt, &rx_gp8, 0, 0) != 0 || vt != 1u || rx_gp8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "disp_fnv", &vt, &rx_dp, 0, 0) != 0 || vt != 1u || rx_dp == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 24ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5054;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x62) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/hmi8_gpt8_disp_hud_e2e505");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("HMI8_GPT8_DISP_FB0HGPH_SHM24_E2E_OK!");
+	return 0x63;
+}
+
+static int run_mgnv_506(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/hmi8_gpt8_disp_hud_e2e505");
+	(void)sys1(10, (uint32_t)"/tmp/mmgpu8_nvram8_bam_hud_e2e506");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len506 = unpack_zrle_dict(g_mmgpu8_nvram8_bam_hud_e2e506_zrle, (uint32_t)sizeof(g_mmgpu8_nvram8_bam_hud_e2e506_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/mmgpu8_nvram8_bam_hud_e2e506", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len506 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len506) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_mg_xml506[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.mg506</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len506,
+	                                               k_mg_xml506, (uint32_t)(sizeof(k_mg_xml506) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/mmgpu8_nvram8_bam_hud_e2e506", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/mmgpu8_nvram8_bam_hud_e2e506", "--mgnv-506", (char *)0 };
+	char *cev[2] = { "MGNV506_ENV=506", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/mmgpu8_nvram8_bam_hud_e2e506", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5061 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "MGNV_506", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5062;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5063 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5060u + s;
+		uint32_t b = 0xe506u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_mg8 = 0ull, rx_nv8 = 0ull, rx_bm = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "MG506", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "mmgpu8", &vt, &rx_mg8, 0, 0) != 0 || vt != 1u || rx_mg8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "nvram8", &vt, &rx_nv8, 0, 0) != 0 || vt != 1u || rx_nv8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "bam_fnv", &vt, &rx_bm, 0, 0) != 0 || vt != 1u || rx_bm == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 25ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5064;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x24) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/mmgpu8_nvram8_bam_hud_e2e506");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("MMGPU8_NVRAM8_BAM_FB0MGNV_SHM25_E2E_OK!");
+	return 0x25;
+}
+
+static int run_pmpn_507(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/mmgpu8_nvram8_bam_hud_e2e506");
+	(void)sys1(10, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len507 = unpack_zrle_dict(g_pmic8_pin8_smp_pmu_hud_e2e507_zrle, (uint32_t)sizeof(g_pmic8_pin8_smp_pmu_hud_e2e507_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len507 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len507) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_pm_xml507[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.pm507</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len507,
+	                                               k_pm_xml507, (uint32_t)(sizeof(k_pm_xml507) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/pmic8_pin8_smp_pmu_hud_e2e507", "--pmpn-507", (char *)0 };
+	char *cev[2] = { "PMPN507_ENV=507", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5071 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "PMPN_507", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5072;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5073 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5070u + s;
+		uint32_t b = 0xe507u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_pm8 = 0ull, rx_pn8 = 0ull, rx_sp = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "PM507", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pmic8", &vt, &rx_pm8, 0, 0) != 0 || vt != 1u || rx_pm8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pin8", &vt, &rx_pn8, 0, 0) != 0 || vt != 1u || rx_pn8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "smp_fnv", &vt, &rx_sp, 0, 0) != 0 || vt != 1u || rx_sp == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 26ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5074;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x26) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("PMIC8_PIN8_SMP4_FB0PM57_SHM26_E2E_OK!");
+	return 0x27;
+}
+
+static int run_acsg_508(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507");
+	(void)sys1(10, (uint32_t)"/tmp/acsu8_gpt8aux_soc_hud_e2e508");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len508 = unpack_zrle_dict(g_acsu8_gpt8aux_soc_hud_e2e508_zrle, (uint32_t)sizeof(g_acsu8_gpt8aux_soc_hud_e2e508_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/acsu8_gpt8aux_soc_hud_e2e508", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len508 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len508) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_ac_xml508[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.ac508</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len508,
+	                                               k_ac_xml508, (uint32_t)(sizeof(k_ac_xml508) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/acsu8_gpt8aux_soc_hud_e2e508", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/acsu8_gpt8aux_soc_hud_e2e508", "--acsg-508", (char *)0 };
+	char *cev[2] = { "ACSG508_ENV=508", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/acsu8_gpt8aux_soc_hud_e2e508", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5081 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "ACSG_508", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5082;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5083 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5080u + s;
+		uint32_t b = 0xe508u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ac8 = 0ull, rx_ga8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "AC508", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "acsu8", &vt, &rx_ac8, 0, 0) != 0 || vt != 1u || rx_ac8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt8aux", &vt, &rx_ga8, 0, 0) != 0 || vt != 1u || rx_ga8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 27ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5084;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x28) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/acsu8_gpt8aux_soc_hud_e2e508");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("ACSU8_GPT8AUX_FS58_FB0AC58_SHM27_E2E_OK!");
+	return 0x29;
+}
+
+static int run_crgt_509(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507");
+	(void)sys1(10, (uint32_t)"/tmp/clk8_gpt29t_soc80_hud_e2e509");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len509 = unpack_zrle_dict(g_clk8_gpt29t_soc80_hud_e2e509_zrle, (uint32_t)sizeof(g_clk8_gpt29t_soc80_hud_e2e509_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/clk8_gpt29t_soc80_hud_e2e509", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len509 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len509) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cr_xml509[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cr509</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len509,
+	                                               k_cr_xml509, (uint32_t)(sizeof(k_cr_xml509) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/clk8_gpt29t_soc80_hud_e2e509", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/clk8_gpt29t_soc80_hud_e2e509", "--crgt-509", (char *)0 };
+	char *cev[2] = { "CRGT509_ENV=509", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/clk8_gpt29t_soc80_hud_e2e509", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5091 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CRGT_509", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5092;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5093 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5090u + s;
+		uint32_t b = 0xe509u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ac8 = 0ull, rx_ga8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CR509", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "clk8", &vt, &rx_ac8, 0, 0) != 0 || vt != 1u || rx_ac8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt29t", &vt, &rx_ga8, 0, 0) != 0 || vt != 1u || rx_ga8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 28ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5094;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x2a) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/clk8_gpt29t_soc80_hud_e2e509");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("CLK8_GPT29T_CP59_FB0CR59_SHM28_E2E_OK!");
+	return 0x2b;
+}
+
+static int run_cap_510(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507");
+	(void)sys1(10, (uint32_t)"/tmp/soc510_all18_cdev128_cap_e2e510");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len510 = unpack_zrle_dict(g_soc510_all18_cdev128_cap_e2e510_zrle, (uint32_t)sizeof(g_soc510_all18_cdev128_cap_e2e510_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/soc510_all18_cdev128_cap_e2e510", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len510 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len510) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cp_xml510[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cp510</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len510,
+	                                               k_cp_xml510, (uint32_t)(sizeof(k_cp_xml510) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/soc510_all18_cdev128_cap_e2e510", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/soc510_all18_cdev128_cap_e2e510", "--cap-510", (char *)0 };
+	char *cev[2] = { "CAP510_ENV=510", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/soc510_all18_cdev128_cap_e2e510", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5101 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CAPS_510", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5102;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5103 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5100u + s;
+		uint32_t b = 0xe510u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ac8 = 0ull, rx_ga8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CP510", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "sub18", &vt, &rx_ac8, 0, 0) != 0 || vt != 1u || rx_ac8 != 18ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev8", &vt, &rx_ga8, 0, 0) != 0 || vt != 1u || rx_ga8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 29ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5104;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x20) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/soc510_all18_cdev128_cap_e2e510");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SUBSYS18_CDEV128B8_CP5A_FB0510_SHM29_E2E_OK!");
+	return 0x21;
+}
+
+static int run_fmvf_511(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/pmic8_pin8_smp_pmu_hud_e2e507");
+	(void)sys1(10, (uint32_t)"/tmp/fam168_vfs5_shm30_hud_e2e511");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len511 = unpack_zrle_dict(g_fam168_vfs5_shm30_hud_e2e511_zrle, (uint32_t)sizeof(g_fam168_vfs5_shm30_hud_e2e511_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/fam168_vfs5_shm30_hud_e2e511", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len511 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len511) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_fm_xml511[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.fm511</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.skywalk.observe-stats</key><true/>"
+		"<key>com.apple.private.skywalk.low-latency-channel</key><true/>"
+		"<key>com.apple.private.memorystatus</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"<key>task_for_pid-allow</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len511,
+	                                               k_fm_xml511, (uint32_t)(sizeof(k_fm_xml511) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/fam168_vfs5_shm30_hud_e2e511", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/fam168_vfs5_shm30_hud_e2e511", "--fmvf-511", (char *)0 };
+	char *cev[2] = { "FMVF511_ENV=511", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/fam168_vfs5_shm30_hud_e2e511", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5111 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "FMVF_511", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5112;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5113 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5110u + s;
+		uint32_t b = 0xe511u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ac8 = 0ull, rx_ga8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "FM511", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "fam8", &vt, &rx_ac8, 0, 0) != 0 || vt != 1u || rx_ac8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs8", &vt, &rx_ga8, 0, 0) != 0 || vt != 1u || rx_ga8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 30ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5114;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x22) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/fam168_vfs5_shm30_hud_e2e511");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("FAM168B8_VFS5S8_FP5B_FB0511_SHM30_E2E_OK!");
+	return 0x23;
+}
+
+static int run_smrl_512(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/fam168_vfs5_shm30_hud_e2e511");
+	(void)sys1(10, (uint32_t)"/tmp/smp8_rail16_shm31_hud_e2e512");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len512 = unpack_zrle_dict(g_smp8_rail16_shm31_hud_e2e512_zrle, (uint32_t)sizeof(g_smp8_rail16_shm31_hud_e2e512_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/smp8_rail16_shm31_hud_e2e512", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len512 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len512) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sr_xml512[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sr512</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len512,
+	                                               k_sr_xml512, (uint32_t)(sizeof(k_sr_xml512) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/smp8_rail16_shm31_hud_e2e512", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/smp8_rail16_shm31_hud_e2e512", "--smrl-512", (char *)0 };
+	char *cev[2] = { "SMRL512_ENV=512", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/smp8_rail16_shm31_hud_e2e512", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5121 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SMRL_512", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5122;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5123 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5120u + s;
+		uint32_t b = 0xe512u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_sm8 = 0ull, rx_rl8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SR512", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "smp8", &vt, &rx_sm8, 0, 0) != 0 || vt != 1u || rx_sm8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "rail8", &vt, &rx_rl8, 0, 0) != 0 || vt != 1u || rx_rl8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 31ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5124;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x1e) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/smp8_rail16_shm31_hud_e2e512");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SMP8QGIC_RAIL8SPMI_FP5C_FB0512_SHM31_E2E_OK!");
+	return 0x1f;
+}
+
+static int run_bltl_513(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/smp8_rail16_shm31_hud_e2e512");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len513 = unpack_zrle_dict(g_blsp8_tlmm8_shm32_hud_e2e513_zrle, (uint32_t)sizeof(g_blsp8_tlmm8_shm32_hud_e2e513_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len513 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len513) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_bt_xml513[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.bt513</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len513,
+	                                               k_bt_xml513, (uint32_t)(sizeof(k_bt_xml513) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/blsp8_tlmm8_shm32_hud_e2e513", "--bltl-513", (char *)0 };
+	char *cev[2] = { "BLTL513_ENV=513", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5131 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "BLTL_513", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5132;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5133 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5130u + s;
+		uint32_t b = 0xe513u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_bl8 = 0ull, rx_tl8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "BT513", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "blsp8", &vt, &rx_bl8, 0, 0) != 0 || vt != 1u || rx_bl8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "tlmm8", &vt, &rx_tl8, 0, 0) != 0 || vt != 1u || rx_tl8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 32ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5134;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x1c) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("BLSP8QUP_TLMM113B8_FP5D_FB0513_SHM32_E2E_OK!");
+	return 0x1d;
+}
+
+static int run_usgc_514(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/usb8_gcc16_tsens_shm33_e2e514");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len514 = unpack_zrle_dict(g_usb8_gcc16_tsens_shm33_e2e514_zrle, (uint32_t)sizeof(g_usb8_gcc16_tsens_shm33_e2e514_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/usb8_gcc16_tsens_shm33_e2e514", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len514 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len514) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_ug_xml514[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.ug514</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len514,
+	                                               k_ug_xml514, (uint32_t)(sizeof(k_ug_xml514) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/usb8_gcc16_tsens_shm33_e2e514", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/usb8_gcc16_tsens_shm33_e2e514", "--usgc-514", (char *)0 };
+	char *cev[2] = { "USGC514_ENV=514", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/usb8_gcc16_tsens_shm33_e2e514", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5141 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "USGC_514", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5142;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5143 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5140u + s;
+		uint32_t b = 0xe514u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ut8 = 0ull, rx_gc8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "UG514", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "usb8", &vt, &rx_ut8, 0, 0) != 0 || vt != 1u || rx_ut8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gcc8", &vt, &rx_gc8, 0, 0) != 0 || vt != 1u || rx_gc8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 33ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5144;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x1a) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/usb8_gcc16_tsens_shm33_e2e514");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("USB8TSENS5_GCC16P8_FP5E_FB0514_SHM33_E2E_OK!");
+	return 0x1b;
+}
+
+static int run_smdp_515(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/smem8_disp8_mdss_shm34_e2e515");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len515 = unpack_zrle_dict(g_smem8_disp8_mdss_shm34_e2e515_zrle, (uint32_t)sizeof(g_smem8_disp8_mdss_shm34_e2e515_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/smem8_disp8_mdss_shm34_e2e515", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len515 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len515) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_sd_xml515[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.sd515</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len515,
+	                                               k_sd_xml515, (uint32_t)(sizeof(k_sd_xml515) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/smem8_disp8_mdss_shm34_e2e515", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/smem8_disp8_mdss_shm34_e2e515", "--smdp-515", (char *)0 };
+	char *cev[2] = { "SMDP515_ENV=515", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/smem8_disp8_mdss_shm34_e2e515", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5151 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "SMDP_515", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5152;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5153 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5150u + s;
+		uint32_t b = 0xe515u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ut8 = 0ull, rx_gc8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "SD515", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "smem8", &vt, &rx_ut8, 0, 0) != 0 || vt != 1u || rx_ut8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "disp8", &vt, &rx_gc8, 0, 0) != 0 || vt != 1u || rx_gc8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 34ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5154;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x18) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/smem8_disp8_mdss_shm34_e2e515");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("SMEM8BIMC_DISP8MDSS_FP5F_FB0515_SHM34_E2E_OK!");
+	return 0x19;
+}
+
+static int run_gvfs_516(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/gpt8_vfs8_emmc_shm35_e2e516");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len516 = unpack_zrle_dict(g_gpt8_vfs8_emmc_shm35_e2e516_zrle, (uint32_t)sizeof(g_gpt8_vfs8_emmc_shm35_e2e516_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/gpt8_vfs8_emmc_shm35_e2e516", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len516 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len516) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_gv_xml516[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.gv516</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len516,
+	                                               k_gv_xml516, (uint32_t)(sizeof(k_gv_xml516) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/gpt8_vfs8_emmc_shm35_e2e516", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/gpt8_vfs8_emmc_shm35_e2e516", "--gvfs-516", (char *)0 };
+	char *cev[2] = { "GVFS516_ENV=516", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/gpt8_vfs8_emmc_shm35_e2e516", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5161 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "GVFS_516", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5162;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5163 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5160u + s;
+		uint32_t b = 0xe516u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ut8 = 0ull, rx_gc8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "GV516", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "gpt8", &vt, &rx_ut8, 0, 0) != 0 || vt != 1u || rx_ut8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "vfs8", &vt, &rx_gc8, 0, 0) != 0 || vt != 1u || rx_gc8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 35ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5164;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x16) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/gpt8_vfs8_emmc_shm35_e2e516");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("GPT29B8_VFS8PHYS5_FP60_FB0516_SHM35_E2E_OK!");
+	return 0x17;
+}
+
+static int run_irdm_517(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/irq8_dma8_pwr_shm36_e2e517");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len517 = unpack_zrle_dict(g_irq8_dma8_pwr_shm36_e2e517_zrle, (uint32_t)sizeof(g_irq8_dma8_pwr_shm36_e2e517_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/irq8_dma8_pwr_shm36_e2e517", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len517 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len517) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_id_xml517[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.id517</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len517,
+	                                               k_id_xml517, (uint32_t)(sizeof(k_id_xml517) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/irq8_dma8_pwr_shm36_e2e517", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/irq8_dma8_pwr_shm36_e2e517", "--irdm-517", (char *)0 };
+	char *cev[2] = { "IRDM517_ENV=517", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/irq8_dma8_pwr_shm36_e2e517", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5171 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "IRDM_517", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5172;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5173 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5170u + s;
+		uint32_t b = 0xe517u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ut8 = 0ull, rx_gc8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "ID517", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "irq8", &vt, &rx_ut8, 0, 0) != 0 || vt != 1u || rx_ut8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dma8", &vt, &rx_gc8, 0, 0) != 0 || vt != 1u || rx_gc8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 36ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5174;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x14) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/irq8_dma8_pwr_shm36_e2e517");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("IRQ8QGIC_DMA8PWR18_FP61_FB0517_SHM36_E2E_OK!");
+	return 0x15;
+}
+
+static int run_cshm_518(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/cdev8_shm8_smp_shm37_e2e518");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len518 = unpack_zrle_dict(g_cdev8_shm8_smp_shm37_e2e518_zrle, (uint32_t)sizeof(g_cdev8_shm8_smp_shm37_e2e518_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/cdev8_shm8_smp_shm37_e2e518", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len518 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len518) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cs_xml518[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.cs518</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len518,
+	                                               k_cs_xml518, (uint32_t)(sizeof(k_cs_xml518) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/cdev8_shm8_smp_shm37_e2e518", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/cdev8_shm8_smp_shm37_e2e518", "--cshm-518", (char *)0 };
+	char *cev[2] = { "CSHM518_ENV=518", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/cdev8_shm8_smp_shm37_e2e518", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5181 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "CSHM_518", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5182;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5183 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5180u + s;
+		uint32_t b = 0xe518u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ut8 = 0ull, rx_gc8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "CS518", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "cdev8", &vt, &rx_ut8, 0, 0) != 0 || vt != 1u || rx_ut8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm8", &vt, &rx_gc8, 0, 0) != 0 || vt != 1u || rx_gc8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 37ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5184;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x12) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/cdev8_shm8_smp_shm37_e2e518");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("CDEV8SUB18_SHM8AR37_FP62_FB0518_SHM37_E2E_OK!");
+	return 0x13;
+}
+
+static int run_dtpm_519(void) {
+	uint32_t stask = (uint32_t)sys0(-28);
+	uint32_t sreply = (uint32_t)sys0(-26);
+	int self_pid = sys0(20);
+	if (stask == 0u || sreply == 0u || self_pid <= 1) return 0xb1;
+
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/blsp8_tlmm8_shm32_hud_e2e513");
+	(void)sys1(10, (uint32_t)"/tmp/dtb8_pmic8_clk_shm38_e2e519");
+
+	int ufd = sys3e(5, (uint32_t)"/tmp/libui431.dylib", 0x0601u, 0644u);
+	if (ufd < 0 || write_all(ufd, (const char *)g_libui431_img, (int)sizeof(g_libui431_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)ufd);
+	int plfd = sys3e(5, (uint32_t)"/tmp/libplug433.dylib", 0x0601u, 0644u);
+	if (plfd < 0 || write_all(plfd, (const char *)g_libplug433_img, (int)sizeof(g_libplug433_img)) < 0) return 0xb4;
+	sys1(6, (uint32_t)plfd);
+
+	uint32_t raw_len519 = unpack_zrle_dict(g_dtb8_pmic8_clk_shm38_e2e519_zrle, (uint32_t)sizeof(g_dtb8_pmic8_clk_shm38_e2e519_zrle));
+	int dbin_w = sys3e(5, (uint32_t)"/tmp/dtb8_pmic8_clk_shm38_e2e519", 0x0601u, 0755u);
+	if (dbin_w < 0 || raw_len519 < 4096u || write_all(dbin_w, (const char *)g_zrle_buf, (int)raw_len519) < 0) return 0xb4;
+	sys1(6, (uint32_t)dbin_w);
+
+	static const char k_cs_xml519[] =
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.msm8909.dp519</key><true/>"
+		"<key>com.apple.private.skywalk.register-user-pipe</key><true/>"
+		"<key>com.apple.private.skywalk.register-net-if</key><true/>"
+		"<key>com.apple.private.skywalk.register-flow-switch</key><true/>"
+		"<key>com.apple.private.skywalk.observe-all</key><true/>"
+		"<key>com.apple.private.necp.match</key><true/>"
+		"<key>com.apple.private.necp.policies</key><true/>"
+		"<key>com.apple.private.network.socket-delegate</key><true/>"
+		"<key>com.apple.private.vfs.openbyid</key><true/>"
+		"<key>com.apple.system-task-ports</key><true/>"
+		"</dict></plist>";
+	uint8_t exp_cdhash[20];
+	memset(exp_cdhash, 0, sizeof(exp_cdhash));
+	uint32_t cs_len = build_sec_necp_csblob_ent458(g_zrle_buf, raw_len519,
+	                                               k_cs_xml519, (uint32_t)(sizeof(k_cs_xml519) - 1u), exp_cdhash);
+	if (cs_len == 0u) return 0xb5;
+
+	int dbin = sys3e(5, (uint32_t)"/tmp/dtb8_pmic8_clk_shm38_e2e519", 0u, 0u);
+	if (dbin < 0) return 0xb5;
+	(void)sys3e(92, (uint32_t)dbin, 2u, 1u);
+	struct user32_fsignatures440 fsig;
+	fsig.fs_file_start = 0ull;
+	fsig.fs_blob_start = (uint32_t)g_cs_superblob440;
+	fsig.fs_blob_size = cs_len;
+	if (sys3e(92, (uint32_t)dbin, 59u, (uint32_t)&fsig) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb5;
+	}
+
+	uint32_t bs_port = 0u;
+	if (sys3(-16, stask, 1u, (uint32_t)&bs_port) != 0 || bs_port == 0u ||
+	    sys4(-21, stask, bs_port, bs_port, 20u) != 0 ||
+	    mig_set_bootstrap_port(stask, sreply, bs_port) != 0) {
+		sys1(6, (uint32_t)dbin);
+		return 0xb6;
+	}
+
+	int cpid = 0;
+	char *cav[3] = { "/tmp/dtb8_pmic8_clk_shm38_e2e519", "--dtpm-519", (char *)0 };
+	char *cev[2] = { "DTPM519_ENV=519", (char *)0 };
+	int spw_rc = sys5_errno(244, (uint32_t)&cpid, (uint32_t)"/tmp/dtb8_pmic8_clk_shm38_e2e519", 0u, (uint32_t)cav, (uint32_t)cev);
+	sys1(6, (uint32_t)dbin);
+	if (spw_rc != 0 || cpid <= 2) return 0xb6;
+
+	#pragma pack(push, 4)
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_port_desc32 sp;
+		uint32_t srv_pid;
+		uint8_t tr[64];
+	} reg_rx;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, sup_pid, bplist_len;
+	} rpc_q;
+	struct {
+		struct mach_hdr32 h;
+		uint32_t desc_cnt;
+		struct mach_ool_desc32 ool;
+		uint32_t magic, bplist_len, fb_hash;
+		uint8_t tr[64];
+	} rpc_p;
+	#pragma pack(pop)
+
+	memset(&reg_rx, 0, sizeof(reg_rx));
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 10000u, 0u) != 0 ||
+	    reg_rx.h.msgh_id != 0x5191 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
+	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) {
+		return 0xb7;
+	}
+	uint32_t srv_port = reg_rx.sp.name;
+
+	uint32_t q_va = 0u;
+	if (sys4(-10, stask, (uint32_t)&q_va, 4096u, 1u) != 0 || q_va == 0u) return 0xb8;
+	struct s_cf_kv436 req_kvs[2] = {
+		{ "op", 2u, 0ull, "DTPM_519", 8u },
+		{ "sup_pid", 1u, (uint64_t)(uint32_t)self_pid, 0, 0u },
+	};
+	int q_bplen = s_bplist_encode((void *)q_va, 4096u, req_kvs, 2u);
+	if (q_bplen <= 24) return 0xb8;
+
+	memset(&rpc_q, 0, sizeof(rpc_q));
+	rpc_q.h.msgh_bits = 0x80000000u | 19u | (21u << 8);
+	rpc_q.h.msgh_size = sizeof(rpc_q);
+	rpc_q.h.msgh_remote_port = srv_port;
+	rpc_q.h.msgh_local_port = sreply;
+	rpc_q.h.msgh_id = 0x5192;
+	rpc_q.desc_cnt = 1u;
+	rpc_q.ool.address = q_va;
+	rpc_q.ool.size = 4096u;
+	rpc_q.ool.deallocate = 1u;
+	rpc_q.ool.copy = 1u;
+	rpc_q.ool.type = 1u;
+	rpc_q.magic = 0x58504331u;
+	rpc_q.sup_pid = (uint32_t)self_pid;
+	rpc_q.bplist_len = (uint32_t)q_bplen;
+
+	memset(&rpc_p, 0, sizeof(rpc_p));
+	if (mach_msg7(&rpc_q, 1u, sizeof(rpc_q), 0u, 0u, 0u, 0u) != 0) return 0xb8;
+	if (mach_msg7(&rpc_p, 0x03000102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0 ||
+	    rpc_p.h.msgh_id != 0x5193 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u ||
+	    rpc_p.desc_cnt != 1u || rpc_p.magic != 0x58504331u ||
+	    rpc_p.ool.address == 0u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) {
+		return 0xb9;
+	}
+
+	uint32_t exp_xor = 0u;
+	for (uint32_t s = 0u; s < 4u; s++) {
+		uint32_t a = 0x5193u + s;
+		uint32_t b = 0xe519u ^ (s << 4);
+		uint32_t v = (((a * 0x01000193u) ^ (b << 7) ^ 0x43300000u) | ((uint32_t)cpid & 0xffu));
+		exp_xor ^= v;
+	}
+
+	const void *rep_blob = (const void *)rpc_p.ool.address;
+	uint32_t vt = 0u, st_len = 0u;
+	const void *st_ptr = 0;
+	uint64_t rx_ut8 = 0ull, rx_gc8 = 0ull, rx_fs = 0ull, rx_shm = 0ull, rx_wq = 0ull;
+	if (s_bplist_get(rep_blob, rpc_p.bplist_len, "status", &vt, 0, &st_ptr, &st_len) != 0 ||
+	    vt != 2u || st_len != 5u || !s_memeq436(st_ptr, "DP519", 5u) ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "dtb8", &vt, &rx_ut8, 0, 0) != 0 || vt != 1u || rx_ut8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "pmic8", &vt, &rx_gc8, 0, 0) != 0 || vt != 1u || rx_gc8 != 8ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "soc_fnv", &vt, &rx_fs, 0, 0) != 0 || vt != 1u || rx_fs == 0ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "shm_pages", &vt, &rx_shm, 0, 0) != 0 || vt != 1u || rx_shm < 38ull ||
+	    s_bplist_get(rep_blob, rpc_p.bplist_len, "wq_xor", &vt, &rx_wq, 0, 0) != 0 || vt != 1u || (uint32_t)rx_wq != exp_xor) {
+		sys3(-12, stask, rpc_p.ool.address, 4096u);
+		return 0xb9;
+	}
+	sys3(-12, stask, rpc_p.ool.address, 4096u);
+
+	struct mach_hdr32 ack;
+	memset(&ack, 0, sizeof(ack));
+	ack.msgh_bits = 19u;
+	ack.msgh_size = sizeof(ack);
+	ack.msgh_remote_port = srv_port;
+	ack.msgh_id = 0x5194;
+	if (mach_msg7(&ack, 1u, sizeof(ack), 0u, 0u, 0u, 0u) != 0) return 0xba;
+
+	int cst = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&cst, 0u, 0u);
+	if (((cst >> 8) & 0xff) != 0x10) return 0xba;
+
+	(void)mig_set_bootstrap_port(stask, sreply, 0u);
+	(void)sys1(10, (uint32_t)"/tmp/dtb8_pmic8_clk_shm38_e2e519");
+	(void)sys1(10, (uint32_t)"/tmp/libplug433.dylib");
+	(void)sys1(10, (uint32_t)"/tmp/libui431.dylib");
+	sys2(-18, stask, srv_port);
+	sys2(-18, stask, bs_port);
+	sys2(-18, stask, sreply);
+
+	cputs("DTB325B8_PMIC8CLK_FP63_FB0519_SHM38_E2E_OK!");
+	return 0x11;
+}
+
 int sysinfo_main(int argc, char **argv) {
+	if (argc >= 2 && streq(argv[1], "--dtpm_519")) {
+		return run_dtpm_519();
+	}
+	if (argc >= 2 && streq(argv[1], "--cshm_518")) {
+		return run_cshm_518();
+	}
+	if (argc >= 2 && streq(argv[1], "--irdm_517")) {
+		return run_irdm_517();
+	}
+	if (argc >= 2 && streq(argv[1], "--gvfs_516")) {
+		return run_gvfs_516();
+	}
+	if (argc >= 2 && streq(argv[1], "--smdp_515")) {
+		return run_smdp_515();
+	}
+	if (argc >= 2 && streq(argv[1], "--usgc_514")) {
+		return run_usgc_514();
+	}
+	if (argc >= 2 && streq(argv[1], "--bltl_513")) {
+		return run_bltl_513();
+	}
+	if (argc >= 2 && streq(argv[1], "--smrl_512")) {
+		return run_smrl_512();
+	}
+	if (argc >= 2 && streq(argv[1], "--fmvf_511")) {
+		return run_fmvf_511();
+	}
+	if (argc >= 2 && streq(argv[1], "--cap_510")) {
+		return run_cap_510();
+	}
+	if (argc >= 2 && streq(argv[1], "--crgt_509")) {
+		return run_crgt_509();
+	}
+	if (argc >= 2 && streq(argv[1], "--acsg_508")) {
+		return run_acsg_508();
+	}
+	if (argc >= 2 && streq(argv[1], "--pmpn_507")) {
+		return run_pmpn_507();
+	}
+	if (argc >= 2 && streq(argv[1], "--mgnv_506")) {
+		return run_mgnv_506();
+	}
+	if (argc >= 2 && streq(argv[1], "--hgph_505")) {
+		return run_hgph_505();
+	}
+	if (argc >= 2 && streq(argv[1], "--srbs_504")) {
+		return run_srbs_504();
+	}
+	if (argc >= 2 && streq(argv[1], "--qwv_503")) {
+		return run_qwv_503();
+	}
+	if (argc >= 2 && streq(argv[1], "--sdap_502")) {
+		return run_sdap_502();
+	}
+	if (argc >= 2 && streq(argv[1], "--ustc_501")) {
+		return run_ustc_501();
+	}
+	if (argc >= 2 && streq(argv[1], "--cap_500")) {
+		return run_cap_500();
+	}
+	if (argc >= 2 && streq(argv[1], "--pems_499")) {
+		return run_pems_499();
+	}
+	if (argc >= 2 && streq(argv[1], "--dmsh_498")) {
+		return run_dmsh_498();
+	}
+	if (argc >= 2 && streq(argv[1], "--ggph_497")) {
+		return run_ggph_497();
+	}
+	if (argc >= 2 && streq(argv[1], "--arvp_496")) {
+		return run_arvp_496();
+	}
+	if (argc >= 2 && streq(argv[1], "--sttu_495")) {
+		return run_sttu_495();
+	}
+	if (argc >= 2 && streq(argv[1], "--bvw4_494")) {
+		return run_bvw4_494();
+	}
+	if (argc >= 2 && streq(argv[1], "--sp29_493")) {
+		return run_sp29_493();
+	}
+	if (argc >= 2 && streq(argv[1], "--dtb325_492")) {
+		return run_dtb325_492();
+	}
+	if (argc >= 2 && streq(argv[1], "--livehw8_491")) {
+		return run_livehw8_491();
+	}
+	if (argc >= 2 && streq(argv[1], "--cdev128_490")) {
+		return run_cdev128_490();
+	}
+	if (argc >= 2 && streq(argv[1], "--full108_489")) {
+		return run_full108_489();
+	}
+	if (argc >= 2 && streq(argv[1], "--fw96_488")) {
+		return run_fw96_488();
+	}
+	if (argc >= 2 && streq(argv[1], "--cdev88_487")) {
+		return run_cdev88_487();
+	}
+	if (argc >= 2 && streq(argv[1], "--gptall29_486")) {
+		return run_gptall29_486();
+	}
+	if (argc >= 2 && streq(argv[1], "--full64vfs485")) {
+		return run_full64vfs485();
+	}
+	if (argc >= 2 && streq(argv[1], "--gptslice484")) {
+		return run_gptslice484();
+	}
+	if (argc >= 2 && streq(argv[1], "--board48e2e483")) {
+		return run_board48e2e483();
+	}
+	if (argc >= 2 && streq(argv[1], "--iomape2e482")) {
+		return run_iomape2e482();
+	}
+	if (argc >= 2 && streq(argv[1], "--drvdiag481")) {
+		return run_drvdiag481();
+	}
+	if (argc >= 2 && streq(argv[1], "--cdev32e2e480")) {
+		return run_cdev32e2e480();
+	}
+	if (argc >= 2 && streq(argv[1], "--socgolden479")) {
+		return run_socgolden479();
+	}
+	if (argc >= 2 && streq(argv[1], "--subsysfull478")) {
+		return run_subsysfull478();
+	}
+	if (argc >= 2 && streq(argv[1], "--hwbench477")) {
+		return run_hwbench477();
+	}
+	if (argc >= 2 && streq(argv[1], "--socfull476")) {
+		return run_socfull476();
+	}
+	if (argc >= 2 && streq(argv[1], "--drve2e475")) {
+		return run_drve2e475();
+	}
+	if (argc >= 2 && streq(argv[1], "--skydual474")) {
+		return run_skydual474();
+	}
+	if (argc >= 2 && streq(argv[1], "--skymux472")) {
+		return run_skymux472();
+	}
+	if (argc >= 2 && streq(argv[1], "--skyflow473")) {
+		return run_skyflow473();
+	}
+	if (argc >= 2 && streq(argv[1], "--skypsynch471")) {
+		return run_skypsynch471();
+	}
+	if (argc >= 2 && streq(argv[1], "--vm32shmk470")) {
+		return run_vm32shmk470();
+	}
+	if (argc >= 2 && streq(argv[1], "--vm32sae469")) {
+		return run_vm32sae469();
+	}
+	if (argc >= 2 && streq(argv[1], "--kdbgext468")) {
+		return run_kdbgext468();
+	}
+	if (argc >= 2 && streq(argv[1], "--ipcspace467")) {
+		return run_ipcspace467();
+	}
+	if (argc >= 2 && streq(argv[1], "--dbgzone466")) {
+		return run_dbgzone466();
+	}
+	if (argc >= 2 && streq(argv[1], "--clkpset465")) {
+		return run_clkpset465();
+	}
+	if (argc >= 2 && streq(argv[1], "--vchtrk464")) {
+		return run_vchtrk464();
+	}
+	if (argc >= 2 && streq(argv[1], "--nagkev463")) {
+		return run_nagkev463();
+	}
+	if (argc >= 2 && streq(argv[1], "--tcppol462")) {
+		return run_tcppol462();
+	}
+	if (argc >= 2 && streq(argv[1], "--tknqos461")) {
+		return run_tknqos461();
+	}
+	if (argc >= 2 && streq(argv[1], "--psemmsf460")) {
+		return run_psemmsf460();
+	}
+	if (argc >= 2 && streq(argv[1], "--excpmtu459")) {
+		return run_excpmtu459();
+	}
+	if (argc >= 2 && streq(argv[1], "--icmp6pset458")) {
+		return run_icmp6pset458();
+	}
+	if (argc >= 2 && streq(argv[1], "--raw6port457")) {
+		return run_raw6port457();
+	}
+	if (argc >= 2 && streq(argv[1], "--esp6fd456")) {
+		return run_esp6fd456();
+	}
+	if (argc >= 2 && streq(argv[1], "--pktapah455")) {
+		return run_pktapah455();
+	}
+	if (argc >= 2 && streq(argv[1], "--ipsec454")) {
+		return run_ipsec454();
+	}
+	if (argc >= 2 && streq(argv[1], "--pflogbond")) {
+		return run_pflogbond();
+	}
+	if (argc >= 2 && streq(argv[1], "--rrgifclk")) {
+		return run_rrgifclk();
+	}
+	if (argc >= 2 && streq(argv[1], "--fsevmvlan")) {
+		return run_fsevmvlan();
+	}
+	if (argc >= 2 && streq(argv[1], "--spawnvfp")) {
+		return run_spawnvfp();
+	}
+	if (argc >= 2 && streq(argv[1], "--sysvbind")) {
+		return run_sysvbind();
+	}
+	if (argc >= 2 && streq(argv[1], "--vmswap")) {
+		return run_vmswap();
+	}
+	if (argc >= 2 && streq(argv[1], "--linkfifo")) {
+		return run_linkfifo();
+	}
+	if (argc >= 2 && streq(argv[1], "--vfsatpeer")) {
+		return run_vfsatpeer();
+	}
+	if (argc >= 2 && streq(argv[1], "--psynchmcast")) {
+		return run_psynchmcast();
+	}
+	if (argc >= 2 && streq(argv[1], "--routeicmp")) {
+		return run_routeicmp();
+	}
+	if (argc >= 2 && streq(argv[1], "--utunxattr")) {
+		return run_utunxattr();
+	}
+	if (argc >= 2 && streq(argv[1], "--pfbpf")) {
+		return run_pfbpf();
+	}
+	if (argc >= 2 && streq(argv[1], "--sbxpers")) {
+		return run_sbxpers();
+	}
+	if (argc >= 2 && streq(argv[1], "--secnecp")) {
+		return run_secnecp();
+	}
+	if (argc >= 2 && streq(argv[1], "--wlnecp")) {
+		return run_wlnecp();
+	}
 	if (argc >= 2 && streq(argv[1], "--evjet")) {
 		return run_evjet();
 	}

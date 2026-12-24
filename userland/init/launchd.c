@@ -772,6 +772,546 @@ int c_main(int argc, char **argv) {
 					if (((st19 >> 8) & 0xff) == 0xb2) con_puts("EVLINK_JETSAM_OSREASON_OK!");
 				}
 			}
+			/* #439: Dynamic Kernel Workloop (530 + 374/375 + proc_info 27/13) + NECP Policy Engine (501/502) + POSIX AIO (314..320) & preadv/pwritev (540/541) */
+			{
+				int32_t ic20 = 0;
+				int wpid = sys_fork_pair(&ic20);
+				if (ic20) {
+					char *av20[3] = { "/bin/sysinfo", "--wlnecp", (char *)0 };
+					char *ev20[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av20, (uint32_t)ev20);
+					sys1(1, 0xdf);
+				} else if (wpid > 0) {
+					int st20 = 0;
+					sys4(7, (uint32_t)wpid, (uint32_t)&st20, 0, 0);
+					if (((st20 >> 8) & 0xff) == 0xb3) con_puts("KQWL_NECP_AIOVEC_OK!");
+				}
+			}
+			/* #440: NECP Session Firewall (522/523) + Mach-O Code Signing (F_ADDSIGS 59 + csops 169/170 + proc_uuid_policy 452) + Guarded Kqueue (443) + SFI (456/457) & KAS Info (439) */
+			{
+				int32_t ic21 = 0;
+				int spid = sys_fork_pair(&ic21);
+				if (ic21) {
+					char *av21[3] = { "/bin/sysinfo", "--secnecp", (char *)0 };
+					char *ev21[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av21, (uint32_t)ev21);
+					sys1(1, 0xde);
+				} else if (spid > 0) {
+					int st21 = 0;
+					sys4(7, (uint32_t)spid, (uint32_t)&st21, 0, 0);
+					if (((st21 >> 8) & 0xff) == 0xb4) con_puts("NECPFW_CSAUDIT_SFI_OK!");
+				}
+			}
+			/* #441: Darwin MACF & Apple Seatbelt Sandbox (381/386/387/390) + Multi-User Persona (494) + Task Inspect Port (538) + SIP csrctl (483) */
+			{
+				int32_t ic22 = 0;
+				int bpid = sys_fork_pair(&ic22);
+				if (ic22) {
+					char *av22[3] = { "/bin/sysinfo", "--sbxpers", (char *)0 };
+					char *ev22[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av22, (uint32_t)ev22);
+					sys1(1, 0xdd);
+				} else if (bpid > 0) {
+					int st22 = 0;
+					sys4(7, (uint32_t)bpid, (uint32_t)&st22, 0, 0);
+					if (((st22 >> 8) & 0xff) == 0xb5) con_puts("SEATBELT_PERSONA_CSR_OK!");
+				}
+			}
+			/* #442: Darwin PF Stateful Packet Filter (/dev/pf) + BPF Bytecode VM (/dev/bpf0) + VFS Catalog Engine (345/347/220/228/461/427) */
+			{
+				int32_t ic23 = 0;
+				int fpid = sys_fork_pair(&ic23);
+				if (ic23) {
+					char *av23[3] = { "/bin/sysinfo", "--pfbpf", (char *)0 };
+					char *ev23[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av23, (uint32_t)ev23);
+					sys1(1, 0xdc);
+				} else if (fpid > 0) {
+					int st23 = 0;
+					sys4(7, (uint32_t)fpid, (uint32_t)&st23, 0, 0);
+					if (((st23 >> 8) & 0xff) == 0xb6) con_puts("PACKETFILTER_BPFVM_VFS_OK!");
+				}
+			}
+			/* #443: PF_SYSTEM Kernel Control & Event Bus + utun0 Virtual Tunnel + Native Extended Attributes (234..241) & F_GETPATH (50) */
+			{
+				int32_t ic24 = 0;
+				int upid = sys_fork_pair(&ic24);
+				if (ic24) {
+					char *av24[3] = { "/bin/sysinfo", "--utunxattr", (char *)0 };
+					char *ev24[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av24, (uint32_t)ev24);
+					sys1(1, 0xdb);
+				} else if (upid > 0) {
+					int st24 = 0;
+					sys4(7, (uint32_t)upid, (uint32_t)&st24, 0, 0);
+					if (((st24 >> 8) & 0xff) == 0xb7) con_puts("PFSYSTEM_UTUN_XATTR_OK!");
+				}
+			}
+			/* #444: PF_ROUTE Kernel Routing Socket + sysctl NET_RT_DUMP/IFLIST2 + Dual-Stack SOCK_DGRAM ICMP/ICMPv6 Echo + Advisory Locking (131 + F_SETLK/F_GETLK) & Truncate/Sync (200/201/95) */
+			{
+				int32_t ic25 = 0;
+				int rpid = sys_fork_pair(&ic25);
+				if (ic25) {
+					char *av25[3] = { "/bin/sysinfo", "--routeicmp", (char *)0 };
+					char *ev25[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av25, (uint32_t)ev25);
+					sys1(1, 0xda);
+				} else if (rpid > 0) {
+					int st25 = 0;
+					sys4(7, (uint32_t)rpid, (uint32_t)&st25, 0, 0);
+					if (((st25 >> 8) & 0xff) == 0xb8) con_puts("PFROUTE_ICMP_ADVLOCK_OK!");
+				}
+			}
+			/* #445: PSYNCH Turnstile/Waitq Synchronization (301..308, Intra-Process & Cross-Process MAP_SHARED) + Dual-Stack IPv4/IPv6 Multicast + Resource Limits/Accounting/IOPolicy (194/195/117/96/100/322) */
+			{
+				int32_t ic26 = 0;
+				int mpid = sys_fork_pair(&ic26);
+				if (ic26) {
+					char *av26[3] = { "/bin/sysinfo", "--psynchmcast", (char *)0 };
+					char *ev26[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av26, (uint32_t)ev26);
+					sys1(1, 0xd9);
+				} else if (mpid > 0) {
+					int st26 = 0;
+					sys4(7, (uint32_t)mpid, (uint32_t)&st26, 0, 0);
+					if (((st26 >> 8) & 0xff) == 0xb9) con_puts("PTHREAD_MCAST_RES_OK!");
+				}
+			}
+			/* #446: Writable /tmp Symlinks & POSIX *at() Relative VFS (463..475) + chroot (61) / fchdir (13) + AF_UNIX Peer Identity/Credentials/AuditToken + ITIMER_REAL (83/86/116) */
+			{
+				int32_t ic27 = 0;
+				int vpid = sys_fork_pair(&ic27);
+				if (ic27) {
+					char *av27[3] = { "/bin/sysinfo", "--vfsatpeer", (char *)0 };
+					char *ev27[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av27, (uint32_t)ev27);
+					sys1(1, 0xd8);
+				} else if (vpid > 0) {
+					int st27 = 0;
+					sys4(7, (uint32_t)vpid, (uint32_t)&st27, 0, 0);
+					if (((st27 >> 8) & 0xff) == 0xba) con_puts("SYMLINK_CHROOT_TIMER_OK!");
+				}
+			}
+			/* #447: Hard Links (9/471) & Atomic Clones (462/517) + Named FIFOs (132/553) + Multipath connectx/disconnectx (447/448) & TCP_CONNECTION_INFO (0x106) + Batch sendmsg_x/recvmsg_x (481/480) + Session/PGID Hierarchy */
+			{
+				int32_t ic28 = 0;
+				int lpid = sys_fork_pair(&ic28);
+				if (ic28) {
+					char *av28[3] = { "/bin/sysinfo", "--linkfifo", (char *)0 };
+					char *ev28[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av28, (uint32_t)ev28);
+					sys1(1, 0xd7);
+				} else if (lpid > 0) {
+					int st28 = 0;
+					sys4(7, (uint32_t)lpid, (uint32_t)&st28, 0, 0);
+					if (((st28 >> 8) & 0xff) == 0xbb) con_puts("HARDLINK_CLONE_TCPINFO_OK!");
+				}
+			}
+			/* #448: 145-Page mockfs + UBC MAP_SHARED Writeback msync (65) & VM Matrix (74/75/78/203/204/250) + Atomic Swap/Excl renameatx_np (488) + BSD chflags/fchflags (34/35) + TCP Half-Close & MSG_OOB */
+			{
+				int32_t ic29 = 0;
+				int spid = sys_fork_pair(&ic29);
+				if (ic29) {
+					char *av29[3] = { "/bin/sysinfo", "--vmswap", (char *)0 };
+					char *ev29[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av29, (uint32_t)ev29);
+					sys1(1, 0xd6);
+				} else if (spid > 0) {
+					int st29 = 0;
+					sys4(7, (uint32_t)spid, (uint32_t)&st29, 0, 0);
+					if (((st29 >> 8) & 0xff) == 0xbc) con_puts("PAGEOUT_SWAP_CHFLAGS_OK!");
+				}
+			}
+			/* #449: System V XSI IPC (254..265) + SA_SIGINFO/SA_ONSTACK Hardware Fault Self-Healing & waitid/ptrace (173/26) + Cross-Process ulock_wait2 (544) + VFS bindfs (167/159) + Virtual L2 Ethernet Bridge (feth0..3/bridge0/PF_NDRV) */
+			{
+				int32_t ic30 = 0;
+				int bpid = sys_fork_pair(&ic30);
+				if (ic30) {
+					char *av30[3] = { "/bin/sysinfo", "--sysvbind", (char *)0 };
+					char *ev30[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av30, (uint32_t)ev30);
+					sys1(1, 0xd5);
+				} else if (bpid > 0) {
+					int st30 = 0;
+					sys4(7, (uint32_t)bpid, (uint32_t)&st30, 0, 0);
+					if (((st30 >> 8) & 0xff) == 0xbd) con_puts("ULOCK2_NDRV_BRIDGE_OK!");
+				}
+			}
+			/* #450: Full posix_spawn File Actions & START_SUSPENDED VFPv4/NEON Injection + 4-Core NEON SIMD + L2 BPF Ethernet Capture/Inject + getfsstat64/setlogin */
+			{
+				int32_t ic31 = 0;
+				int vpid = sys_fork_pair(&ic31);
+				if (ic31) {
+					char *av31[3] = { "/bin/sysinfo", "--spawnvfp", (char *)0 };
+					char *ev31[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av31, (uint32_t)ev31);
+					sys1(1, 0xd4);
+				} else if (vpid > 0) {
+					int st31 = 0;
+					sys4(7, (uint32_t)vpid, (uint32_t)&st31, 0, 0);
+					if (((st31 >> 8) & 0xff) == 0xbe) con_puts("BPFETH_FSSTAT_LOGIN_OK!");
+				}
+			}
+			/* #451: 213-Page mockfs + /dev/fsevents & /dev/fd (FDESC) + IEEE 802.1Q VLAN Trunking & Zero-Copy sendfile (337) + Cross-Task mach_vm_remap & Purgeable VM + Precision NTP PLL */
+			{
+				int32_t ic32 = 0;
+				int fpid = sys_fork_pair(&ic32);
+				if (ic32) {
+					char *av32[3] = { "/bin/sysinfo", "--fsevmvlan", (char *)0 };
+					char *ev32[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av32, (uint32_t)ev32);
+					sys1(1, 0xd3);
+				} else if (fpid > 0) {
+					int st32 = 0;
+					sys4(7, (uint32_t)fpid, (uint32_t)&st32, 0, 0);
+					if (((st32 >> 8) & 0xff) == 0xbf) con_puts("VLAN8021Q_SENDFILE_VMREMAP_OK!");
+				}
+			}
+			/* #452: Mach Restartable PC Ranges (MIG 8000/8001) + Mach Clock Alarm (MIG 206/1000..1002/3125107) + RFC 4213 gif0<->gif1 6-in-4 Tunnel + CMSG PKTINFO + proc_uuid_policy (452) */
+			{
+				int32_t ic33 = 0;
+				int gpid = sys_fork_pair(&ic33);
+				if (ic33) {
+					char *av33[3] = { "/bin/sysinfo", "--rrgifclk", (char *)0 };
+					char *ev33[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av33, (uint32_t)ev33);
+					sys1(1, 0xd2);
+				} else if (gpid > 0) {
+					int st33 = 0;
+					sys4(7, (uint32_t)gpid, (uint32_t)&st33, 0, 0);
+					if (((st33 >> 8) & 0xff) == 0xc0) con_puts("MACHCLK_PKTINFO_UUID452_OK!");
+				}
+			}
+			/* #453: Darwin pflog0 (DLT_PFLOG=117) + IEEE 802.3ad bond0 Static LAG + Mach host_processor_info (204) & thread_policy (3617/3618) + BSD acct (51) + guarded_pwrite_np/writev_np (486/487) */
+			{
+				int32_t ic34 = 0;
+				int pbpid = sys_fork_pair(&ic34);
+				if (ic34) {
+					char *av34[3] = { "/bin/sysinfo", "--pflogbond", (char *)0 };
+					char *ev34[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av34, (uint32_t)ev34);
+					sys1(1, 0xd2);
+				} else if (pbpid > 0) {
+					int st34 = 0;
+					sys4(7, (uint32_t)pbpid, (uint32_t)&st34, 0, 0);
+					if (((st34 >> 8) & 0xff) == 0xc1) con_puts("HOSTCPU_THRPOL_ACCT453_OK!");
+				}
+			}
+			/* #454: PF_KEY v2 SADB + FIPS-197 AES-128-CBC & HMAC-SHA1-96 IPsec ESP + ipsec0 + Mach host_lockgroup_info/mach_zone_info + __pthread_chdir/fchdir + getentropy */
+			{
+				int32_t ic35 = 0;
+				int izpid = sys_fork_pair(&ic35);
+				if (ic35) {
+					char *av35[3] = { "/bin/sysinfo", "--ipsec454", (char *)0 };
+					char *ev35[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av35, (uint32_t)ev35);
+					sys1(1, 0xd2);
+				} else if (izpid > 0) {
+					int st35 = 0;
+					sys4(7, (uint32_t)izpid, (uint32_t)&st35, 0, 0);
+					if (((st35 >> 8) & 0xff) == 0xc2) con_puts("IPSEC0_LOCKGRP_ZONE454_OK!");
+				}
+			}
+			/* #455: RFC 4302 IPsec AH + PF_KEY v2 SADB_REGISTER/DUMP + iptap0/pktap0 (DLT_PKTAP=149) + AF_MULTIPATH MPTCP + Mach host_statistics64/task_threads/thread_info + change_fdguard_np (444) */
+			{
+				int32_t ic36 = 0;
+				int papid = sys_fork_pair(&ic36);
+				if (ic36) {
+					char *av36[3] = { "/bin/sysinfo", "--pktapah455", (char *)0 };
+					char *ev36[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av36, (uint32_t)ev36);
+					sys1(1, 0xd2);
+				} else if (papid > 0) {
+					int st36 = 0;
+					sys4(7, (uint32_t)papid, (uint32_t)&st36, 0, 0);
+					if (((st36 >> 8) & 0xff) == 0xc3) con_puts("HOSTVM64_THRINFO_FDG455_OK!");
+				}
+			}
+			/* #456: IPv6 AES-256-CBC ESP6 & AH6 + IKEv2 SADB_GETSPI/UPDATE/FLUSH + proc_info FD/Fileport/RUsage + Mach task_info & mach_vm_copy + kqueue NOTE_LOWAT */
+			{
+				int32_t ic37 = 0;
+				int efpid = sys_fork_pair(&ic37);
+				if (ic37) {
+					char *av37[3] = { "/bin/sysinfo", "--esp6fd456", (char *)0 };
+					char *ev37[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av37, (uint32_t)ev37);
+					sys1(1, 0xd2);
+				} else if (efpid > 0) {
+					int st37 = 0;
+					sys4(7, (uint32_t)efpid, (uint32_t)&st37, 0, 0);
+					if (((st37 >> 8) & 0xff) == 0xc4) con_puts("PROCFD_TASKINFO_VMCOPY456_OK!");
+				}
+			}
+			/* #457: IPv6 SOCK_RAW IPV6_CHECKSUM + 4KB Multi-Fragment IPPROTO_FRAGMENT + OFD Locks + proc_dirtycontrol + Mach Port Peek & Dead-Name */
+			{
+				int32_t ic38 = 0;
+				int rppid = sys_fork_pair(&ic38);
+				if (ic38) {
+					char *av38[3] = { "/bin/sysinfo", "--raw6port457", (char *)0 };
+					char *ev38[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av38, (uint32_t)ev38);
+					sys1(1, 0xd2);
+				} else if (rppid > 0) {
+					int st38 = 0;
+					sys4(7, (uint32_t)rppid, (uint32_t)&st38, 0, 0);
+					if (((st38 >> 8) & 0xff) == 0xc5) con_puts("PROCDIRTY_MACHPORT_PEEK457_OK!");
+				}
+			}
+			/* #458: ICMPv6 ICMP6_FILTER + HOPOPTS/DSTOPTS Chain + Entitled openbyid_np Across Rename + Mach Port-Set & VM Read/Write */
+			{
+				int32_t ic39 = 0;
+				int ippid = sys_fork_pair(&ic39);
+				if (ic39) {
+					char *av39[3] = { "/bin/sysinfo", "--icmp6pset458", (char *)0 };
+					char *ev39[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av39, (uint32_t)ev39);
+					sys1(1, 0xd1);
+				} else if (ippid > 0) {
+					int st39 = 0;
+					sys4(7, (uint32_t)ippid, (uint32_t)&st39, 0, 0);
+					if (((st39 >> 8) & 0xff) == 0xc6) con_puts("PORTSET_VMREAD_OPENBYID458_OK!");
+				}
+			}
+			/* #459: Mach Exception-Port 5-Fault Self-Healing + Kernel Semaphores + IPv6 Dynamic PMTU + Dual-Stack RFC 3678 SSM */
+			{
+				int32_t ic40 = 0;
+				int eppid = sys_fork_pair(&ic40);
+				if (ic40) {
+					char *av40[3] = { "/bin/sysinfo", "--excpmtu459", (char *)0 };
+					char *ev40[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av40, (uint32_t)ev40);
+					sys1(1, 0xd1);
+				} else if (eppid > 0) {
+					int st40 = 0;
+					sys4(7, (uint32_t)eppid, (uint32_t)&st40, 0, 0);
+					if (((st40 >> 8) & 0xff) == 0xc7) con_puts("EXCPORT_SEMA_SSM459_OK!");
+				}
+			}
+			/* #460: 261-Page mockfs + POSIX Named Semaphores + Mach thread_abort_safely/Targeted Semaphore + Dual-Stack Full-State MSFILTER & IPv6 Telemetry */
+			{
+				int32_t ic41 = 0;
+				int pmpid = sys_fork_pair(&ic41);
+				if (ic41) {
+					char *av41[3] = { "/bin/sysinfo", "--psemmsf460", (char *)0 };
+					char *ev41[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av41, (uint32_t)ev41);
+					sys1(1, 0xd1);
+				} else if (pmpid > 0) {
+					int st41 = 0;
+					sys4(7, (uint32_t)pmpid, (uint32_t)&st41, 0, 0);
+					if (((st41 >> 8) & 0xff) == 0xc8) con_puts("MOCKFS261_MSF6_IFSTAT460_OK!");
+				}
+			}
+			/* #461: Mach Identity/Suspension Tokens + Purgeable Memory Entry + VFS fmount/mknodat/preadv_nc + iptap0 Dual-DLT & DiffServ/Traffic-Class QoS */
+			{
+				int32_t ic42 = 0;
+				int tqpid = sys_fork_pair(&ic42);
+				if (ic42) {
+					char *av42[3] = { "/bin/sysinfo", "--tknqos461", (char *)0 };
+					char *ev42[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av42, (uint32_t)ev42);
+					sys1(1, 0xd1);
+				} else if (tqpid > 0) {
+					int st42 = 0;
+					sys4(7, (uint32_t)tqpid, (uint32_t)&st42, 0, 0);
+					if (((st42 >> 8) & 0xff) == 0xc9) con_puts("FMOUNT_IPTAP_TCLASS461_OK!");
+				}
+			}
+			/* #462: Mach Task QoS/Category/State Policy + pid_suspend/shutdown_sockets/socket_delegate + Port Peek/SwapGuard + Dual-Stack TCP_CONNECTION_INFO/SONPX + setattrlistat/getattrlistat */
+			{
+				int32_t ic43 = 0;
+				int tppid = sys_fork_pair(&ic43);
+				if (ic43) {
+					char *av43[3] = { "/bin/sysinfo", "--tcppol462", (char *)0 };
+					char *ev43[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av43, (uint32_t)ev43);
+					sys1(1, 0xd1);
+				} else if (tppid > 0) {
+					int st43 = 0;
+					sys4(7, (uint32_t)tppid, (uint32_t)&st43, 0, 0);
+					if (((st43 >> 8) & 0xff) == 0xca) con_puts("TCPINFO_SONPX_ATTRAT462_OK!");
+				}
+			}
+			/* #463: Darwin NetAgent Control/Trigger + PF_SYSTEM Event Bus + NECP Match + Port NO_SENDERS/DEAD_NAME + VM Page-Range Query + proc_info_extended_id */
+			{
+				int32_t ic44 = 0;
+				int nkpid = sys_fork_pair(&ic44);
+				if (ic44) {
+					char *av44[3] = { "/bin/sysinfo", "--nagkev463", (char *)0 };
+					char *ev44[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av44, (uint32_t)ev44);
+					sys1(1, 0xd1);
+				} else if (nkpid > 0) {
+					int st44 = 0;
+					sys4(7, (uint32_t)nkpid, (uint32_t)&st44, 0, 0);
+					if (((st44 >> 8) & 0xff) == 0xcb) con_puts("PORTNOTIF_VMQRY_EXTID463_OK!");
+				}
+			}
+			/* #464: Mach IPC Vouchers + Entitled IP-Domain Tracker + 3-Slot Port Registry + EXC_GUARD + sysctlbyname + fsctl/ffsctl/initgroups */
+			{
+				int32_t ic45 = 0;
+				int vtpid = sys_fork_pair(&ic45);
+				if (ic45) {
+					char *av45[3] = { "/bin/sysinfo", "--vchtrk464", (char *)0 };
+					char *ev45[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av45, (uint32_t)ev45);
+					sys1(1, 0xd1);
+				} else if (vtpid > 0) {
+					int st45 = 0;
+					sys4(7, (uint32_t)vtpid, (uint32_t)&st45, 0, 0);
+					if (((st45 >> 8) & 0xff) == 0xcc) con_puts("SYSCTLBYNAME_FSCTL_EXCGUARD464_OK!");
+				}
+			}
+			/* #465: Mach Clock Alarms/Sleep + 4-Core Processor/Processor-Set SMP Introspection + Fast Traps + ulock_wait2/fsgetpath_ext/process_policy */
+			{
+				int32_t ic46 = 0;
+				int cppid = sys_fork_pair(&ic46);
+				if (ic46) {
+					char *av46[3] = { "/bin/sysinfo", "--clkpset465", (char *)0 };
+					char *ev46[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av46, (uint32_t)ev46);
+					sys1(1, 0xd1);
+				} else if (cppid > 0) {
+					int st46 = 0;
+					sys4(7, (uint32_t)cppid, (uint32_t)&st46, 0, 0);
+					if (((st46 >> 8) & 0xff) == 0xcd) con_puts("ULOCKW2_FSGETPATHEXT_PPOL465_OK!");
+				}
+			}
+			/* #466: Mach Fast VM Map/Purgable & Port Set/Guard/Attr Traps + Live Kernel Zone/VMStats64/ExcInfo MIG + open_dprotected_np/setattrlist/waitid_nocancel */
+			{
+				int32_t ic47 = 0;
+				int dzpid = sys_fork_pair(&ic47);
+				if (ic47) {
+					char *av47[3] = { "/bin/sysinfo", "--dbgzone466", (char *)0 };
+					char *ev47[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av47, (uint32_t)ev47);
+					sys1(1, 0xd1);
+				} else if (dzpid > 0) {
+					int st47 = 0;
+					sys4(7, (uint32_t)dzpid, (uint32_t)&st47, 0, 0);
+					if (((st47 >> 8) & 0xff) == 0xce) con_puts("VMMAP_EXCPINFO_DPROT466_OK!");
+				}
+			}
+			/* #467: Mach Fast VM Alloc/Protect/Dealloc & Dyld Notify Traps + IPC Space/Kobject/VM PageInfo/ReadList MIG + statfs/stat64/writev/pread/lseek/thread_selfid */
+			{
+				int32_t ic48 = 0;
+				int ispid = sys_fork_pair(&ic48);
+				if (ic48) {
+					char *av48[3] = { "/bin/sysinfo", "--ipcspace467", (char *)0 };
+					char *ev48[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av48, (uint32_t)ev48);
+					sys1(1, 0xd1);
+				} else if (ispid > 0) {
+					int st48 = 0;
+					sys4(7, (uint32_t)ispid, (uint32_t)&st48, 0, 0);
+					if (((st48 >> 8) & 0xff) == 0xcf) con_puts("VMREADLIST_STATFS_TID467_OK!");
+				}
+			}
+			/* #468: mach_msg_overwrite_trap (-32) + kdebug Typefilter/TraceString/Trace64 + BSM Audit Session + Extended KAuth VFS + Non-Cancelable I/O & __semwait_signal_nocancel */
+			{
+				int32_t ic49 = 0;
+				int kepid = sys_fork_pair(&ic49);
+				if (ic49) {
+					char *av49[3] = { "/bin/sysinfo", "--kdbgext468", (char *)0 };
+					char *ev49[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av49, (uint32_t)ev49);
+					sys1(1, 0xd1);
+				} else if (kepid > 0) {
+					int st49 = 0;
+					sys4(7, (uint32_t)kepid, (uint32_t)&st49, 0, 0);
+					if (((st49 >> 8) & 0xff) == 0xd0) con_puts("EXTVFS_SEMWAIT_NOCAN468_OK!");
+				}
+			}
+			/* #469: 335-Page mockfs + Port Notification Trap (-77) + Classic 32-Bit vm_map MIG (3801..3811/3817) + 96B user32_stat/access_extended + 8-Arg SAE connectx & Non-Cancelable Socket/SysV/Signal Suite */
+			{
+				int32_t ic50 = 0;
+				int vspid = sys_fork_pair(&ic50);
+				if (ic50) {
+					char *av50[3] = { "/bin/sysinfo", "--vm32sae469", (char *)0 };
+					char *ev50[1] = { (char *)0 };
+					sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av50, (uint32_t)ev50);
+					sys1(1, 0xfe);
+				} else if (vspid > 0) {
+					int st50 = 0;
+					sys4(7, (uint32_t)vspid, (uint32_t)&st50, 0, 0);
+					if (((st50 >> 8) & 0xff) == 0xd1) con_puts("PIPE42_STAT32_NOCAN469_OK!");
+				}
+			}
+			/* Table-driven sequential execution of Milestones #470..#491 (0-blx, preserves exact order, flags, exit codes & banners) */
+			{
+				static const struct {
+					const char *flag;
+					const char *banner;
+					uint8_t     exp_exit;
+				} k_suites470_491[50] = {
+					{ "--vm32shmk470",   "AIOFSYNC_LOCKDOWN470_OK!",                               0xd2u },
+					{ "--skypsynch471",  "PSYNCH_COAL_HOST471_OK!",                                0xd3u },
+					{ "--skymux472",     "VMREMAPNEW_LOCKGRP_MACFS472_OK!",                        0xd4u },
+					{ "--skyflow473",    "FSWFLOW_VOUCH_MEMINFO473_OK!",                           0xd5u },
+					{ "--skydual474",    "BSD443_TRAP60_MIG4SUB474_OK!",                           0xd6u },
+					{ "--drve2e475",     "FULL_SOC_E2E_SUITE475_OK!",                              0xd7u },
+					{ "--socfull476",    "MSM8909_ALL_DRIVERS_E2E476_OK!",                         0xd8u },
+					{ "--hwbench477",    "FULL_DRIVER_BENCH_E2E477_OK!",                           0xd9u },
+					{ "--subsysfull478", "MSM8909_COMPLETE_SOC_E2E478_OK!",                        0xdau },
+					{ "--socgolden479",  "MSM8909_ALL24_DRIVERS_E2E479_OK!",                       0xdbu },
+					{ "--cdev32e2e480",  "MSM8909_ALL32_DRIVERS_E2E480_OK!",                       0xdcu },
+					{ "--drvdiag481",    "MSM8909_COMPLETE36_E2E481_OK!",                          0xddu },
+					{ "--iomape2e482",   "MSM8909_COMPLETE40_MMAP482_OK!",                         0xdeu },
+					{ "--board48e2e483", "MSM8909_COMPLETE48_EVRING483_OK!",                       0xdfu },
+					{ "--gptslice484",   "MSM8909_COMPLETE56_GPT484_OK!",                          0xe0u },
+					{ "--full64vfs485",  "MSM8909_COMPLETE64_EXT4VFS485_OK!",                      0xe1u },
+					{ "--gptall29_486",  "MSM8909_COMPLETE77_ALL29GPT486_OK!",                     0xe2u },
+					{ "--cdev88_487",    "MSM8909_COMPLETE88_SPMI13_SUBSYS18_487_OK!",             0xe3u },
+					{ "--fw96_488",      "MSM8909_COMPLETE96_FAT16FW_VFS5_488_OK!",                0xe4u },
+					{ "--full108_489",   "MSM8909_COMPLETE108_FAM168_ALL_DRIVERS_489_OK!",         0xe5u },
+					{ "--cdev128_490",   "MSM8909_COMPLETE128_SATURATED4X32_ALL_DRIVERS_490_OK!",  0xe6u },
+					{ "--livehw8_491",   "MSM8909_COMPLETE128_LIVEHW8_ALL_DRIVERS_491_OK!",        0xe7u },
+					{ "--dtb325_492",    "MSM8909_COMPLETE128_DTB325_SMP4_GIC_492_OK!",            0xe8u },
+					{ "--sp29_493",      "MSM8909_COMPLETE128_SP29_RAILS_GCC_493_OK!",             0xe9u },
+					{ "--bvw4_494",      "MSM8909_COMPLETE128_BLSP8_VFS12_WDT_494_OK!",            0xeau },
+					{ "--sttu_495",      "MSM8909_COMPLETE128_SPMI256_TSENS5_TLMM113_495_OK!",     0xebu },
+					{ "--arvp_496",      "MSM8909_COMPLETE128_APCS4_RNG2048_VFS5SB_496_OK!",       0xecu },
+					{ "--ggph_497",      "MSM8909_COMPLETE128_GIC256_EXT4BGD8_PMIC12_497_OK!",     0xedu },
+					{ "--dmsh_498",      "MSM8909_COMPLETE128_DRAM375_BLSP8_VFSD8_498_OK!",        0xeeu },
+					{ "--pems_499",      "MSM8909_COMPLETE128_PMX8_ELF8_MDPP_499_OK!",             0xefu },
+					{ "--cap_500",       "MSM8909_COMPLETE128_SUBSYS18_CAPSTONE_500_OK!",          0xf0u },
+					{ "--ustc_501",      "MSM8909_COMPLETE128_USBOTG_TSENS5_GCC16_501_OK!",        0xf6u },
+					{ "--sdap_502",      "MSM8909_COMPLETE128_SDCC1_APCS4_SPMI12_502_OK!",         0xf8u },
+					{ "--qwv_503",       "MSM8909_COMPLETE128_QGIC8_WDTXO_VFS5G_503_OK!",          0xfau },
+					{ "--srbs_504",      "MSM8909_COMPLETE128_SMEM6_BIMC8_SMMU_504_OK!",           0xfcu },
+					{ "--hgph_505",      "MSM8909_COMPLETE128_HMI8_GPT8_DISP_505_OK!",             0x63u },
+					{ "--mgnv_506",      "MSM8909_COMPLETE128_MMGPU8_NVRAM8_BAM_506_OK!",          0x25u },
+					{ "--pmpn_507",      "MSM8909_COMPLETE128_PMIC8_PIN8_SMP4_507_OK!",            0x27u },
+					{ "--acsg_508",      "MSM8909_COMPLETE128_ACSU8_GPT8AUX_SOC_508_OK!",          0x29u },
+					{ "--crgt_509",      "MSM8909_COMPLETE128_CLK8_GPT29T_SOC80_509_OK!",          0x2bu },
+					{ "--cap_510",       "MSM8909_COMPLETE128_SUBSYS18_CAPSTONE_510_OK!",          0x21u },
+					{ "--fmvf_511",      "MSM8909_COMPLETE128_FAM168_VFS5_SHM30_511_OK!",          0x23u },
+					{ "--smrl_512",      "MSM8909_COMPLETE128_SMP8_RAIL8_SHM31_512_OK!",           0x1fu },
+					{ "--bltl_513",      "MSM8909_COMPLETE128_BLSP8_TLMM113_SHM32_513_OK!",        0x1du },
+					{ "--usgc_514",      "MSM8909_COMPLETE128_USB8_GCC16_SHM33_514_OK!",           0x1bu },
+					{ "--smdp_515",      "MSM8909_COMPLETE128_SMEM8_DISP8_SHM34_515_OK!",          0x19u },
+					{ "--gvfs_516",      "MSM8909_COMPLETE128_GPT29_VFS8_SHM35_516_OK!",           0x17u },
+					{ "--irdm_517",      "MSM8909_COMPLETE128_IRQ8_DMA8_SHM36_517_OK!",            0x15u },
+					{ "--cshm_518",      "MSM8909_COMPLETE128_CDEV8_SHM37_518_OK!",                0x13u },
+					{ "--dtpm_519",      "MSM8909_COMPLETE128_DTB325_PMIC8_SHM38_519_OK!",         0x11u }
+				};
+				for (uint32_t si = 0u; si < 50u; si++) {
+					int32_t ic_s = 0;
+					int spid_s = sys_fork_pair(&ic_s);
+					if (ic_s) {
+						char *av_s[3] = { "/bin/sysinfo", (char *)(uint32_t)k_suites470_491[si].flag, (char *)0 };
+						char *ev_s[1] = { (char *)0 };
+						sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)av_s, (uint32_t)ev_s);
+						sys1(1, 0xfe);
+					} else if (spid_s > 0) {
+						int st_s = 0;
+						sys4(7, (uint32_t)spid_s, (uint32_t)&st_s, 0, 0);
+						if (((st_s >> 8) & 0xffu) == (uint32_t)k_suites470_491[si].exp_exit) {
+							con_puts(k_suites470_491[si].banner);
+						}
+					}
+				}
+			}
 		}
 	}
 	sys1(6, (uint32_t)g_con_fd);
