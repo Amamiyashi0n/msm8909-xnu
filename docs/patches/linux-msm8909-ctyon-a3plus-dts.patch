@@ -1,0 +1,79 @@
+From 9e6b65207cc88a820201c5825cf3e6ea7259a3d7 Mon Sep 17 00:00:00 2001
+From: Codex <codex@openai.com>
+Date: Wed, 4 Nov 2026 09:38:43 -0800
+Subject: [PATCH] arm: dts: qcom: add initial Ctyon A3+ MSM8909 board
+
+---
+ arch/arm/boot/dts/qcom/Makefile               |  1 +
+ .../dts/qcom/qcom-msm8909-ctyon-a3plus.dts    | 47 +++++++++++++++++++
+ 2 files changed, 48 insertions(+)
+ create mode 100644 arch/arm/boot/dts/qcom/qcom-msm8909-ctyon-a3plus.dts
+
+diff --git a/arch/arm/boot/dts/qcom/Makefile b/arch/arm/boot/dts/qcom/Makefile
+index eac9a0dc3..9fb03c406 100644
+--- a/arch/arm/boot/dts/qcom/Makefile
++++ b/arch/arm/boot/dts/qcom/Makefile
+@@ -33,6 +33,7 @@ dtb-$(CONFIG_ARCH_QCOM) += \
+ 	qcom-msm8660-surf.dtb \
+ 	qcom-msm8905-nokia-argon.dtb \
+ 	qcom-msm8909-acer-t01.dtb \
++	qcom-msm8909-ctyon-a3plus.dtb \
+ 	qcom-msm8909-fareastone-smart506.dtb \
+ 	qcom-msm8909-lenovo-lxf-p5100.dtb \
+ 	qcom-msm8909-nokia-leo.dtb \
+diff --git a/arch/arm/boot/dts/qcom/qcom-msm8909-ctyon-a3plus.dts b/arch/arm/boot/dts/qcom/qcom-msm8909-ctyon-a3plus.dts
+new file mode 100644
+index 000000000..0065212ff
+--- /dev/null
++++ b/arch/arm/boot/dts/qcom/qcom-msm8909-ctyon-a3plus.dts
+@@ -0,0 +1,47 @@
++// SPDX-License-Identifier: GPL-2.0-only
++
++/dts-v1/;
++
++#include "qcom-msm8909-pm8909.dtsi"
++
++/ {
++	model = "Ctyon A3+";
++	compatible = "ctyon,a3plus", "qcom,msm8909";
++	chassis-type = "handset";
++
++	/* The stock boot image contains a 1 GB MTP DTB with these IDs. */
++	qcom,msm-id = <245 0>, <258 0>, <265 0>, <275 0>;
++	qcom,pmic-id = <0x1000d 0 0 0>;
++	qcom,board-id = <8 0>;
++
++	aliases {
++		serial0 = &blsp_uart1;
++	};
++
++	chosen {
++		stdout-path = "serial0";
++	};
++};
++
++&blsp_uart1 {
++	status = "okay";
++};
++
++/* The stock kernel command line reports 7824900.sdhci as boot storage. */
++&sdhc_1 {
++	status = "okay";
++};
++
++&pm8909_usbin {
++	status = "okay";
++};
++
++&usb {
++	extcon = <&pm8909_usbin>;
++	dr_mode = "peripheral";
++	status = "okay";
++};
++
++&usb_hs_phy {
++	extcon = <&pm8909_usbin>;
++};
+-- 
+2.56.0
+

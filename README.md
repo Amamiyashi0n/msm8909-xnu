@@ -27,26 +27,21 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
 │   │   └── drivers/             # #475..#519 MSM8909/PM8909 drivers, HUD & SHM38 suites (45)
 │   └── tools/                   # gen_inc.py, embed_multibin.py, verify_boot.py
 ├── scripts/                     # Modular build, preflight, non-persistent boot, verify & rescue scripts
-├── docs/                        # Technical handbook, logs & history archive (see docs/README.md)
+├── docs/                        # Technical handbook, logs, retired-ref patches & history archive (see docs/README.md)
 │   ├── architecture-and-abi.md
 │   ├── progress.md
 │   ├── aboot-fastboot-restore.md
+│   ├── retired-refs.md          # Upstream URLs & saved commits for retired refs/ (2026-12-24)
+│   ├── patches/                 # Exported local commits from retired linux-msm8909 & lk2nd
 │   └── history-bringup/         # Earlier bringup archive (nested gitlink)
 ├── artifacts/                   # Build images, milestones & rescue dumps (see artifacts/README.md)
 │   ├── latest/xnu-boot.img      # Single active non-persistent boot image (gitignored)
-│   ├── milestones/              # Verified milestone images (#515..#519 retained) & SHA256SUMS
-│   └── rescue/                  # Emergency lk2nd/aboot images & Sahara 900e RAM dumps
-├── .agent/                      # Agent collaboration rules & global session context (README.md, context.md)
-└── refs/                        # Preserved upstream & reference nested Git repos (see refs/README.md)
-    ├── lk2nd/                   # Secondary fastboot bootloader source (KEEP_DISPLAY)
-    ├── msm8909-nura/            # MSM8909 Linux DTS, edl/ 9008 tools, pmaports, pmbootstrap, firmware
-    ├── msm8916-xnu/             # Upstream ARM64 UniXNU reference
-    ├── UniXNU-msm8916-common/   # MSM8916 SoC profile reference
-    ├── xnu-armv7-port/          # Earlier XNU 4570 ARMv7 port reference
-    └── xnu-armv7-reference/     # Apple upstream xnu-3789.70.16 source reference
+│   ├── milestones/              # Verified milestone image (#519 retained) & full SHA256SUMS
+│   └── rescue/                  # Emergency lk2nd/aboot images (ramdump & dup stock-boot retired)
+└── .agent/                      # Agent collaboration rules & global session context (README.md, context.md)
 ```
 
-> Note: All 12 top-level nested repos remain `160000` gitlinks (no `.gitmodules` yet because 5 top-level repos are local-only without remotes; the 7 verified upstream URLs are recorded in [`refs/README.md`](refs/README.md)).
+> Note: 3 active top-level nested repos (`boot/unixnu-loader`, `kernel/xnu-10063-port`, `docs/history-bringup`) plus nested `kernel/xnu-10063-port/xnu-10063` remain local-only `160000` gitlinks without remotes. Former `refs/` checkouts (~`2.8G`) were retired on `2026-12-24`; upstream URLs and exported local patches are preserved in [`docs/retired-refs.md`](docs/retired-refs.md).
 
 ## Quick Start
 ```bash
