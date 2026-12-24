@@ -4533,3 +4533,14 @@ __attribute__((used, visibility("default"), noinline))
 int xsys_ungraftdmg474(const char *dir, uint64_t flags) {
 	return (int)lsys3e(555u, (uint32_t)dir, (uint32_t)flags, (uint32_t)(flags >> 32));
 }
+
+/* Darwin 24 / iOS 18 (xnu-11417.140.69) coalition policy syscalls (556/557) */
+__attribute__((used, visibility("default"), noinline))
+int coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value) {
+	return (int)lsys4e(556u, (uint32_t)cid, (uint32_t)(cid >> 32), flavor, value);
+}
+
+__attribute__((used, visibility("default"), noinline))
+int coalition_policy_get(uint64_t cid, uint32_t flavor) {
+	return (int)lsys3e(557u, (uint32_t)cid, (uint32_t)(cid >> 32), flavor);
+}

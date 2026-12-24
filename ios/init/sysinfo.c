@@ -4356,6 +4356,35 @@ static __attribute__((noinline)) int run_cfcoal(void) {
 	if (proc_info437(2 /* PIDINFO */, cpid, 20u /* PROC_PIDCOALITIONINFO */, &cpci, sizeof(cpci)) != (int)sizeof(cpci)) return 0xba;
 	if (cpci.cid[0] != cid_res || cpci.cid[1] != cid_jet) return 0xba;
 
+	/* Darwin 24 / iOS 18 (xnu-11417.140.69): SYS_coalition_policy_set (556) / get (557) */
+	uint32_t cj_lo = (uint32_t)cid_jet, cj_hi = (uint32_t)(cid_jet >> 32);
+	uint32_t cr_lo = (uint32_t)cid_res, cr_hi = (uint32_t)(cid_res >> 32);
+	if (sys3e(557 /* coalition_policy_get */, cj_lo, cj_hi, 1u /* SUPPRESS */) != 0) return 0xc5;
+	if (sys3e(557, cr_lo, cr_hi, 1u) != -45 /* -ENOTSUP */) return 0xc5;
+	if (sys4_errno437(556 /* coalition_policy_set */, cr_lo, cr_hi, 1u, 1u) != -45) return 0xc6;
+	if (sys4_errno437(556, 0xdeadbeefu, 0u, 1u, 1u) != -3 /* -ESRCH */) return 0xc6;
+	if (sys4_errno437(556, cj_lo, cj_hi, 99u, 0u) != -22 /* -EINVAL */) return 0xc6;
+	if (sys4_errno437(556, cj_lo, cj_hi, 1u, 2u) != -22 /* -EINVAL */) return 0xc6;
+
+	int32_t tinfo437[24];
+	memset(tinfo437, 0, sizeof(tinfo437));
+	if (proc_info437(2 /* PIDINFO */, cpid, 4u /* TASKINFO */, tinfo437, sizeof(tinfo437)) != 96) return 0xc7;
+	int32_t base_pri437 = tinfo437[23]; /* pti_priority @ offset 92 */
+	if (base_pri437 <= 4 /* MAXPRI_THROTTLE */) return 0xc7;
+
+	if (sys4_errno437(556, cj_lo, cj_hi, 1u, 1u /* DARWIN_BG */) != 0) return 0xc8;
+	if (sys3e(557, cj_lo, cj_hi, 1u) != 1) return 0xc8;
+	memset(tinfo437, 0, sizeof(tinfo437));
+	if (proc_info437(2, cpid, 4u, tinfo437, sizeof(tinfo437)) != 96) return 0xc9;
+	if (tinfo437[23] != 4 /* MAXPRI_THROTTLE */) return 0xc9;
+
+	if (sys4_errno437(556, cj_lo, cj_hi, 1u, 0u /* NONE */) != 0) return 0xca;
+	if (sys3e(557, cj_lo, cj_hi, 1u) != 0) return 0xca;
+	memset(tinfo437, 0, sizeof(tinfo437));
+	if (proc_info437(2, cpid, 4u, tinfo437, sizeof(tinfo437)) != 96) return 0xcb;
+	if (tinfo437[23] != base_pri437) return 0xcb;
+	cputs("D24_COALITION_POLICY_556_557_OK!");
+
 	#pragma pack(push, 4)
 	struct {
 		struct mach_hdr32 h;
@@ -4789,6 +4818,34 @@ static __attribute__((noinline)) int run_evjet(void) {
 		if (mpe_list[i].pid == cpid && mpe_list[i].priority == 100 && mpe_list[i].limit == 64) found_in_jetsam = 1;
 	}
 	if (!found_in_jetsam) return 0xb9;
+
+	/* Darwin 24 / iOS 18 (xnu-11417.140.69): MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 (35, 128 B/entry) */
+	struct {
+		int32_t pid;
+		int32_t priority;
+		uint64_t user_data;
+		int32_t limit;
+		uint32_t state;
+		uint64_t priority_start_mtime;
+		uint8_t reserved[96];
+	} v2_one;
+	static uint8_t v2_list_raw[128 * 16];
+	memset(&v2_one, 0xaa, sizeof(v2_one));
+	if (sys_memstat_ctl438(35u, cpid, 0u, &v2_one, 64u) != -22 /* -EINVAL */) return 0xd0;
+	if (sys_memstat_ctl438(35u, cpid, 0u, &v2_one, sizeof(v2_one)) != 128) return 0xd0;
+	if (v2_one.pid != cpid || v2_one.priority != 100 || v2_one.user_data != 0x4380deadbeef4380ull ||
+	    v2_one.limit != 64 || v2_one.priority_start_mtime != 0ull) return 0xd0;
+	int v2_sz = sys_memstat_ctl438(35u, 0, 0u, 0, 0u);
+	if (v2_sz < 128 || (v2_sz % 128) != 0 || v2_sz > (int)sizeof(v2_list_raw)) return 0xd1;
+	int v2_got = sys_memstat_ctl438(35u, 0, 0u, v2_list_raw, (uint32_t)v2_sz);
+	if (v2_got < 128 || (v2_got % 128) != 0) return 0xd1;
+	int found_v2 = 0;
+	for (int i = 0; i < v2_got / 128 && i < 16; i++) {
+		int32_t *w = (int32_t *)(void *)(v2_list_raw + (i * 128));
+		if (w[0] == cpid && w[1] == 100 && w[4] == 64) found_v2 = 1;
+	}
+	if (!found_v2) return 0xd1;
+	cputs("D24_MEMSTAT_PRIORITY_V2_CMD35_OK!");
 
 	/* 6. Receive child service registration (0x4381) & send el_child + CoW OOL bplist00 request (0x4382) */
 	#pragma pack(push, 4)

@@ -46,14 +46,13 @@
 - 记录已知历史计数差异：`ios/tests/` 实测 `89` 个 `.c`（`#431..#519`），`msm8909_drivers.c:17808`/`17966` 保留 `pie_suites_total = 90u`（后续动到 `#520` 时统一收敛，暂不破坏既有测试断言）。
 - **验收标准**：`./xnu.sh doctor` 17/17 通过，文档无过期版本表述。
 
-### Phase 1 — Darwin 24 / iOS 18 系统调用与头文件 ABI 对齐（`#520`）
-1. 拉取并核验 `xnu-11417.140.69` 的 `osfmk/kern/coalition.c`（`jetsam_coalition_{set,get}_policy`）、`objc_bp_assist_cfg_np` 与 `oslog_coproc*` 实现。
-2. 落地 `bsd/sys/coalition_private.h`、`sys_coalition_policy_set (556)` 与 `sys_coalition_policy_get (557)`（严格 `!__LP64__` 无空洞 `uint32_t *w` 解包），并处理无 `IOKit` 运行时下 `IOTaskHasEntitlement` 的替代校验（默认沿用本项目代码签名/root 权限边界，明确标注差异）。
-3. 同步 `bsd/sys/proc_info.h` 新增标志位（`WQ_EXCEEDED_COOPERATIVE_THREAD_LIMIT`、`WQ_EXCEEDED_ACTIVE_CONSTRAINED_THREAD_LIMIT`、`PROC_DIRTY_SHUTDOWN_ON_CLEAN`）。
-4. 同步 `bsd/sys/kern_memorystatus.h` 非 Conclave/Exclaves 子集（优先 `MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 = 35`、`MEMORYSTATUS_CMD_GET_KILL_COUNTS = 37` 与 `kMemorystatusRelaunch*` / `JETSAM_REASON_MEMORY_LONGIDLE_EXIT = 17`）。
-5. 核验 `535`、`67`/`68` 后决定实现或显式返回 `ENOTSUP`；**不**在无证据前提下伪造成功返回值。
-6. 在 `ios/libSystem/libsys.c` 添加对应 32 位承载 64 位参数的 stub，并在 `ios/tests/`（或独立 `#520` 套件）补齐单元与端到端测试。
-- **验收标准**：完整内核重编（需重建已清掉的 `BUILD/`）、`0-blx` 与 `MOD8=0` 门禁通过、真机 `dacbce4` 连续 `3/3` 非持久化 `boot` + `verify` 自动回退通过。
+### Phase 1 — Darwin 24 / iOS 18 系统调用与头文件 ABI 对齐（`#520` — 2026-12-24 已完成并通过 `3/3` 真机冷启动验收）
+1. **已完成**：拉取并核验 `xnu-11417.140.69` 的 `jetsam_coalition_{set,get}_policy`、`MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 (35)`、`GET_KILL_COUNTS (37)`、`oslog_coproc* (67/68)`（DEXT 专用，暂保持 `nosys`）与 `objc_bp_assist_cfg_np (535)`（ObjC arm64 辅助，暂保持 `enosys`）。
+2. **已完成**：落地 `bsd/sys/coalition_private.h`、`sys_coalition_policy_set (556)`、`sys_coalition_policy_get (557)`（`!__LP64__` 无空洞 `uint32_t *w` 解包、纯 C 无 Clang blocks、`kauth_cred_issuser()` 替代无 IOKit 的 `IOTaskHasEntitlement`、`armv7k` `sizeof(struct task_pend_token) == 2` UB-free `__builtin_memcpy`），实时驱动 `tep_coalition_bg -> tep_darwinbg -> MAXPRI_THROTTLE (4)`。
+3. **已完成**：同步 `bsd/sys/proc_info.h` 3 个新增标志位（`WQ_EXCEEDED_COOPERATIVE_THREAD_LIMIT`、`WQ_EXCEEDED_ACTIVE_CONSTRAINED_THREAD_LIMIT`、`PROC_DIRTY_SHUTDOWN_ON_CLEAN`）。
+4. **已完成**：落地 `bsd/sys/kern_memorystatus.h` + `bsd/kern/kern_memorystatus.c` 中 `memorystatus_priority_entry_v2_t`（`128 B`）与 `MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 (35)`（`priority_start_mtime` 因 `xnu-10063` 无 `p_memstat_prio_start` 诚实填 `0`）；`GET_KILL_COUNTS (37)` 因暂无 `memorystatus_kill_counts` 计数数组留待后续真实接线，不伪造零计数器。
+5. **已完成**：`ios/libSystem/libsys.c` 导出 `coalition_policy_set`/`get`；`ios/init/sysinfo.c` 与 `ios/tools/verify_boot.py` 实测 `CON:D24_COALITION_POLICY_556_557_OK!` 与 `CON:D24_MEMSTAT_PRIORITY_V2_CMD35_OK!`，归档 `artifacts/milestones/xnu-boot-520-verified.img`（`4e196f37...`，`3/3` `170.2–170.3s` 通过）。
+- **后续收尾**：若需要继续扩展 Darwin 24 内部特性，可按需补齐 `p_memstat_prio_start`、`memorystatus_kill_counts`（`cmd 37`）与 `osfmk/mach/coalition.h` 尾部字段；更建议直接推进 **Phase 2** 脱离 `335` 页固定 `mockfs`（当前 `sysinfo` 仅剩 `24,164 B` 余量）。
 
 ### Phase 2 — 脱离 `335` 页固定 `mockfs` 与启动解耦
 - **当前瓶颈**：`embed_multibin.py` 将所有用户态硬塞进 `1,372,160 B`（`sysinfo <= 1,212,416 B`，余量约 `28 KB`）；全量 89 套件串行冷启动需 `~171.3s`。

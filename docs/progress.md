@@ -2132,3 +2132,19 @@
 - **3/3 Consecutive Hands-Free Hardware Cold-Boot Verification (`0` Manual Resets)**:
   - `B519_RUN1` (`k10296`, `hdr=0x81554000 data=0x81554010 magic=0x584e5530 wpos=0xfd87 total=0x33066d con_total=0x2a1d` = `10,781 B`), `B519_RUN2` (`k10299`, `wpos=0xe863 total=0x32f1a6 con_total=0x2a1d`), `B519_RUN3` (`k10302`, `wpos=0xee57 total=0x32f98b con_total=0x2a1d`) -> all `3/3` `VERIFIED_OK!`.
 - **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
+
+## #520 ★★★ MILESTONE COMPLETED — Darwin 24 / iOS 18 ABI Parity Phase 1: `sys_coalition_policy_set`/`get` (556/557), `tep_coalition_bg`, `proc_info.h` Flags & `MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2` (35) (2026-12-24)
+
+- **Verified & Archived Image**: `artifacts/milestones/xnu-boot-520-verified.img` (`5,267,456 B`, `sha256: 4e196f37527a77e3e9db4f8432eda0565dd95b927eee780a6582b5dc40ede42b`), `mach.release.msm8909` (`8,284,728 B`, `MOD8=0`, LZ4X `5,107,820 B`), `sysinfo` `1,188,252 / 1,212,416 B` (`24,164 B` headroom), `libSystem.B.dylib` `66,276 / 98,304 B`.
+- **Kernel & Userspace Additions (backported from `apple-oss-distributions/xnu` `xnu-11417.140.69`)**:
+  1. `bsd/sys/coalition_private.h` + `bsd/sys/Makefile`: added `COALITION_POLICY_ENTITLEMENT`, `COALITION_POLICY_SUPPRESS = 1`, `COALITION_POLICY_SUPPRESS_{NONE=0,DARWIN_BG=1}`.
+  2. `SYS_coalition_policy_set (556)` & `SYS_coalition_policy_get (557)` (`bsd/kern/syscalls.master`, `bsd/kern/sys_coalition.c`, `osfmk/mach/coalition.h`, `osfmk/mach/task_policy_private.h`, `osfmk/kern/{task.h,policy_internal.h,coalition.h,coalition.c,task_policy.c}`): exact `!__LP64__` `uint32_t *w` unpacking, `kauth_cred_issuser()` privilege check (no IOKit entitlement parser on bare-metal MSM8909), pure-C `0-blx` task iteration (no Clang blocks), `sizeof(struct task_pend_token) == 2` UB-free `__builtin_memcpy` packing on `armv7k-apple-darwin`, live propagation through `tep_coalition_bg -> tep_darwinbg -> tep_lowpri_cpu -> MAXPRI_THROTTLE (4)`.
+  3. `bsd/sys/proc_info.h`: added `WQ_EXCEEDED_COOPERATIVE_THREAD_LIMIT (0x8)`, `WQ_EXCEEDED_ACTIVE_CONSTRAINED_THREAD_LIMIT (0x10)`, and `PROC_DIRTY_SHUTDOWN_ON_CLEAN (0x20)`.
+  4. `bsd/sys/kern_memorystatus.h` + `bsd/kern/kern_memorystatus.c`: added `memorystatus_priority_entry_v2_t` (`128 B`, `_Static_assert` verified) and `MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 (35)` (single-PID, full-list, `size_only`, and `EINVAL` size guard; `priority_start_mtime` honestly remains `0` until `p_memstat_prio_start` is added).
+  5. `ios/libSystem/libsys.c`: exported `coalition_policy_set` (`556`) and `coalition_policy_get` (`557`).
+  6. `ios/init/sysinfo.c` + `ios/tools/verify_boot.py`: added live E2E assertions emitting `CON:D24_COALITION_POLICY_556_557_OK!` (verifies `0`/`-ENOTSUP`/`-ESRCH`/`-EINVAL` + live child `PROC_PIDTASKINFO.pti_priority` drop to `4` and restore to baseline) and `CON:D24_MEMSTAT_PRIORITY_V2_CMD35_OK!` (verifies `128 B` v2 entry, full list, and `-EINVAL` on short buffer). Note: `proc_get_darwinbgstate()` upstream in both `xnu-10063` and `xnu-11417.140.69` reads `requested_policy.trp_int_darwinbg`, not `tep_coalition_bg`.
+- **3/3 Consecutive Hands-Free Hardware Cold-Boot Verification (`0` Manual Resets, `dacbce4`)**:
+  - `D24_520_RUN1`: `elapsed=170.3s`, `hdr=0x81554000 data=0x81554010 magic=0x584e5530 wpos=0xf116 total=0x32fc2f con_total=0x2a68` -> `VERIFY_VERIFIED_OK!`
+  - `D24_520_RUN2`: `elapsed=170.2s`, `wpos=0xf8a0 total=0x33022f con_total=0x2a68` -> `VERIFY_VERIFIED_OK!`
+  - `D24_520_RUN3`: `elapsed=170.2s`, `wpos=0xfb90 total=0x3303fd con_total=0x2a68` -> `VERIFY_VERIFIED_OK!`
+- **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
