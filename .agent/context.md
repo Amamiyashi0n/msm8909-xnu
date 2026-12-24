@@ -15,8 +15,8 @@
   - 工具链环境脚本：`. /home/amamiya/Dev-ws/tools/toolchain-armv7k/xnu-env.sh`
   - `fastboot` / `adb`：`/home/amamiya/Dev-ws/tools/platform-tools/`
   - EDL 9008 工具：原 `refs/msm8909-nura/edl/` 已于 2026-12-24 清退（上游 URL `https://github.com/bkerler/edl.git`，见 `docs/retired-refs.md`）；需要时配合 `/home/amamiya/Dev-ws/tools/edl-venv/bin/python3` 重新拉取。
-  - Firehose Loader：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/firehose-msm8909.bin`
-  - 原厂全量分区备份：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/`（含未修改 `aboot.bin`、`boot.bin` 等）
+  - Firehose Loader：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/msm8909-ctyon-a3plus-firehose-loader.bin`
+  - 原厂全量分区备份（压缩归档）：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/msm8909-ctyon-a3plus-k802-edl9008-full-backup-20261105.tar.zst`（含 `.sha256` 校验与 31 个分区/GPT 镜像；日常打包直接引用外置 `msm8909-ctyon-a3plus-k802-stock-boot.bin`）
   - XNU-10063 内核源码树：`/home/amamiya/Dev-ws/repos/msm-xnu/kernel/xnu-10063-port/xnu-10063`（配套 `export-hdrs-shims/` 43 个从零构建补种头文件，已清退原 `xnu10063.tar.gz`）
   - 引导加载器与打包仓库：`/home/amamiya/Dev-ws/repos/msm-xnu/boot/unixnu-loader`（已精简至 `loader/`、`support/`、`evidence/boot-scan.json` 与 5 个活跃打包脚本，旧 `scripts/dyldexp/`、14 个遗留脚本、`probe/`、`patches/`、`docs/` 与旧 `evidence/` 已清退并保留在 Git 历史）
   - **2026-12-24 目录重构与从零重建基线**：完成 `kernel/`、`boot/`、`ios/{dyld,libSystem,frameworks,init,tests/*,tools}/` 重组并推送至 `origin/main`；补种 43 个 `EXPORT_HDRS` shim 与空 `iokit.filelist`/`iokit.libfilelist` 后，`./xnu.sh clean --deep && ./xnu.sh build` 产出干净内核 `8,284,464 B`（`MOD8=0`）与 `artifacts/latest/xnu-boot.img` `5,265,408 B`（`sha256: 537ab8ccc9e60d526913811947033ec82a4c6fef7435521ce0ffb1f68fdd1d68`），已在 `dacbce4` 实测非持久化 `boot` + `verify` 全绿（`171.2s` 自动回退，`CLEAN_REORG_VERIFY_VERIFIED_OK!`）；原归档里程碑 `xnu-boot-519-verified.img`（`16ae283e...`）保持未动。
@@ -36,7 +36,7 @@
 - **当前 eMMC 分区状态（自 2026-12-02 固化后未改动）**：
   - `aboot`：修复版 v2（payload `2,351 B`，支持 `boot` QCDT+Appended DTB 与 `tags_addr=0x81e00000` 防踩踏、`flash:`、`erase:`、`reboot`、`reboot-bootloader`、`continue`、`oem device-info`、`oem reboot-edl`）。
   - `recovery`：`artifacts/rescue/lk2nd-force-fastboot.img`（`lk2nd-msm8909`）。
-  - `boot`：原厂 `boot.bin`（主备份位于外部 `/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/boot.bin`；重复副本 `artifacts/rescue/stock-boot-31.5m.img` 已清退）；`misc` 已清空。
+  - `boot`：原厂 `boot.bin`（外置主引用 `/home/amamiya/Dev-ws/backups/ctyon-a3plus/msm8909-ctyon-a3plus-k802-stock-boot.bin`，完整归档位于 `msm8909-ctyon-a3plus-k802-edl9008-full-backup-20261105.tar.zst`）；`misc` 已清空。
 - **关键物理 DRAM 地址布局**：
   - `0x80008000`：`loader.bin`（`1,778 B`，开启 `SCTLR.I|Z` 与 32 位字拷贝提速）
   - `0x80000000..0x9fffffff`（有效 HLOS 可用物理内存 `375 MB`）：`gPhysBase = 0x80000000`，`avail_end = 0xa0000000`，严格挖除 `[0x87800000, 0x90100000)` 共 `137 MB` TZ-XPU/SMEM/Modem/lk2nd 保护空洞（低段 `120 MB` + 高段 `255 MB`，由 `hw.msm8909.dram_hlos_mb == 375` 与 `MSM_IOC_DRAM_HOLE_AUDIT` 实时审计）

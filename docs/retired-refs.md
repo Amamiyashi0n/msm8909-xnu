@@ -7,7 +7,7 @@
 - [`patches/linux-msm8909-ctyon-a3plus-dts.patch`](patches/linux-msm8909-ctyon-a3plus-dts.patch)（源自 `refs/msm8909-nura/linux-msm8909` 分支 `codex/ctyon-a3plus` 提交 `9e6b65207`：`arm: dts: qcom: add initial Ctyon A3+ MSM8909 board`，基线 tag `v6.12.1-msm8916`）
 - [`patches/lk2nd-keep-display.patch`](patches/lk2nd-keep-display.patch)（源自 `refs/lk2nd` 提交 `5e8a457`：`Keep display/MDP clocks across kernel handoff (KEEP_DISPLAY)`，基线 `3e86db9`）
 
-原厂固件镜像副本 `refs/msm8909-nura/firmware/{boot-current,recovery-current}.img` 已确认与外部主备份 `/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/{boot,recovery}.bin` 字节完全一致（SHA-256 分别为 `6ae5f1bf2556f9c332cd7123d582d0e653a7b8dfa2c353c2c88f6748e20fbe16` 与 `b8718f899f554798ea9414eed5ac32f47a90a852f721534c395ce4ad7ee67053`）。
+原厂固件镜像副本 `refs/msm8909-nura/firmware/{boot-current,recovery-current}.img` 已确认与外部主备份 `msm8909-ctyon-a3plus-k802-edl9008-full-backup-20261105.tar.zst`（原 `2026-11-05-9008/raw/{boot,recovery}.bin`）字节完全一致（SHA-256 分别为 `6ae5f1bf2556f9c332cd7123d582d0e653a7b8dfa2c353c2c88f6748e20fbe16` 与 `b8718f899f554798ea9414eed5ac32f47a90a852f721534c395ce4ad7ee67053`）。
 
 ## 已清退仓库清单与上游 URL
 

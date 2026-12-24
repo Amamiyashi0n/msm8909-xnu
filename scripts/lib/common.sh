@@ -10,7 +10,7 @@ ROOT_DIR="$(cd "${SCRIPTS_DIR}/.." && pwd)"
 TOOLCHAIN_ENV="${TOOLCHAIN_ENV:-/home/amamiya/Dev-ws/tools/toolchain-armv7k/xnu-env.sh}"
 FASTBOOT="${FASTBOOT:-/home/amamiya/Dev-ws/tools/platform-tools/fastboot}"
 DEVICE_SERIAL="${DEVICE_SERIAL:-dacbce4}"
-STOCK_BOOT_REF="${STOCK_BOOT_REF:-/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/boot.bin}"
+STOCK_BOOT_REF="${STOCK_BOOT_REF:-/home/amamiya/Dev-ws/backups/ctyon-a3plus/msm8909-ctyon-a3plus-k802-stock-boot.bin}"
 
 XNU_SRC="${ROOT_DIR}/kernel/xnu-10063-port/xnu-10063"
 XNU_KBIN="${XNU_SRC}/BUILD/obj/RELEASE_ARM_MSM8909/mach.release.msm8909"
