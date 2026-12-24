@@ -1,139 +1,335 @@
 /*
- * Phase 2B: Standalone read-only executable /extra/msh smoke binary (EXRD container).
- * Lives outside the fixed 335-page mockfs payload; verifies Mach-O __DATA COW,
- * /extra readdir, /extra/msh read, kern.bootargs exrd_pa visibility, and RO guards.
+ * Phase 3: Interactive /extra/msh shell living in the independent EXRD container.
+ *
+ * Modes:
+ *   /extra/msh --smoke          Self-check + AF_UNIX loopback IPC shell test + /extra/springui launch
+ *   /extra/msh --serve [path]   Interactive AF_UNIX stream shell server (default /tmp/msh.sock)
+ *   /extra/msh -c "<cmd>"       Run one built-in command to stdout
+ *   /extra/msh                  Interactive line shell on stdin/stdout
+ *
+ * Built-in commands (0-blx pure-C dispatcher):
+ *   help, uname, id, ls [dir], cat <path>, sysctl <name>, bootargs, input, fb0, ui, quit
  */
-typedef unsigned int uint32_t;
-typedef int int32_t;
-typedef unsigned short uint16_t;
-typedef unsigned char uint8_t;
-typedef unsigned int size_t;
+#include "msh_abi.h"
 
-static volatile uint32_t g_msh_magic = 0x4d534831u; /* "MSH1" in __DATA */
-static volatile uint32_t g_msh_counter = 0u;        /* zero-init in __bss */
 static int g_con_fd = -1;
+static char g_out[1024];
+static char g_line[256];
+static char g_cat[512];
+static uint8_t g_dbuf[512];
 
-static inline int32_t sys0(int32_t num) {
-	register int32_t r0 __asm__("r0") = 0;
-	register int32_t r12 __asm__("r12") = num;
-	__asm__ volatile("svc #0x80" : "+r"(r0) : "r"(r12) : "r1", "memory", "cc");
-	return r0;
-}
-static inline int32_t sys1(int32_t num, uint32_t a0) {
-	register uint32_t r0 __asm__("r0") = a0;
-	register int32_t r12 __asm__("r12") = num;
-	__asm__ volatile("svc #0x80" : "+r"(r0) : "r"(r12) : "r1", "memory", "cc");
-	return (int32_t)r0;
-}
-static inline int32_t sys3(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2) {
-	register uint32_t r0 __asm__("r0") = a0;
-	register uint32_t r1 __asm__("r1") = a1;
-	register uint32_t r2 __asm__("r2") = a2;
-	register int32_t r12 __asm__("r12") = num;
-	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r12) : "memory", "cc");
-	return (int32_t)r0;
-}
-static inline int32_t sys3_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, int *out_err) {
-	register uint32_t r0 __asm__("r0") = a0;
-	register uint32_t r1 __asm__("r1") = a1;
-	register uint32_t r2 __asm__("r2") = a2;
-	register int32_t r12 __asm__("r12") = num;
-	uint32_t cf = 0u;
-	__asm__ volatile(
-		"svc #0x80\n\t"
-		"mov %1, #0\n\t"
-		"movcs %1, #1\n\t"
-		: "+r"(r0), "=r"(cf), "+r"(r1)
-		: "r"(r2), "r"(r12)
-		: "memory", "cc");
-	if (out_err) *out_err = cf ? (int)r0 : 0;
-	return cf ? -1 : (int32_t)r0;
-}
-static inline int32_t sys1_cf(int32_t num, uint32_t a0, int *out_err) {
-	register uint32_t r0 __asm__("r0") = a0;
-	register int32_t r12 __asm__("r12") = num;
-	uint32_t cf = 0u;
-	__asm__ volatile(
-		"svc #0x80\n\t"
-		"mov %1, #0\n\t"
-		"movcs %1, #1\n\t"
-		: "+r"(r0), "=r"(cf)
-		: "r"(r12)
-		: "r1", "memory", "cc");
-	if (out_err) *out_err = cf ? (int)r0 : 0;
-	return cf ? -1 : (int32_t)r0;
-}
-static inline int32_t sys4(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
-	register uint32_t r0 __asm__("r0") = a0;
-	register uint32_t r1 __asm__("r1") = a1;
-	register uint32_t r2 __asm__("r2") = a2;
-	register uint32_t r3 __asm__("r3") = a3;
-	register int32_t r12 __asm__("r12") = num;
-	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r3), "r"(r12) : "memory", "cc");
-	return (int32_t)r0;
-}
-static inline int32_t sys6(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5) {
-	register uint32_t r0 __asm__("r0") = a0;
-	register uint32_t r1 __asm__("r1") = a1;
-	register uint32_t r2 __asm__("r2") = a2;
-	register uint32_t r3 __asm__("r3") = a3;
-	register uint32_t r4 __asm__("r4") = a4;
-	register uint32_t r5 __asm__("r5") = a5;
-	register int32_t r12 __asm__("r12") = num;
-	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r12) : "memory", "cc");
-	return (int32_t)r0;
+static void con_puts(const char *s) {
+	if (g_con_fd >= 0) m_write_all(g_con_fd, s, m_strlen(s));
 }
 
-static size_t c_strlen(const char *s) { size_t n = 0u; while (s[n]) n++; return n; }
-static int c_streq(const char *a, const char *b) {
-	while (*a && *a == *b) { a++; b++; }
-	return (*a == '\0' && *b == '\0');
+static int run_springui_demo(void) {
+	int32_t ic = 0;
+	int pid = sys_fork_pair(&ic);
+	if (ic) {
+		char *av[3] = { "/extra/springui", "--demo", (char *)0 };
+		char *ev[1] = { (char *)0 };
+		sys3(59, (uint32_t)"/extra/springui", (uint32_t)av, (uint32_t)ev);
+		sys1(1, 0xdf);
+	}
+	if (pid <= 0) return -1;
+	int st = 0;
+	sys4(7, (uint32_t)pid, (uint32_t)&st, 0u, 0u);
+	return (st >> 8) & 0xff;
 }
-static int c_contains(const char *hay, uint32_t hlen, const char *needle) {
-	uint32_t nlen = (uint32_t)c_strlen(needle);
-	if (nlen == 0u || nlen > hlen) return 0;
-	for (uint32_t i = 0u; i + nlen <= hlen; i++) {
-		int match = 1;
-		for (uint32_t j = 0u; j < nlen; j++) {
-			if (hay[i + j] != needle[j]) { match = 0; break; }
+
+static int cmd_ls(int out_fd, const char *dir) {
+	int err = 0;
+	int dfd = sys3_cf(5, (uint32_t)dir, O_RDONLY, 0u, &err);
+	if (dfd < 0 || err != 0) {
+		m_write_all(out_fd, "ERR ls\n", 7u);
+		return -1;
+	}
+	uint32_t basep = 0u;
+	int n = sys4(196, (uint32_t)dfd, (uint32_t)g_dbuf, sizeof(g_dbuf), (uint32_t)&basep);
+	sys1(6, (uint32_t)dfd);
+	if (n <= 0) {
+		m_write_all(out_fd, "\n", 1u);
+		return 0;
+	}
+	char *p = g_out;
+	char *end = g_out + sizeof(g_out) - 2u;
+	int off = 0;
+	while (off + 8 <= n && p < end) {
+		uint16_t reclen = *(const uint16_t *)(g_dbuf + off + 4);
+		uint8_t namlen = g_dbuf[off + 7];
+		if (reclen < 8u || off + (int)reclen > n) break;
+		if (off + 8 + (int)namlen > n) break;
+		if (p != g_out && p < end) *p++ = ' ';
+		for (uint8_t k = 0u; k < namlen && p < end; k++) {
+			*p++ = (char)g_dbuf[off + 8 + k];
 		}
-		if (match) return 1;
+		off += (int)reclen;
+	}
+	*p++ = '\n';
+	m_write_all(out_fd, g_out, (size_t)(p - g_out));
+	return 0;
+}
+
+static int cmd_cat(int out_fd, const char *path) {
+	int err = 0;
+	int fd = sys3_cf(5, (uint32_t)path, O_RDONLY, 0u, &err);
+	if (fd < 0 || err != 0) {
+		m_write_all(out_fd, "ERR cat\n", 8u);
+		return -1;
+	}
+	int rn = sys3_cf(3, (uint32_t)fd, (uint32_t)g_cat, sizeof(g_cat) - 1u, &err);
+	sys1(6, (uint32_t)fd);
+	if (rn > 0 && err == 0) {
+		m_write_all(out_fd, g_cat, (size_t)rn);
+		if (g_cat[rn - 1] != '\n') m_write_all(out_fd, "\n", 1u);
+		return 0;
+	}
+	m_write_all(out_fd, "\n", 1u);
+	return 0;
+}
+
+static int dispatch_line(int out_fd, char *line, int *want_quit) {
+	while (*line == ' ' || *line == '\t') line++;
+	size_t len = m_strlen(line);
+	while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r' || line[len - 1u] == ' ')) {
+		line[--len] = '\0';
+	}
+	if (len == 0u) return 0;
+
+	char *arg = (char *)0;
+	for (size_t i = 0u; i < len; i++) {
+		if (line[i] == ' ' || line[i] == '\t') {
+			line[i] = '\0';
+			arg = line + i + 1u;
+			while (*arg == ' ' || *arg == '\t') arg++;
+			if (*arg == '\0') arg = (char *)0;
+			break;
+		}
+	}
+
+	if (m_streq(line, "help")) {
+		static const char msg[] = "help uname id ls cat sysctl bootargs input fb0 ui quit\n";
+		m_write_all(out_fd, msg, sizeof(msg) - 1u);
+		return 0;
+	}
+	if (m_streq(line, "uname")) {
+		char rel[64];
+		rel[0] = '\0';
+		(void)m_sysctl_str("kern.osrelease", rel, sizeof(rel), (uint32_t *)0);
+		char *p = g_out;
+		char *end = g_out + sizeof(g_out) - 2u;
+		p = m_put_str(p, end, "Darwin MSM8909 armv7k ");
+		p = m_put_str(p, end, rel[0] ? rel : "unknown");
+		*p++ = '\n';
+		m_write_all(out_fd, g_out, (size_t)(p - g_out));
+		return 0;
+	}
+	if (m_streq(line, "id")) {
+		char *p = g_out;
+		char *end = g_out + sizeof(g_out) - 2u;
+		p = m_put_str(p, end, "pid=");
+		p = m_put_u32(p, end, (uint32_t)sys0(20));
+		p = m_put_str(p, end, " uid=");
+		p = m_put_u32(p, end, (uint32_t)sys0(24));
+		p = m_put_str(p, end, " gid=");
+		p = m_put_u32(p, end, (uint32_t)sys0(47));
+		*p++ = '\n';
+		m_write_all(out_fd, g_out, (size_t)(p - g_out));
+		return 0;
+	}
+	if (m_streq(line, "ls")) {
+		return cmd_ls(out_fd, arg ? arg : "/extra");
+	}
+	if (m_streq(line, "cat")) {
+		if (!arg) {
+			m_write_all(out_fd, "ERR usage\n", 10u);
+			return -1;
+		}
+		return cmd_cat(out_fd, arg);
+	}
+	if (m_streq(line, "bootargs")) {
+		char ba[256];
+		if (m_sysctl_str("kern.bootargs", ba, sizeof(ba), (uint32_t *)0) != 0) {
+			m_write_all(out_fd, "ERR sysctl\n", 11u);
+			return -1;
+		}
+		m_write_all(out_fd, ba, m_strlen(ba));
+		m_write_all(out_fd, "\n", 1u);
+		return 0;
+	}
+	if (m_streq(line, "sysctl")) {
+		if (!arg) {
+			m_write_all(out_fd, "ERR usage\n", 10u);
+			return -1;
+		}
+		uint32_t v = 0u;
+		if (m_sysctl_u32(arg, &v) == 0) {
+			char *p = g_out;
+			char *end = g_out + sizeof(g_out) - 2u;
+			p = m_put_str(p, end, arg);
+			p = m_put_str(p, end, "=");
+			p = m_put_u32(p, end, v);
+			*p++ = '\n';
+			m_write_all(out_fd, g_out, (size_t)(p - g_out));
+			return 0;
+		}
+		if (m_sysctl_str(arg, g_cat, sizeof(g_cat), (uint32_t *)0) == 0) {
+			m_write_all(out_fd, g_cat, m_strlen(g_cat));
+			m_write_all(out_fd, "\n", 1u);
+			return 0;
+		}
+		m_write_all(out_fd, "ERR sysctl\n", 11u);
+		return -1;
+	}
+	if (m_streq(line, "input")) {
+		int err = 0;
+		int ifd = sys3_cf(5, (uint32_t)"/dev/input0", O_RDONLY, 0u, &err);
+		uint32_t pkt[4] = { 0u, 0u, 0u, 0u };
+		if (ifd < 0 || sys3_cf(3, (uint32_t)ifd, (uint32_t)pkt, 16u, &err) != 16 || err != 0) {
+			if (ifd >= 0) sys1(6, (uint32_t)ifd);
+			m_write_all(out_fd, "ERR input0\n", 11u);
+			return -1;
+		}
+		sys1(6, (uint32_t)ifd);
+		char *p = g_out;
+		char *end = g_out + sizeof(g_out) - 2u;
+		p = m_put_str(p, end, "KINP keys=0x");
+		p = m_put_hex32(p, end, pkt[1]);
+		p = m_put_str(p, end, " pmic=0x");
+		p = m_put_hex32(p, end, pkt[2]);
+		p = m_put_str(p, end, " cnt=0x");
+		p = m_put_hex32(p, end, pkt[3]);
+		*p++ = '\n';
+		m_write_all(out_fd, g_out, (size_t)(p - g_out));
+		return 0;
+	}
+	if (m_streq(line, "fb0")) {
+		int err = 0;
+		int ffd = sys3_cf(5, (uint32_t)"/dev/fb0", O_RDONLY, 0u, &err);
+		if (ffd < 0) {
+			m_write_all(out_fd, "ERR fb0\n", 8u);
+			return -1;
+		}
+		int rn = sys3_cf(3, (uint32_t)ffd, (uint32_t)g_cat, 64u, &err);
+		sys1(6, (uint32_t)ffd);
+		if (rn > 0 && err == 0) {
+			m_write_all(out_fd, g_cat, (size_t)rn);
+			if (g_cat[rn - 1] != '\n') m_write_all(out_fd, "\n", 1u);
+			return 0;
+		}
+		m_write_all(out_fd, "ERR fb0\n", 8u);
+		return -1;
+	}
+	if (m_streq(line, "ui")) {
+		int uirc = run_springui_demo();
+		char *p = g_out;
+		char *end = g_out + sizeof(g_out) - 2u;
+		p = m_put_str(p, end, "UI_OK=");
+		p = m_put_hex_tail(p, end, (uint32_t)(uirc & 0xff), 2);
+		*p++ = '\n';
+		m_write_all(out_fd, g_out, (size_t)(p - g_out));
+		return (uirc == 0x78) ? 0 : -1;
+	}
+	if (m_streq(line, "quit") || m_streq(line, "exit")) {
+		m_write_all(out_fd, "BYE\n", 4u);
+		if (want_quit) *want_quit = 1;
+		return 0;
+	}
+	m_write_all(out_fd, "ERR unknown\n", 12u);
+	return -1;
+}
+
+static int serve_fd(int in_fd, int out_fd, int show_prompt) {
+	int want_quit = 0;
+	while (!want_quit) {
+		if (show_prompt) m_write_all(out_fd, "msh> ", 5u);
+		size_t pos = 0u;
+		while (pos + 1u < sizeof(g_line)) {
+			char ch = 0;
+			int err = 0;
+			int rn = sys3_cf(3, (uint32_t)in_fd, (uint32_t)&ch, 1u, &err);
+			if (rn <= 0 || err != 0) {
+				if (pos == 0u) return 0;
+				break;
+			}
+			g_line[pos++] = ch;
+			if (ch == '\n') break;
+		}
+		g_line[pos] = '\0';
+		(void)dispatch_line(out_fd, g_line, &want_quit);
 	}
 	return 0;
 }
-static void con_puts(const char *s) {
-	if (g_con_fd >= 0) {
-		sys3(4, (uint32_t)g_con_fd, (uint32_t)s, (uint32_t)c_strlen(s));
+
+static int run_unix_server(const char *sock_path, int single_client) {
+	struct sockaddr_un32 sa;
+	m_fill_sun(&sa, sock_path);
+	(void)sys1(10, (uint32_t)sock_path);
+	int err = 0;
+	int lfd = sys3_cf(97, AF_UNIX, SOCK_STREAM, 0u, &err);
+	if (lfd < 0 || err != 0) return -1;
+	if (sys3_cf(104, (uint32_t)lfd, (uint32_t)&sa, sa.sun_len, &err) != 0 || err != 0) {
+		sys1(6, (uint32_t)lfd);
+		return -1;
 	}
+	if (sys2_cf(106, (uint32_t)lfd, 2u, &err) != 0 || err != 0) {
+		sys1(6, (uint32_t)lfd);
+		(void)sys1(10, (uint32_t)sock_path);
+		return -1;
+	}
+	do {
+		int cfd = sys3_cf(30, (uint32_t)lfd, 0u, 0u, &err);
+		if (cfd < 0 || err != 0) break;
+		(void)serve_fd(cfd, cfd, 0);
+		sys1(6, (uint32_t)cfd);
+	} while (!single_client);
+	sys1(6, (uint32_t)lfd);
+	(void)sys1(10, (uint32_t)sock_path);
+	return 0;
+}
+
+static int ipc_expect_cmd(int cfd, const char *cmd, const char *want) {
+	m_write_all(cfd, cmd, m_strlen(cmd));
+	size_t total = 0u;
+	char buf[256];
+	while (total + 1u < sizeof(buf)) {
+		int err = 0;
+		int rn = sys3_cf(3, (uint32_t)cfd, (uint32_t)(buf + total), (uint32_t)(sizeof(buf) - 1u - total), &err);
+		if (rn <= 0 || err != 0) break;
+		total += (size_t)rn;
+		if (buf[total - 1u] == '\n') break;
+	}
+	buf[total] = '\0';
+	return m_contains(buf, (uint32_t)total, want);
 }
 
 static int check_extra_dir(void) {
 	int err = 0;
-	int dfd = sys3_cf(5, (uint32_t)"/extra", 0u, 0u, &err);
+	int dfd = sys3_cf(5, (uint32_t)"/extra", O_RDONLY, 0u, &err);
 	if (dfd < 0 || err != 0) return 0;
-	uint8_t dbuf[512];
 	uint32_t basep = 0u;
-	int n = sys4(196, (uint32_t)dfd, (uint32_t)dbuf, sizeof(dbuf), (uint32_t)&basep);
+	int n = sys4(196, (uint32_t)dfd, (uint32_t)g_dbuf, sizeof(g_dbuf), (uint32_t)&basep);
 	sys1(6, (uint32_t)dfd);
 	if (n <= 0) return 0;
-	int saw_msh = 0;
+	int saw_msh = 0, saw_ui = 0;
 	int off = 0;
 	while (off + 8 <= n) {
-		uint16_t reclen = *(const uint16_t *)(dbuf + off + 4);
-		uint8_t namlen = dbuf[off + 7];
+		uint16_t reclen = *(const uint16_t *)(g_dbuf + off + 4);
+		uint8_t namlen = g_dbuf[off + 7];
 		if (reclen < 8u || off + (int)reclen > n) break;
-		if (namlen == 3u && dbuf[off + 8] == 'm' && dbuf[off + 9] == 's' && dbuf[off + 10] == 'h') {
+		if (namlen == 3u && g_dbuf[off + 8] == 'm' && g_dbuf[off + 9] == 's' && g_dbuf[off + 10] == 'h') {
 			saw_msh = 1;
-			break;
+		} else if (namlen == 8u && m_contains((const char *)(g_dbuf + off + 8), 8u, "springui")) {
+			saw_ui = 1;
 		}
 		off += (int)reclen;
 	}
-	return saw_msh;
+	return saw_msh && saw_ui;
 }
 
 static int check_extra_read(void) {
 	int err = 0;
-	int fd = sys3_cf(5, (uint32_t)"/extra/msh", 0u, 0u, &err);
+	int fd = sys3_cf(5, (uint32_t)"/extra/msh", O_RDONLY, 0u, &err);
 	if (fd < 0 || err != 0) return 0;
 	uint32_t hdr[2] = { 0u, 0u };
 	int rn = sys3(3, (uint32_t)fd, (uint32_t)hdr, sizeof(hdr));
@@ -141,55 +337,103 @@ static int check_extra_read(void) {
 	return (rn == (int)sizeof(hdr) && hdr[0] == 0xfeedfaceu);
 }
 
-static int check_bootargs_exrd(void) {
-	int name_mib[2] = { 0, 3 }; /* CTL_UNSPEC, name2oid */
-	int ba_mib[8];
-	uint32_t ba_mlen = sizeof(ba_mib);
-	char ba_buf[256];
-	uint32_t ba_blen = sizeof(ba_buf) - 1u;
-	const char *qname = "kern.bootargs";
-	if (sys6(202, (uint32_t)name_mib, 2u, (uint32_t)ba_mib, (uint32_t)&ba_mlen, (uint32_t)qname, 13u) != 0) {
-		return 0;
+static volatile uint32_t g_msh_magic = 0x4d534832u; /* "MSH2" in __DATA */
+static volatile uint32_t g_msh_counter = 0u;        /* zero-init in __bss */
+
+static int run_smoke(void) {
+	if (g_msh_magic != 0x4d534832u || g_msh_counter != 0u) return 0x70;
+	g_msh_counter = 1u;
+
+	int ok_dir = check_extra_dir();
+	int ok_rd = check_extra_read();
+	char ba[256];
+	int ok_ba = (m_sysctl_str("kern.bootargs", ba, sizeof(ba), (uint32_t *)0) == 0 &&
+	             m_contains(ba, (uint32_t)m_strlen(ba), "exrd_pa=") &&
+	             m_contains(ba, (uint32_t)m_strlen(ba), "exrd_sz="));
+	int ro_err = 0, ul_err = 0;
+	int ro_fd = sys3_cf(5, (uint32_t)"/extra/ro_probe", O_CREAT | O_RDWR | O_TRUNC, 0644u, &ro_err);
+	if (ro_fd >= 0) sys1(6, (uint32_t)ro_fd);
+	int ul_rc = sys1_cf(10, (uint32_t)"/extra/msh", &ul_err);
+	int ok_ro = (ro_fd < 0 && (ro_err == 2 || ro_err == 30) && ul_rc < 0 && ul_err == 30);
+	if (!(ok_dir && ok_rd && ok_ba && ok_ro && sys0(20) > 0 && g_msh_counter == 1u)) {
+		return 0x71 + (ok_dir ? 0 : 1) + (ok_rd ? 0 : 2) + (ok_ba ? 0 : 4) + (ok_ro ? 0 : 8);
 	}
-	if (ba_mlen < 8u || ba_mlen > sizeof(ba_mib)) return 0;
-	if (sys6(202, (uint32_t)ba_mib, ba_mlen / 4u, (uint32_t)ba_buf, (uint32_t)&ba_blen, 0u, 0u) != 0) {
-		return 0;
+	con_puts("EXRD_EXTRA_MSH_OK!");
+
+	/* Phase 3: Real AF_UNIX interactive shell IPC test driving springui --demo */
+	struct sockaddr_un32 sa;
+	m_fill_sun(&sa, MSH_SOCK_DEFAULT);
+	(void)sys1(10, (uint32_t)MSH_SOCK_DEFAULT);
+	int err = 0;
+	int lfd = sys3_cf(97, AF_UNIX, SOCK_STREAM, 0u, &err);
+	if (lfd < 0 || err != 0) return 0x81;
+	if (sys3_cf(104, (uint32_t)lfd, (uint32_t)&sa, sa.sun_len, &err) != 0 || err != 0 ||
+	    sys2_cf(106, (uint32_t)lfd, 2u, &err) != 0 || err != 0) {
+		sys1(6, (uint32_t)lfd);
+		(void)sys1(10, (uint32_t)MSH_SOCK_DEFAULT);
+		return 0x82;
 	}
-	if (ba_blen >= sizeof(ba_buf)) ba_blen = sizeof(ba_buf) - 1u;
-	ba_buf[ba_blen] = '\0';
-	return c_contains(ba_buf, ba_blen, "exrd_pa=") && c_contains(ba_buf, ba_blen, "exrd_sz=");
+
+	int32_t is_child = 0;
+	int cpid = sys_fork_pair(&is_child);
+	if (is_child) {
+		sys1(6, (uint32_t)lfd);
+		int cfd = sys3_cf(97, AF_UNIX, SOCK_STREAM, 0u, &err);
+		if (cfd < 0 || sys3_cf(98, (uint32_t)cfd, (uint32_t)&sa, sa.sun_len, &err) != 0 || err != 0) {
+			sys1(1, 0x90);
+		}
+		int ok = 1;
+		ok &= ipc_expect_cmd(cfd, "uname\n", "Darwin");
+		ok &= ipc_expect_cmd(cfd, "ls /extra\n", "springui");
+		ok &= ipc_expect_cmd(cfd, "sysctl hw.msm8909.dram_hlos_mb\n", "375");
+		ok &= ipc_expect_cmd(cfd, "input\n", "KINP");
+		ok &= ipc_expect_cmd(cfd, "fb0\n", "240x320");
+		ok &= ipc_expect_cmd(cfd, "ui\n", "UI_OK=78");
+		ok &= ipc_expect_cmd(cfd, "quit\n", "BYE");
+		sys1(6, (uint32_t)cfd);
+		sys1(1, ok ? 0x5a : 0x91);
+	}
+	if (cpid <= 0) {
+		sys1(6, (uint32_t)lfd);
+		(void)sys1(10, (uint32_t)MSH_SOCK_DEFAULT);
+		return 0x83;
+	}
+
+	int afd = sys3_cf(30, (uint32_t)lfd, 0u, 0u, &err);
+	if (afd >= 0 && err == 0) {
+		(void)serve_fd(afd, afd, 0);
+		sys1(6, (uint32_t)afd);
+	}
+	sys1(6, (uint32_t)lfd);
+	(void)sys1(10, (uint32_t)MSH_SOCK_DEFAULT);
+
+	int st = 0;
+	sys4(7, (uint32_t)cpid, (uint32_t)&st, 0u, 0u);
+	if (((st >> 8) & 0xff) != 0x5a) return 0x84;
+	con_puts("MSH_IPC_SHELL_OK!");
+	return 0x77;
 }
 
 int c_main(int argc, char **argv) {
-	g_con_fd = sys3(5, (uint32_t)"/dev/console", 2u, 0u);
-	int rc = 0x77;
+	int err = 0;
+	g_con_fd = sys3_cf(5, (uint32_t)"/dev/console", O_RDWR, 0u, &err);
+	int rc = 0;
 
-	if (g_msh_magic != 0x4d534831u || g_msh_counter != 0u) {
-		rc = 0x70;
-		goto done;
-	}
-	g_msh_counter = 1u;
-
-	if (argc >= 2 && c_streq(argv[1], "--smoke")) {
-		int ok_dir = check_extra_dir();
-		int ok_rd = check_extra_read();
-		int ok_ba = check_bootargs_exrd();
-		/* Verify /extra is read-only: create and unlink must both fail via CF=1 errno. */
-		int ro_err = 0, ul_err = 0;
-		int ro_fd = sys3_cf(5, (uint32_t)"/extra/ro_probe", 0x602u, 0644u, &ro_err);
-		if (ro_fd >= 0) sys1(6, (uint32_t)ro_fd);
-		int ul_rc = sys1_cf(10, (uint32_t)"/extra/msh", &ul_err);
-		int ok_ro = (ro_fd < 0 && (ro_err == 2 || ro_err == 30) && ul_rc < 0 && ul_err == 30) ? 1 : 0;
-		if (ok_dir && ok_rd && ok_ba && ok_ro && sys0(20) > 0 && g_msh_counter == 1u) {
-			con_puts("EXRD_EXTRA_MSH_OK!");
-		} else {
-			rc = (0x71 + (ok_dir ? 0 : 1) + (ok_rd ? 0 : 2) + (ok_ba ? 0 : 4) + (ok_ro ? 0 : 8));
-		}
+	if (argc >= 2 && m_streq(argv[1], "--smoke")) {
+		rc = run_smoke();
+	} else if (argc >= 2 && m_streq(argv[1], "--serve")) {
+		const char *sp = (argc >= 3) ? argv[2] : MSH_SOCK_DEFAULT;
+		rc = (run_unix_server(sp, 0) == 0) ? 0 : 1;
+	} else if (argc >= 3 && m_streq(argv[1], "-c")) {
+		m_zero(g_line, sizeof(g_line));
+		size_t n = m_strlen(argv[2]);
+		if (n >= sizeof(g_line)) n = sizeof(g_line) - 1u;
+		m_copy(g_line, argv[2], n);
+		rc = (dispatch_line(1, g_line, (int *)0) == 0) ? 0 : 1;
 	} else {
-		con_puts("EXRD_MSH_READY!");
+		rc = serve_fd(0, 1, 1);
 	}
 
-done:
 	if (g_con_fd >= 0) sys1(6, (uint32_t)g_con_fd);
 	return rc;
 }

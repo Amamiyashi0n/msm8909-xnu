@@ -2169,3 +2169,15 @@
   - Full image `artifacts/latest/xnu-boot.img` (`5,287,936 B`, `sha256: 585a082957b84d182a0c8895a5128169734fc2270578053b5423bc95ec38ceaa`): `AUTO_RETURNED_FASTBOOT elapsed=174.2s`, `wpos=0xf880 total=0x33017b con_total=0x2aa3`, `PHASE2B_FULL_VERIFIED_OK!`.
   - Ephemeral `lk2nd` size probe (`probe-7m.img`, `7,385,088 B` / `7212 KB`, `EXRD` `2,113,536 B` incl. 2 MiB random file at `0x82be0000`): `AUTO_RETURNED_FASTBOOT elapsed=14.6s`, `SIZE_PROBE_7M_FAST_VERIFIED_OK!` (disproves old `~5.2 MiB` comment; `~3.1 MiB` usable inside `[0x82be0000, 0x82f00000)`).
 - **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
+
+## Phase 3A — Interactive `/extra/msh` (`AF_UNIX` Shell) & Darwin-Style `/extra/springui` ST7789 `240x320` Status UI (2026-12-24)
+- **Scope**: Zero kernel changes and unchanged 335-page `mockfs`; everything lives in the independent `EXRD` container (`40,960 B` at `pa 0x82be0000`, `~3.09 MiB` still free).
+- **Changes**:
+  1. `ios/extra/msh_abi.h`: shared `0-blx` `CF=1` errno-aware ARM32 Darwin syscall wrappers, `hw.msm8909.*` sysctl readers, and `_Static_assert`-verified `msm_fb0_user_row` (`512 B`) / `msm_fb0_draw_text` (`64 B`) ABI structs.
+  2. `ios/extra/msh.c` (`17,048 B`, `0-blx`): interactive command shell (`--smoke`, `--serve [path]`, `-c "<cmd>"`, stdin/stdout) with 11 pure-C commands (`help`, `uname`, `id`, `ls`, `cat`, `sysctl`, `bootargs`, `input`, `fb0`, `ui`, `quit`); `--smoke` runs a real `AF_UNIX` `/tmp/msh.sock` client/server IPC session executing 7 commands and spawning `/extra/springui --demo` (`CON:MSH_IPC_SHELL_OK!`, `EXIT:0x5a` client, `EXIT:0x77` shell).
+  3. `ios/extra/springui.c` (`12,740 B`, `0-blx`): standalone ST7789 `240x320 RGB565` status dashboard reading `/dev/fb0`, dual `/dev/input0` samples (verifying `CNTPCT` progression), and 8 live `hw.msm8909.*` sysctls, blitting a pixel gradient (`op=1`) + Darwin-style telemetry cards (`MSM_IOC_FB0_DRAW_TEXT`) and verifying `16/16` shadow rows (`y=240..255`) via `op=2` FNV-1a readback (`CON:SPRINGUI_FB0_OK!`, `EXIT:0x78`; also provides `--watch` input-reactive polling).
+  4. `scripts/pack-image.sh` & `ios/tools/verify_boot.py`: build both `/extra/msh` and `/extra/springui` into `${STAGE_DIR}/extra` and assert `CON:SPRINGUI_FB0_OK!` + `CON:MSH_IPC_SHELL_OK!`.
+- **Build & Hardware Verification (`dacbce4`, `0` Manual Resets)**:
+  - `xnu-boot-fast.img` (`5,312,512 B`, `sha256: 672598e4aeae81e817d51e5a4f5a3ca89212013bdc461c018c05b147147270e7`): `AUTO_RETURNED_FASTBOOT elapsed=15.6s`, `wpos=0xb1f9 total=0xb215 con_total=0x36b`, `PHASE3_FAST_FAST_VERIFIED_OK!`.
+  - `xnu-boot.img` (`5,312,512 B`, `sha256: 74ce3287a6076c003a29c5e6fc4ac08e24f099774f9285d74be0fb81d30c4105`): `AUTO_RETURNED_FASTBOOT elapsed=172.2s`, `wpos=0x1182d total=0x3321ef con_total=0x2aea`, `PHASE3_FULL_VERIFIED_OK!`.
+- **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.

@@ -63,10 +63,12 @@
 - **验收标准**：新用户态不再受 `1,212,416 B` 槽位限制；快速模式单轮启动明显缩短且仍自动回退 `lk2nd fastboot`。
 
 ### Phase 3 — 交互式用户态与真实外设闭环
-- 在 `Phase 2` 释放空间后，基于现有 `ST7789 240x320 RGB565` `/dev/fb0`、UART/USB 和按键/触控输入驱动推进：
-  - 基础 POSIX CLI / 迷你 shell（不再只是一次性跑测控的 `sysinfo`）。
-  - 真实输入事件驱动（按键或触控 IC 探测与 `/dev/input0` 接通）。
-  - 轻量 Darwin 风格帧缓冲合成器 / 状态 UI Demo（独立进程经 `mach_msg` 或 SHM 渲染到 `/dev/fb0`）。
+- **Phase 3A（已完成，`2026-12-24`，零内核改动）**：在独立 `EXRD` `/extra`（`40,960 B` @ `0x82be0000`，仍余 `~3.09 MiB`）中落地：
+  1. [msh_abi.h](../ios/extra/msh_abi.h)：共享 `0-blx` `CF=1` errno 感知 ARM32 Darwin 系统调用封装、`hw.msm8909.*` sysctl 查询与已核验的 `msm_fb0_user_row`（`512 B`）/`msm_fb0_draw_text`（`64 B`）结构体布局。
+  2. `/extra/msh`（`17,048 B`, `0-blx`）：支持 `--smoke`、`--serve [path]`、`-c "<cmd>"` 与交互式 `stdin/stdout` 行解释器（11 条内置命令：`help`/`uname`/`id`/`ls`/`cat`/`sysctl`/`bootargs`/`input`/`fb0`/`ui`/`quit`），`--smoke` 经真实 `AF_UNIX` `/tmp/msh.sock` 客户端/服务端闭环执行 7 条命令并派生 `/extra/springui --demo`。
+  3. `/extra/springui`（`12,740 B`, `0-blx`）：读取 `/dev/fb0`、`/dev/input0`（双采样确认 `CNTPCT` 递增）与 8 项 `hw.msm8909.*` sysctl，通过 `write()` + `MSM_IOC_FB0_USER_ROW`（`op=1` 渐变条）+ `MSM_IOC_FB0_DRAW_TEXT` 绘制 Darwin 风格 `240x320 RGB565` 状态界面，并经 `op=2` 完整回读校验 `y=240..255` 全 16 行影存 FNV-1a（另附 `--watch` 按键变化轮询模式）。
+  4. **真机实测（`dacbce4`, `0` 手动重启）**：`PHASE3_FAST` `15.6s` 通过 `PHASE3_FAST_FAST_VERIFIED_OK!`（`CON:EXRD_EXTRA_MSH_OK!`、`CON:SPRINGUI_FB0_OK!` `EXIT:0x78`、`CON:MSH_IPC_SHELL_OK!` `EXIT:0x5a`、`CON:EXRD_MSH_EXEC_OK!` `EXIT:0x77`），全量 `PHASE3_FULL` `172.2s` 通过 `PHASE3_FULL_VERIFIED_OK!`。
+- **Phase 3B（下一步候选）**：为 `/extra/msh` 与 `/extra/springui` 增加多页面切换（由 `/dev/input0` 硬件按键边沿或 `/tmp/msh.sock` IPC 指令触发：SoC 遥测 / Darwin 24 Coalition & Jetsam / eMMC VFS 视图）与 TCP6 远程交互端口，或按需补齐 Darwin 24 `p_memstat_prio_start` / `memorystatus_kill_counts`（`cmd 37`）与 `osfmk/mach/coalition.h` 尾部字段。
 - **验收标准**：真机上可稳定接收输入、切换界面并在看门狗策略下安全退出回 `lk2nd fastboot`。
 
 ### Phase 4 — 32 位承载 64 位兼容层边界评估（按需）

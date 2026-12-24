@@ -1,0 +1,296 @@
+#ifndef MSH_ABI_H
+#define MSH_ABI_H
+
+/*
+ * Shared freestanding ARMv7k Darwin syscall, string, formatting, and verified
+ * MSM8909 kernel ABI definitions for /extra interactive userspace (Phase 3).
+ *
+ * Verified against kernel/xnu-10063-port/xnu-10063:
+ *   - osfmk/arm/msm8909_drivers.h (MSM_IOC_FB0_USER_ROW, MSM_IOC_FB0_DRAW_TEXT)
+ *   - osfmk/arm/msm8909_gic.c (msm8909_input_sample "KINP" 16-byte packet)
+ *   - bsd/kern/kern_mib.c (hw.msm8909.* read-only sysctls)
+ */
+
+typedef unsigned int uint32_t;
+typedef int int32_t;
+typedef unsigned short uint16_t;
+typedef short int16_t;
+typedef unsigned char uint8_t;
+typedef unsigned int size_t;
+
+#define MSH_SOCK_DEFAULT "/tmp/msh.sock"
+
+#define O_RDONLY 0x0000u
+#define O_RDWR   0x0002u
+#define O_CREAT  0x0200u
+#define O_TRUNC  0x0400u
+
+#define AF_UNIX     1
+#define SOCK_STREAM 1
+
+#define MSM_FB0_ROW_MAGIC      0x57524246u /* "FBRW" */
+#define MSM_FB0_TEXT_MAGIC     0x58544246u /* "FBTX" */
+#define MSM_IOC_FB0_USER_ROW   0xc2004d75ul
+#define MSM_IOC_FB0_DRAW_TEXT  0xc0404d7bul
+#define MSM_FB0_SHADOW_Y0      240u
+#define MSM_FB0_SHADOW_ROWS    16u
+
+#define MSM_INPUT_MAGIC        0x504e494bu /* "KINP" */
+
+struct msm_fb0_user_row {
+	uint32_t magic;
+	uint32_t op;            /* 0=INFO, 1=BLIT_ROW, 2=READ_SHADOW */
+	uint32_t y;             /* 0..319 for BLIT, 240..255 for READ_SHADOW */
+	uint32_t geom_wh;       /* (240 << 16) | 320 */
+	uint32_t nonzero_pixels;
+	uint32_t row_fnv1a;
+	uint32_t fb0_writes_after;
+	uint32_t shadow_fnv1a;
+	uint8_t  be_rgb565[480];
+};
+
+struct msm_fb0_draw_text {
+	uint32_t magic;
+	uint32_t y0;
+	uint32_t fg_bg_rgb565;  /* (fg << 16) | bg */
+	uint32_t fg_pixels;
+	uint32_t bg_pixels;
+	uint32_t text_fnv1a;
+	uint32_t fb0_writes_after;
+	uint32_t shadow_fnv1a;
+	char     text[32];
+};
+
+struct sockaddr_un32 {
+	uint8_t sun_len;
+	uint8_t sun_family;
+	char    sun_path[104];
+};
+
+_Static_assert(sizeof(struct msm_fb0_user_row) == 512, "msm_fb0_user_row layout");
+_Static_assert(sizeof(struct msm_fb0_draw_text) == 64, "msm_fb0_draw_text layout");
+
+static inline int32_t sys0(int32_t num) {
+	register int32_t r0 __asm__("r0") = 0;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile("svc #0x80" : "+r"(r0) : "r"(r12) : "r1", "memory", "cc");
+	return r0;
+}
+static inline int32_t sys1(int32_t num, uint32_t a0) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile("svc #0x80" : "+r"(r0) : "r"(r12) : "r1", "memory", "cc");
+	return (int32_t)r0;
+}
+static inline int32_t sys1_cf(int32_t num, uint32_t a0, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf)
+		: "r"(r12)
+		: "r1", "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
+static inline int32_t sys2_cf(int32_t num, uint32_t a0, uint32_t a1, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf), "+r"(r1)
+		: "r"(r12)
+		: "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
+static inline int32_t sys3(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r12) : "memory", "cc");
+	return (int32_t)r0;
+}
+static inline int32_t sys3_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf), "+r"(r1)
+		: "r"(r2), "r"(r12)
+		: "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
+static inline int32_t sys4(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register int32_t r12 __asm__("r12") = num;
+	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r3), "r"(r12) : "memory", "cc");
+	return (int32_t)r0;
+}
+static inline int32_t sys6_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register uint32_t r4 __asm__("r4") = a4;
+	register uint32_t r5 __asm__("r5") = a5;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf), "+r"(r1)
+		: "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r12)
+		: "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
+static inline int32_t sys_fork_pair(int32_t *is_child) {
+	register uint32_t r0 __asm__("r0") = 0u;
+	register uint32_t r1 __asm__("r1") = 0u;
+	register int32_t r12 __asm__("r12") = 2;
+	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r12) : "memory", "cc");
+	*is_child = (int32_t)r1;
+	return (int32_t)r0;
+}
+
+static inline size_t m_strlen(const char *s) { size_t n = 0u; while (s[n]) n++; return n; }
+static inline int m_streq(const char *a, const char *b) {
+	while (*a && *a == *b) { a++; b++; }
+	return (*a == '\0' && *b == '\0');
+}
+static inline int m_contains(const char *hay, uint32_t hlen, const char *needle) {
+	uint32_t nlen = (uint32_t)m_strlen(needle);
+	if (nlen == 0u || nlen > hlen) return 0;
+	for (uint32_t i = 0u; i + nlen <= hlen; i++) {
+		int match = 1;
+		for (uint32_t j = 0u; j < nlen; j++) {
+			if (hay[i + j] != needle[j]) { match = 0; break; }
+		}
+		if (match) return 1;
+	}
+	return 0;
+}
+static inline void m_zero(void *p, size_t n) {
+	uint8_t *b = (uint8_t *)p;
+	for (size_t i = 0u; i < n; i++) b[i] = 0u;
+}
+static inline void m_copy(void *dst, const void *src, size_t n) {
+	uint8_t *d = (uint8_t *)dst;
+	const uint8_t *s = (const uint8_t *)src;
+	for (size_t i = 0u; i < n; i++) d[i] = s[i];
+}
+static inline char *m_put_str(char *p, char *end, const char *s) {
+	while (*s && p < end) *p++ = *s++;
+	return p;
+}
+static inline char *m_put_u32(char *p, char *end, uint32_t v) {
+	char tmp[12];
+	int n = 0;
+	if (v == 0u) {
+		if (p < end) *p++ = '0';
+		return p;
+	}
+	while (v != 0u && n < 12) {
+		tmp[n++] = (char)('0' + (v % 10u));
+		v /= 10u;
+	}
+	while (n > 0 && p < end) *p++ = tmp[--n];
+	return p;
+}
+static inline char *m_put_hex32(char *p, char *end, uint32_t v) {
+	static const char hx[] = "0123456789ABCDEF";
+	for (int sh = 28; sh >= 0 && p < end; sh -= 4) {
+		*p++ = hx[(v >> sh) & 0xfu];
+	}
+	return p;
+}
+static inline char *m_put_hex_tail(char *p, char *end, uint32_t v, int nibs) {
+	static const char hx[] = "0123456789ABCDEF";
+	for (int sh = (nibs - 1) * 4; sh >= 0 && p < end; sh -= 4) {
+		*p++ = hx[(v >> sh) & 0xfu];
+	}
+	return p;
+}
+static inline uint32_t m_fnv1a(const uint8_t *buf, uint32_t len) {
+	uint32_t h = 2166136261u;
+	for (uint32_t i = 0u; i < len; i++) {
+		h ^= (uint32_t)buf[i];
+		h *= 16777619u;
+	}
+	return h ? h : 1u;
+}
+static inline void m_write_all(int fd, const char *s, size_t n) {
+	size_t off = 0u;
+	while (off < n) {
+		int err = 0;
+		int w = sys3_cf(4, (uint32_t)fd, (uint32_t)(s + off), (uint32_t)(n - off), &err);
+		if (w <= 0 || err != 0) break;
+		off += (size_t)w;
+	}
+}
+static inline int m_sysctl_str(const char *name, char *out, uint32_t cap, uint32_t *out_len) {
+	int name_mib[2] = { 0, 3 };
+	int mib[8];
+	uint32_t mlen = sizeof(mib);
+	uint32_t blen = (cap > 0u) ? (cap - 1u) : 0u;
+	int err = 0;
+	if (sys6_cf(202, (uint32_t)name_mib, 2u, (uint32_t)mib, (uint32_t)&mlen, (uint32_t)name, (uint32_t)m_strlen(name), &err) != 0 || err != 0) {
+		return -1;
+	}
+	if (mlen < 8u || mlen > sizeof(mib)) return -1;
+	if (sys6_cf(202, (uint32_t)mib, mlen / 4u, (uint32_t)out, (uint32_t)&blen, 0u, 0u, &err) != 0 || err != 0) {
+		return -1;
+	}
+	if (blen >= cap) blen = cap - 1u;
+	out[blen] = '\0';
+	if (out_len) *out_len = blen;
+	return 0;
+}
+static inline int m_sysctl_u32(const char *name, uint32_t *out) {
+	int name_mib[2] = { 0, 3 };
+	int mib[8];
+	uint32_t mlen = sizeof(mib);
+	uint32_t val = 0u;
+	uint32_t vlen = sizeof(val);
+	int err = 0;
+	if (sys6_cf(202, (uint32_t)name_mib, 2u, (uint32_t)mib, (uint32_t)&mlen, (uint32_t)name, (uint32_t)m_strlen(name), &err) != 0 || err != 0) {
+		return -1;
+	}
+	if (mlen < 8u || mlen > sizeof(mib)) return -1;
+	if (sys6_cf(202, (uint32_t)mib, mlen / 4u, (uint32_t)&val, (uint32_t)&vlen, 0u, 0u, &err) != 0 || err != 0) {
+		return -1;
+	}
+	if (vlen < 4u) return -1;
+	*out = val;
+	return 0;
+}
+static inline void m_fill_sun(struct sockaddr_un32 *sa, const char *path) {
+	m_zero(sa, sizeof(*sa));
+	size_t n = m_strlen(path);
+	if (n >= sizeof(sa->sun_path)) n = sizeof(sa->sun_path) - 1u;
+	sa->sun_family = AF_UNIX;
+	m_copy(sa->sun_path, path, n);
+	sa->sun_path[n] = '\0';
+	sa->sun_len = (uint8_t)(2u + n + 1u);
+}
+
+#endif /* MSH_ABI_H */

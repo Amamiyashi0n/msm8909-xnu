@@ -29,15 +29,20 @@ echo "[4/4] Building /extra EXRD payload & packaging boot image -> artifacts/lat
 EXTRA_STAGE="${STAGE_DIR}/extra"
 rm -rf "${EXTRA_STAGE}"
 mkdir -p "${EXTRA_STAGE}"
-clang -target armv7k-apple-ios10.0 -marm -Oz -fno-jump-tables \
-  -ffreestanding -fno-stack-protector -fno-builtin -mno-unaligned-access \
-  -mno-implicit-float -Xclang -target-feature -Xclang -neon \
-  -c "${IOS_DIR}/extra/msh.c" -o "${STAGE_DIR}/msh.o"
-ld -arch armv7k -platform_version ios 10.0 10.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
-  -o "${EXTRA_STAGE}/msh" "${STAGE_DIR}/msh.o" 2>/dev/null
-chmod 0755 "${EXTRA_STAGE}/msh"
-check_no_blx "msh" "${EXTRA_STAGE}/msh"
-echo "  /extra/msh: $(wc -c < "${EXTRA_STAGE}/msh") bytes (0-blx)"
+EXTRA_CFLAGS=(
+  -target armv7k-apple-ios10.0 -marm -Oz -fno-jump-tables
+  -ffreestanding -fno-stack-protector -fno-builtin -mno-unaligned-access
+  -mno-implicit-float -Xclang -target-feature -Xclang -neon
+  -I"${IOS_DIR}/extra"
+)
+for app in msh springui; do
+  clang "${EXTRA_CFLAGS[@]}" -c "${IOS_DIR}/extra/${app}.c" -o "${STAGE_DIR}/${app}.o"
+  ld -arch armv7k -platform_version ios 10.0 10.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
+    -o "${EXTRA_STAGE}/${app}" "${STAGE_DIR}/${app}.o" 2>/dev/null
+  chmod 0755 "${EXTRA_STAGE}/${app}"
+  check_no_blx "${app}" "${EXTRA_STAGE}/${app}"
+  echo "  /extra/${app}: $(wc -c < "${EXTRA_STAGE}/${app}") bytes (0-blx)"
+done
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then
