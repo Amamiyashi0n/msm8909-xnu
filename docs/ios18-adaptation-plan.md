@@ -1,0 +1,80 @@
+# MSM8909（32 位 `armv7k`）iOS 18 / Darwin 24 适配计划
+
+> **永久最高工程纪律（所有当前与后续里程碑必须严格遵守）**：① **尽量不要我进行手动重启操作**（全程仅允许非持久化 `fastboot boot`，保持 AP 硬件看门狗与 `900e` 软件秒级自愈，零手动物理按键重启）；② **注意进行仓库文件的管理，不要东西乱放**（所有脚本、用户态、内核/引导器、文档与镜像严格归口于 `scripts/`、`ios/`、`kernel/`、`boot/`、`docs/`、`artifacts/` 与 `.agent/`，零散落杂物）。
+
+## 1. 实测定位与架构前提
+
+- **硬件现实**：目标设备 `Ctyon A3+`（`dacbce4`，Qualcomm Snapdragon 210 / MSM8909，4 核 Cortex-A7 r0p5，`MIDR=0x410fc075`）是纯 **32 位 ARMv7-A** 处理器，可用 HLOS 物理内存为 `375 MB`（已挖除 `137 MB` 保护空洞）。当前仓库**没有** AArch64 指令翻译器/JIT；实现方式是 **32 位 `armv7k` 原生指令配合内核 `!__LP64__` / 用户态 64 位字段打包解包层**（即项目中已验证的 32 位承载 64 位 ABI 方案）。
+- **当前内核基线**：`kernel/xnu-10063-port/xnu-10063`（`xnu-10063.141.1`，`scripts/build-kernel.sh` 中 `RC_DARWIN_KERNEL_VERSION=23.5.0`，属于 Darwin 23.5.0 / iOS 17.5 时代代码线）。此前文档中标注的 `iOS 16` 已修正。
+- **当前用户态基线**：`scripts/build-userland.sh` 以 `-target armv7-apple-ios10.0` / `armv7k-apple-ios10.0` 与 `-platform_version ios 10.0 10.0` 构建 `95` 个 `0-blx` Mach-O 二进制（含 `dyld`、`libSystem.B.dylib`、`launchd`、`sysinfo`、2 个测试 dylib 与 `ios/tests/` 下 `89` 个 E2E 套件），固定嵌入 `335` 页（`1,372,160 B`）`mockfs`。
+- **对标上游基准（实测读取自 `apple-oss-distributions/xnu`）**：
+  - 早期 Darwin 24.0 标签：`xnu-11215.1.10`（`8d741a5de7ff4191bf97d57b9f54c2f6d4a15585`）
+  - 最新 `xnu-11417` 标签（本计划差异测量基线）：**`xnu-11417.140.69`**（`43a90889846e00bfb5cf1d255cdc0a701a1e05a4`）
+
+> 边界说明：本计划覆盖的是 **在现有 `xnu-10063.141.1`（32 位 `armv7k`）上对标 Darwin 24 / iOS 18 公开非 `arm64e` 内核 ABI 与运行能力**，并通过独立根文件系统与轻量交互用户态推进可用性；它**不能**直接运行未修改的 Apple 官方 `arm64`/`arm64e` iOS 18 系统镜像或 App Store 应用。
+
+## 2. `xnu-10063.141.1` vs `xnu-11417.140.69` 实测差异清单
+
+以下全部差异均于 `2026-12-24` 直接对本地源码与 GitHub `xnu-11417.140.69` 标签执行 `diff -u` 测得：
+
+| 对比文件 | 实测差异 | 是否依赖 `arm64e` | 适配策略 |
+| --- | --- | --- | --- |
+| `bsd/sys/errno.h` | **0 行差异** | 否 | 无需改动 |
+| `bsd/sys/coalition.h` | **0 行差异** | 否 | 无需改动 |
+| `osfmk/kern/syscall_sw.c` | 仅 Mach trap `-88`（`_exclaves_ctl_trap`）参数由 `7, 12, munge_wwlllll` 改为 `8, 14, munge_wwllllll` | Exclaves 硬件特性 | 32 位保留 `kern_invalid`/桩记录，不在 MSM8909 上启用 Exclaves |
+| `bsd/kern/syscalls.master` | **5 个新增/启用系统调用**（见下表）+ `caddr_ut`/`size_ut`/`shared_file_mapping_slide_np_ut` 类型标注迁移 | `556`/`557` 无依赖；`67`/`68`/`535` 待逐个读实现 | 优先移植 `556`/`557`，再核验 `535`、`67`/`68` |
+| `bsd/sys/proc_info.h` | **29 行差异**：新增 `WQ_EXCEEDED_COOPERATIVE_THREAD_LIMIT (0x8)`、`WQ_EXCEEDED_ACTIVE_CONSTRAINED_THREAD_LIMIT (0x10)`、`PROC_DIRTY_SHUTDOWN_ON_CLEAN (0x20)` | 否 | Phase 1 同步头文件并补对应内省位 |
+| `osfmk/mach/coalition.h` | `coalition_resource_usage` 新增 `ane_mach_time`、`ane_energy_nj`、`phys_footprint`、`gpu_energy_nj*`；`coalition_roles` 新增 `carplay_task_count`；`coalition_gpu_energy_t` | 否（无硬件时填 0） | Phase 1 同步结构尾部字段并核对用户态结构体长度 |
+| `bsd/sys/kern_memorystatus.h` | **356 行差异**：新增 `memorystatus_priority_entry_v2_t`、`MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 (35)`、`MEMORYSTATUS_CMD_GET_KILL_COUNTS (37)`、`MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_{NAMES,INFO,MEMINFO} (32..34)`、`JETSAM_PRIORITY_AGING_BAND1_STUCK (15)`、`JETSAM_REASON_MEMORY_LONGIDLE_EXIT (17)`、`kMemorystatusActive (0x080)`、`kMemorystatusRelaunch{Low,Med,High}`、`jse_neural_nofootprint_total_pages` | 否（不含 Conclave 硬件） | Phase 1 先拉取 `bsd/kern/kern_memorystatus.c` diff，筛选非 Conclave/Exclaves 子集分批移植 |
+
+### 2.1 Darwin 24 新增 / 启用的 5 个 BSD 系统调用
+
+| 编号 | 原型（来自 `xnu-11417.140.69/bsd/kern/syscalls.master`） | 在 `xnu-10063` 原状态 | 32 位 `!__LP64__` 传参 / 备注 |
+| --- | --- | --- | --- |
+| `67` | `int oslog_coproc_reg(const char *uuid, const char *file_path, size_t file_path_len)` | `nosys` | 3 字（`r0..r2`），待拉取内核实现确认错误码与用途 |
+| `68` | `int oslog_coproc(void *buff, uint64_t buff_len, uint32_t type, const char *uuid, uint64_t timestamp, uint32_t offset, uint32_t stream_log)` | `nosys` | 9 字（含两个 64 位字段与栈溢出参数），需按 `w[0..8]` 无空洞解包 |
+| `535` | `int objc_bp_assist_cfg_np(uint64_t adr, uint64_t ctl)` | `enosys` | 4 字（`r0..r3`），待拉取实现核验是否仅服务调试/ObjC 断点辅助 |
+| `556` | `int sys_coalition_policy_set(uint64_t cid, uint32_t flavor, uint32_t value)` | 未分配 | **纯 C 无硬件依赖**（`#if CONFIG_COALITIONS`）；`COALITION_POLICY_ENTITLEMENT = "com.apple.private.coalition-policy"`，`COALITION_POLICY_SUPPRESS = 1`，值 `NONE = 0` / `DARWIN_BG = 1`；32 位按 `w[0..3]` 解包 |
+| `557` | `int sys_coalition_policy_get(uint64_t cid, uint32_t flavor)` | 未分配 | **纯 C 无硬件依赖**；成功返回值写 `*retval`（`0` 或 `1`）；32 位按 `w[0..2]` 解包 |
+
+> 仍待核验项（未拉取读取，禁止假设）：`objc_bp_assist_cfg_np`（`535`）源码位置与语义、`oslog_coproc_reg`/`oslog_coproc`（`67`/`68`）源码实现、`bsd/kern/kern_memorystatus.c` 中 `GET_PRIORITY_LIST_V2 (35)` 与 `GET_KILL_COUNTS (37)` 实现、`jetsam_coalition_set_policy` / `jetsam_coalition_get_policy` 在 `xnu-11417.140.69/osfmk/kern/coalition.c` 里的完整逻辑，以及 `xnu-11417.140.69` 中 `sys_coalition.c` 对无 `IOKit` 环境 `IOTaskHasEntitlement` 的替代判断。
+
+## 3. 分阶段实施路线图
+
+### Phase 0 — 基线修正与文档一致性（本轮已完成文档修正）
+- 修正 [README.md](../README.md)、[.agent/context.md](../.agent/context.md)、[docs/architecture-and-abi.md](architecture-and-abi.md) 中 `iOS 16` 误标为 `Darwin 23.5.0 / xnu-10063.141.1（对标 Darwin 24 / iOS 18 ABI）`。
+- 记录已知历史计数差异：`ios/tests/` 实测 `89` 个 `.c`（`#431..#519`），`msm8909_drivers.c:17808`/`17966` 保留 `pie_suites_total = 90u`（后续动到 `#520` 时统一收敛，暂不破坏既有测试断言）。
+- **验收标准**：`./xnu.sh doctor` 17/17 通过，文档无过期版本表述。
+
+### Phase 1 — Darwin 24 / iOS 18 系统调用与头文件 ABI 对齐（`#520`）
+1. 拉取并核验 `xnu-11417.140.69` 的 `osfmk/kern/coalition.c`（`jetsam_coalition_{set,get}_policy`）、`objc_bp_assist_cfg_np` 与 `oslog_coproc*` 实现。
+2. 落地 `bsd/sys/coalition_private.h`、`sys_coalition_policy_set (556)` 与 `sys_coalition_policy_get (557)`（严格 `!__LP64__` 无空洞 `uint32_t *w` 解包），并处理无 `IOKit` 运行时下 `IOTaskHasEntitlement` 的替代校验（默认沿用本项目代码签名/root 权限边界，明确标注差异）。
+3. 同步 `bsd/sys/proc_info.h` 新增标志位（`WQ_EXCEEDED_COOPERATIVE_THREAD_LIMIT`、`WQ_EXCEEDED_ACTIVE_CONSTRAINED_THREAD_LIMIT`、`PROC_DIRTY_SHUTDOWN_ON_CLEAN`）。
+4. 同步 `bsd/sys/kern_memorystatus.h` 非 Conclave/Exclaves 子集（优先 `MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 = 35`、`MEMORYSTATUS_CMD_GET_KILL_COUNTS = 37` 与 `kMemorystatusRelaunch*` / `JETSAM_REASON_MEMORY_LONGIDLE_EXIT = 17`）。
+5. 核验 `535`、`67`/`68` 后决定实现或显式返回 `ENOTSUP`；**不**在无证据前提下伪造成功返回值。
+6. 在 `ios/libSystem/libsys.c` 添加对应 32 位承载 64 位参数的 stub，并在 `ios/tests/`（或独立 `#520` 套件）补齐单元与端到端测试。
+- **验收标准**：完整内核重编（需重建已清掉的 `BUILD/`）、`0-blx` 与 `MOD8=0` 门禁通过、真机 `dacbce4` 连续 `3/3` 非持久化 `boot` + `verify` 自动回退通过。
+
+### Phase 2 — 脱离 `335` 页固定 `mockfs` 与启动解耦
+- **当前瓶颈**：`embed_multibin.py` 将所有用户态硬塞进 `1,372,160 B`（`sysinfo <= 1,212,416 B`，余量约 `28 KB`）；全量 89 套件串行冷启动需 `~171.3s`。
+- 目标：
+  1. 为 `launchd.c` 增加启动配置切换（如快速交互模式 vs 全量回归模式），日常开发与新功能验证不再每次等待 171 秒。
+  2. 将只读用户态根文件系统从 `bsd_init.c` 内嵌数组迁出为独立 LZ4/ramdisk 段或从只读 eMMC 分区/镜像加载（保留 `375 MB` HLOS 内存预算与 `137 MB` 保护空洞校验）。
+  3. 同步规划 `dyld` / `libSystem` 工具链目标版本（逐步核验从 `ios 10.0` Mach-O `LC_BUILD_VERSION` 升至更高版本时 `clang`/`ld64` 与内核 `mach_loader.c` 的兼容性）。
+- **验收标准**：新用户态不再受 `1,212,416 B` 槽位限制；快速模式单轮启动明显缩短且仍自动回退 `lk2nd fastboot`。
+
+### Phase 3 — 交互式用户态与真实外设闭环
+- 在 `Phase 2` 释放空间后，基于现有 `ST7789 240x320 RGB565` `/dev/fb0`、UART/USB 和按键/触控输入驱动推进：
+  - 基础 POSIX CLI / 迷你 shell（不再只是一次性跑测控的 `sysinfo`）。
+  - 真实输入事件驱动（按键或触控 IC 探测与 `/dev/input0` 接通）。
+  - 轻量 Darwin 风格帧缓冲合成器 / 状态 UI Demo（独立进程经 `mach_msg` 或 SHM 渲染到 `/dev/fb0`）。
+- **验收标准**：真机上可稳定接收输入、切换界面并在看门狗策略下安全退出回 `lk2nd fastboot`。
+
+### Phase 4 — 32 位承载 64 位兼容层边界评估（按需）
+- 维持并补齐 `libSystem` / 内核中 `!__LP64__` 64 位字段对齐与回归校验（`uint64_t` 参数、`kevent64`、`ulock_wait2`、`work_interval_ctl`、`coalition_policy_*`）。
+- 仅在用户明确要求并接受性能与内存成本时，再单独评估用户态小型 AArch64 指令解释/转换实验（必须明确标注：`375 MB` HLOS DRAM、`IOKit`/Metal/`dyld shared cache` 缺失意味着无法承载完整官方 iOS 18 用户态）。
+
+## 4. 风险与约束
+- `kernel/xnu-10063-port/xnu-10063/BUILD/` 当前已清退，Phase 1 首次编译内核需从零全量重编（`scripts/build-kernel.sh` 会自动补种 `export-hdrs-shims/` 与空 `iokit` filelist）。
+- 4 个活跃嵌套仓库（`boot/unixnu-loader`、`kernel/xnu-10063-port`、`kernel/xnu-10063-port/xnu-10063`、`docs/history-bringup`）仍为本地 gitlink，大改前建议确保随时可用本地提交回滚。
+- 严格保留 `boot/aboot-restore/sahara_reset_900e.py` 与 `aboot` v2/`lk2nd` 安全网，禁止执行未确认的 `fastboot flash` / `fastboot erase`。

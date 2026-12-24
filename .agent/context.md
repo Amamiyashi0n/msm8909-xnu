@@ -2,7 +2,7 @@
 
 ## 0. 文档导航索引（`.agent/` 与 `docs/` 目录结构）
 - `context.md`（本文档）：目标硬件、核心工具链路径、安全与零手动重启红线、DRAM 与 `mockfs` 布局、里程碑全景总表及归档镜像索引。
-- `../docs/architecture-and-abi.md`：XNU-10063（Darwin 23.5.0 / iOS 16，32 位 `armv7k`）内核修改模块地图、32 位 Mach/BSD ABI 沉淀、硬性架构不变量与系统调用/MIG 速查手册。
+- `../docs/architecture-and-abi.md`：XNU-10063（Darwin 23.5.0，32 位 `armv7k`；iOS 18 / Darwin 24 对标计划见 `../docs/ios18-adaptation-plan.md`）内核修改模块地图、32 位 Mach/BSD ABI 沉淀、硬性架构不变量与系统调用/MIG 速查手册。
 - `../docs/progress.md`：按里程碑记录的实机验证证据、硬件读回计数器与关键排障演进全集（覆盖早中期基础带起到最新 `#519` 里程碑）。
 - `../docs/aboot-fastboot-restore.md` 及 `../boot/aboot-restore/`：原厂 `aboot.bin` ELF32 Fastboot 命令注入详情、源码链接脚本与 `05c6:900e` Sahara 一键软复位脚本（`sahara_reset_900e.py`）。
 - `../docs/history-bringup/`：早中期底层启动排障历史记录归档（原顶层 `agent/` 与零散调测记录）。

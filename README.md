@@ -1,6 +1,6 @@
 # MSM8909 (Snapdragon 210 / Ctyon A3+) iOS / XNU-10063.141.1 Adaptation
 
-Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 32-bit `armv7k`) and a minimal Darwin/iOS userspace to Qualcomm **MSM8909 / Snapdragon 210** (`Ctyon A3+`, 4x Cortex-A7 r0p5, `MIDR=0x410fc075`, PM8909, 1 GB DRAM, ST7789 `240x320` SPI LCD).
+Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0, 32-bit `armv7k` with 64-bit ABI shims targeting Darwin 24 / iOS 18 feature parity; see [`docs/ios18-adaptation-plan.md`](docs/ios18-adaptation-plan.md)) and a minimal Darwin/iOS userspace to Qualcomm **MSM8909 / Snapdragon 210** (`Ctyon A3+`, 4x Cortex-A7 r0p5, `MIDR=0x410fc075`, PM8909, 1 GB DRAM, ST7789 `240x320` SPI LCD).
 
 ## Project Structure
 ```text

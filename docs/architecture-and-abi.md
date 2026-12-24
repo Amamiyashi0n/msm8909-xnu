@@ -1,4 +1,6 @@
-# MSM8909 XNU-10063.141.1（32 位 armv7k）架构实现与 ABI 速查手册
+# MSM8909 XNU-10063.141.1（Darwin 23.5.0，32 位 armv7k）架构实现与 ABI 速查手册
+
+> **iOS 18 / Darwin 24 对标计划**：实测与 `xnu-11417.140.69` 的差异及分阶段改造路线见 [`ios18-adaptation-plan.md`](ios18-adaptation-plan.md)。
 
 > **永久最高工程纪律（尽量不要我进行手动重启操作 & 注意进行仓库文件的管理，不要东西乱放）**：所有架构演进、补丁修改与真机测试严守零手动物理重启与仓库目录归口治理原则——全程仅使用非持久化 `fastboot boot`，保持 AP 硬件看门狗与 `PEHaltRestartInternal` 自动回退 `lk2nd` `fastboot`，严禁触碰未确认持久化刷写。
 
