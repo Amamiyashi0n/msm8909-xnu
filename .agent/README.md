@@ -3,7 +3,7 @@
 ## 1. 永久最高工程纪律（所有当前与后续里程碑必须严格遵守）
 1. **尽量不要我进行手动重启操作（永久零手动物理重启红线）**：
    - 全程**仅允许**使用非持久化内存引导 `./xnu.sh boot`（底层执行 `fastboot -s dacbcea/dacbce4 boot artifacts/latest/xnu-boot.img`），未经用户明确指令严禁执行 `fastboot flash` 或 `fastboot erase`。
-   - 保持 AP 硬件看门狗激活与内核退出路径 `PEHaltRestartInternal` 畅通，确保单轮冷启动在约 25–38 秒内自动复位回到 `lk2nd fastboot`。
+   - 保持 AP 硬件看门狗激活与内核退出路径 `PEHaltRestartInternal` 畅通，确保单轮冷启动自动复位回到 `lk2nd fastboot`（早期精简套件约 25–38 秒，`#519` 全量 89 套件实测约 170 秒）。
    - 遇到主机侧 USB 端点占用时，通过 `usb.util.dispose_resources(dev)` / `dev.reset()` 在软件层秒级自愈；若因长时闲置触发 PM8909 `05c6:f006` 预充状态，`./xnu.sh boot`（`scripts/device-boot.sh`）会自动延长宽限等待并在约 45–50 秒补电后零人工操作重枚举回 `fastboot`；若异常落入 `05c6:900e` Sahara 模式，立即执行 `./xnu.sh rescue-900e` 在 1 秒内远程软复位回 `fastboot`，严禁引入需人工长按电源键的死锁或挂死修改。
    - **后续每次推进与更新 `.agent/` 文档时，必须在所有核心文档中持续保留并落实 `尽量不要我进行手动重启操作` 准则**（由 `./xnu.sh doctor` 自动强制校验）。
 2. **仓库文件规范化管理（注意进行仓库文件的管理，不要东西乱放）**：

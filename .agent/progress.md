@@ -2,9 +2,9 @@
 
 > **永久最高工程纪律（尽量不要我进行手动重启操作 & 注意进行仓库文件的管理，不要东西乱放）**：全程严守非持久化 `fastboot boot`、硬件外设只读、看门狗自动回退 `lk2nd` `fastboot` 闭环与规范化目录归口管理（零散落临时或备份文件）。
 > **文档编排说明**：
-> - 全局硬件环境、335 页 `mockfs` 布局与 `#425`–`#498` 验证镜像总表请参阅同目录 `context.md`；
+> - 全局硬件环境、335 页 `mockfs` 布局与 `#425`–`#519` 验证镜像总表请参阅同目录 `context.md`；
 > - 内核修改文件地图与 32 位 `armv7k` 系统调用/Mach/MIG ABI 手册请参阅 `architecture-and-abi.md`；
-> - 本文件上半部分（第 1 节起）按逆序记录 `#420` 及更早期底层带起里程碑，**文末追加章节按正序完整记录 `#421` 至最新 `#498` 大里程碑实机验收记录**（可直接跳转文末查阅 `#431`–`#498`）。
+> - 本文件上半部分（第 1 节起）按逆序记录 `#420` 及更早期底层带起里程碑，**文末追加章节按正序完整记录 `#421` 至最新 `#519` 大里程碑实机验收记录**（可直接跳转文末查阅 `#431`–`#519`）。
 
 ## #420 ★★★ BIG MILESTONE COMPLETED — 完整可写 /tmp 目录树（mkdir/rmdir/rename）与标准 POSIX /dev/null、/dev/zero 实机验收 (2026-12-05)
 
@@ -2128,7 +2128,7 @@
   3. `MSM_IOC_FULLPIPE519_SHM38_AUDIT = 0x40405108ul` (`64 B`, `"FP63" = 0x33365046u`): audits `18/18` SoC subsystems (`0x0003ffff`), `325` DTB nodes, `168` driver families, `128/127` cdevs, `29/29` GPT & `5/5` VFS, `335` mockfs pages, `375 MB` HLOS DRAM, `4` online Cortex-A7 CPUs, `38` SHM pages, `49` sysctls, and `90` PIE suites.
   4. `MSM_IOC_FB0_DP519_MATRIX_HUD = 0xc0405109ul` (`64 B`, `"FB63" = 0x33364246u`): `240x16` (`3,840`-pixel) ST7789 framed `5x7` glyph title (`"DTPM 519"` / `"DTPM 38S"`) + `16`-col dual-band HUD at `y=240..255` with `op=2` `3,840`-pixel 6-class shadow readback.
   5. **38th zero-copy `VCHR` `SYS_mmap (197)` shared page `dtpm519_shm`** (`"P519" = 0x39313550u`, `arm_soc0_cdevsw+139264` [`34*PAGE_SIZE`] & `rdisk0s1..s29+126976` [`31*PAGE_SIZE`]; OOB `143360`/`131072` -> `EINVAL` bumped across all 32 historical suites `#487..#518`), `MSM_IOC_DRV_COMP519` (`0x4040510aul`), `PF_SYSTEM` `com.apple.msm8909.socctl` `opt=47` (`EXIT:00000010 -> EXIT:00000011 -> EXIT:0000002c`), and `_once_cap = 3180u`.
-  6. **90th `0-blx` PIE App + `#467..#474` Prefix-Dict LZ4 Upgrade in Unchanged 335-Page `mockfs`**: `/sbin/launchd` `26,820 / 32,768 B` (`k_suites470_491[50]`), `/bin/sysinfo` **`1,184,120 / 1,212,416 B`** (**`28,296 B` / `27.63 KB` free headroom** across all 90 `0-blx` PIE apps `#431..#519` / 91 userland binaries).
+  6. **89th `0-blx` PIE App (`#431..#519`, kernel `pie_suites_total = 90u`) + `#467..#474` Prefix-Dict LZ4 Upgrade in Unchanged 335-Page `mockfs`**: `/sbin/launchd` `26,820 / 32,768 B` (`k_suites470_491` 50 entries, index `[49]`), `/bin/sysinfo` **`1,184,120 / 1,212,416 B`** (**`28,296 B` / `27.63 KB` free headroom** across 89 `0-blx` PIE apps `#431..#519` + 2 embedded dylibs = 91 `dyn431_inc.h` entries; 95 total `0-blx` Mach-O binaries built).
 - **3/3 Consecutive Hands-Free Hardware Cold-Boot Verification (`0` Manual Resets)**:
   - `B519_RUN1` (`k10296`, `hdr=0x81554000 data=0x81554010 magic=0x584e5530 wpos=0xfd87 total=0x33066d con_total=0x2a1d` = `10,781 B`), `B519_RUN2` (`k10299`, `wpos=0xe863 total=0x32f1a6 con_total=0x2a1d`), `B519_RUN3` (`k10302`, `wpos=0xee57 total=0x32f98b con_total=0x2a1d`) -> all `3/3` `VERIFIED_OK!`.
 - **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
