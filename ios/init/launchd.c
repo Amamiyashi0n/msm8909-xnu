@@ -532,6 +532,60 @@ int c_main(int argc, char **argv) {
 			}
 			if (sv[0] >= 0) sys1(6, (uint32_t)sv[0]);
 			if (sv[1] >= 0) sys1(6, (uint32_t)sv[1]);
+			/* Phase 2A: fast-boot profile via standard kern.bootargs sysctl ("msm_fast=1") */
+			{
+				int name_mib[2] = { 0, 3 }; /* CTL_UNSPEC, name2oid */
+				int ba_mib[8];
+				uint32_t ba_mlen = sizeof(ba_mib);
+				char ba_buf[256];
+				uint32_t ba_blen = sizeof(ba_buf) - 1u;
+				int is_fast = 0;
+				const char *qname = "kern.bootargs";
+				if (sys6(202, (uint32_t)name_mib, 2u, (uint32_t)ba_mib, (uint32_t)&ba_mlen, (uint32_t)qname, 13u) == 0 &&
+				    ba_mlen >= 8u && ba_mlen <= sizeof(ba_mib)) {
+					if (sys6(202, (uint32_t)ba_mib, ba_mlen / 4u, (uint32_t)ba_buf, (uint32_t)&ba_blen, 0u, 0u) == 0) {
+						if (ba_blen >= sizeof(ba_buf)) ba_blen = sizeof(ba_buf) - 1u;
+						ba_buf[ba_blen] = 0;
+						const char *pat = "msm_fast=1";
+						for (uint32_t bi = 0u; bi + 10u <= ba_blen; bi++) {
+							int m = 1;
+							for (uint32_t bj = 0u; bj < 10u; bj++) {
+								if (ba_buf[bi + bj] != pat[bj]) { m = 0; break; }
+							}
+							if (m) { is_fast = 1; break; }
+						}
+					}
+				}
+				if (is_fast) {
+					int32_t icf = 0;
+					int fpid = sys_fork_pair(&icf);
+					if (icf) {
+						char *avf[3] = { "/bin/sysinfo", "--cfcoal", (char *)0 };
+						char *evf[1] = { (char *)0 };
+						sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)avf, (uint32_t)evf);
+						sys1(1, 0xe1);
+					} else if (fpid > 0) {
+						int stf = 0;
+						sys4(7, (uint32_t)fpid, (uint32_t)&stf, 0, 0);
+						if (((stf >> 8) & 0xff) == 0xb1) con_puts("MKTIMER_COAL_LEDGER_OK!");
+					}
+					int32_t icj = 0;
+					int jpid = sys_fork_pair(&icj);
+					if (icj) {
+						char *avj[3] = { "/bin/sysinfo", "--evjet", (char *)0 };
+						char *evj[1] = { (char *)0 };
+						sys3(59, (uint32_t)"/bin/sysinfo", (uint32_t)avj, (uint32_t)evj);
+						sys1(1, 0xe0);
+					} else if (jpid > 0) {
+						int stj = 0;
+						sys4(7, (uint32_t)jpid, (uint32_t)&stj, 0, 0);
+						if (((stj >> 8) & 0xff) == 0xb2) con_puts("EVLINK_JETSAM_OSREASON_OK!");
+					}
+					con_puts("MSM_FAST_BOOT_OK!");
+					sys1(6, (uint32_t)g_con_fd);
+					return 0x2c;
+				}
+			}
 			/* #423: Cross-binary event-driven kqueue TCP HTTP/Telemetry daemon (/bin/sysinfo --netd) */
 			{
 				int32_t ic4 = 0;

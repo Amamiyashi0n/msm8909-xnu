@@ -13,15 +13,31 @@ test -f "${STOCK_BOOT_REF}" || { echo "[ERROR] Stock boot reference not found: $
 
 mkdir -p "${ARTIFACTS_DIR}/latest"
 
-echo "[4/4] Packaging boot image -> artifacts/latest/xnu-boot.img..."
+fast=0
+if [ "${1:-}" = "--fast" ] || [ "${XNU_FAST_BOOT:-0}" = "1" ]; then
+  fast=1
+fi
+
+out_img="${LATEST_IMG}"
+out_name="xnu-boot.img"
+if [ "${fast}" -eq 1 ]; then
+  out_img="${ARTIFACTS_DIR}/latest/xnu-boot-fast.img"
+  out_name="xnu-boot-fast.img"
+fi
+
+echo "[4/4] Packaging boot image -> artifacts/latest/${out_name} (fast=${fast})..."
 (
   cd "${UNIXNU_DIR}"
-  sh scripts/build_xnu_loader.sh "${XNU_KBIN}" "${STAGE_DIR}/loader" >/dev/null
+  if [ "${fast}" -eq 1 ]; then
+    XNU_FAST_BOOT=1 sh scripts/build_xnu_loader.sh "${XNU_KBIN}" "${STAGE_DIR}/loader" >/dev/null
+  else
+    sh scripts/build_xnu_loader.sh "${XNU_KBIN}" "${STAGE_DIR}/loader" >/dev/null
+  fi
   python3 scripts/build_xnu_image.py \
     --loader "${STAGE_DIR}/loader/loader.bin" \
     --xnu "${XNU_KBIN}" \
     --boot-image "${STOCK_BOOT_REF}" \
-    -o "${LATEST_IMG}"
+    -o "${out_img}"
 )
-(cd "${ARTIFACTS_DIR}/latest" && sha256sum xnu-boot.img > xnu-boot.img.sha256)
-cat "${ARTIFACTS_DIR}/latest/xnu-boot.img.sha256"
+(cd "${ARTIFACTS_DIR}/latest" && sha256sum "${out_name}" > "${out_name}.sha256")
+cat "${ARTIFACTS_DIR}/latest/${out_name}.sha256"

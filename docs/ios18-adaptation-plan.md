@@ -55,10 +55,10 @@
 - **后续收尾**：若需要继续扩展 Darwin 24 内部特性，可按需补齐 `p_memstat_prio_start`、`memorystatus_kill_counts`（`cmd 37`）与 `osfmk/mach/coalition.h` 尾部字段；更建议直接推进 **Phase 2** 脱离 `335` 页固定 `mockfs`（当前 `sysinfo` 仅剩 `24,164 B` 余量）。
 
 ### Phase 2 — 脱离 `335` 页固定 `mockfs` 与启动解耦
-- **当前瓶颈**：`embed_multibin.py` 将所有用户态硬塞进 `1,372,160 B`（`sysinfo <= 1,212,416 B`，余量约 `28 KB`）；全量 89 套件串行冷启动需 `~171.3s`。
+- **当前瓶颈**：`embed_multibin.py` 将所有用户态硬塞进 `1,372,160 B`（`sysinfo <= 1,212,416 B`，当前 `#520` 余量 `24,164 B`）；全量回归冷启动需 `~171s`（且 `#480..#519` 审计将 `mockfs_pages == 335u` 编入 FNV-1a 校验，不能直接改 `md0` 页数）。
 - 目标：
-  1. 为 `launchd.c` 增加启动配置切换（如快速交互模式 vs 全量回归模式），日常开发与新功能验证不再每次等待 171 秒。
-  2. 将只读用户态根文件系统从 `bsd_init.c` 内嵌数组迁出为独立 LZ4/ramdisk 段或从只读 eMMC 分区/镜像加载（保留 `375 MB` HLOS 内存预算与 `137 MB` 保护空洞校验）。
+  1. **Phase 2A（已完成，`2026-12-24`）**：`boot/unixnu-loader` 新增 `-DXNU_FAST_BOOT=1`（附加 `msm_fast=1` 至 `boot_args->CommandLine`，`loader.bin` 仅 `+11 B`），`ios/init/launchd.c` 经内置 `SYS_sysctl`（`kern.bootargs`）检测并仅执行基础硬件检查 + Phase 1 两条 Darwin 24 套件（`--cfcoal`/`--evjet`）；`make boot-fast` / `./xnu.sh boot-fast` 实测冷启动 **`14.5s`** 自动回退（较全量 `171.2s` 提速 **`11.8x`**），默认全量镜像 `FULL_RUN1` 零回归通过。
+  2. **Phase 2B（下一步）**：保持 `md0` 固定 `335` 页不动，新增独立扩展载荷 `md1` / `/extra`（在 `loader.c` `0x84000000` 解压区之后预留 `0x85000000..0x87800000` 空间，或挂接只读 eMMC 镜像），彻底突破 `sysinfo` `1,212,416 B` 槽位限制；同步核验 `lk2nd` 实际允许的 `boot.img` 最大体积。
   3. 同步规划 `dyld` / `libSystem` 工具链目标版本（逐步核验从 `ios 10.0` Mach-O `LC_BUILD_VERSION` 升至更高版本时 `clang`/`ld64` 与内核 `mach_loader.c` 的兼容性）。
 - **验收标准**：新用户态不再受 `1,212,416 B` 槽位限制；快速模式单轮启动明显缩短且仍自动回退 `lk2nd fastboot`。
 

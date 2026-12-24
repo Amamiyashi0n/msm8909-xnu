@@ -2148,3 +2148,11 @@
   - `D24_520_RUN2`: `elapsed=170.2s`, `wpos=0xf8a0 total=0x33022f con_total=0x2a68` -> `VERIFY_VERIFIED_OK!`
   - `D24_520_RUN3`: `elapsed=170.2s`, `wpos=0xfb90 total=0x3303fd con_total=0x2a68` -> `VERIFY_VERIFIED_OK!`
 - **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
+
+## Phase 2A — Fast-Boot Profile (`msm_fast=1` via `kern.bootargs`, `14.5s` vs `171.2s`, 2026-12-24)
+- **Motivation**: Keep `md0` fixed at `335` pages (zero regression across `#480..#519` FNV-1a audits) while cutting day-to-day verification cycles by `11.8x`.
+- **Changes**: `boot/unixnu-loader/{loader/loader.c,scripts/build_xnu_loader.sh}` add optional `-DXNU_FAST_BOOT=1` (`msm_fast=1`, `loader.bin` `1,778 B` -> `1,789 B`); `ios/init/launchd.c` queries built-in `SYS_sysctl` `"kern.bootargs"` (zero kernel changes) and runs core checks + `--cfcoal` (`#437`/`556`/`557`) + `--evjet` (`#438`/`cmd 35`) before emitting `CON:MSM_FAST_BOOT_OK!`; `scripts/{pack-image,device-verify}.sh`, `ios/tools/verify_boot.py`, `xnu.sh`, and `Makefile` expose `pack-fast` / `boot-fast` / `verify --fast`.
+- **Hardware Verification (`dacbce4`, `0` Manual Resets)**:
+  - Fast image `artifacts/latest/xnu-boot-fast.img` (`5,267,456 B`, `sha256: d4ab16e018fa4ac01ef5bc53ed93ea220688dcafa1d3ac1fdccecac471eea4de`): `AUTO_RETURNED_FASTBOOT elapsed=14.5s`, `FAST_RUN1_MIRROR: wpos=0x8ceb total=0x8cf6 con_total=0x2e9`, `FAST_RUN1_FAST_VERIFIED_OK!`.
+  - Default full image `artifacts/latest/xnu-boot.img` (`5,267,456 B`, `sha256: f38d7a2e1d6f2a83f047c6bc94553ece44beeeca5958eb5a996a4b1314d128ff`): `AUTO_RETURNED_FASTBOOT elapsed=171.2s`, `FULL_RUN1_MIRROR: wpos=0xf23b total=0x32fc8f con_total=0x2a68`, `FULL_RUN1_VERIFIED_OK!`.
+- **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.

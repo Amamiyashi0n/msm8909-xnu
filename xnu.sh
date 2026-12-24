@@ -27,10 +27,10 @@ cmd_build() {
       "${SCRIPTS_DIR}/build-kernel.sh"
       ;;
     --pack-only|pack)
-      "${SCRIPTS_DIR}/pack-image.sh"
+      "${SCRIPTS_DIR}/pack-image.sh" "${2:-}"
       ;;
     *)
-      echo "Usage: ./xnu.sh build [--userland-only|--kernel-only|--pack-only]" >&2
+      echo "Usage: ./xnu.sh build [--userland-only|--kernel-only|--pack-only [--fast]]" >&2
       exit 1
       ;;
   esac
@@ -59,11 +59,12 @@ Build Pipeline (see scripts/README.md for repetitive recipes):
   build                           Full build: userland -> mockfs -> kernel -> boot image
   build --userland-only           Build userland + 0-blx checks + 335-page mockfs sync only
   build --kernel-only             Build XNU-10063 kernel (0 mod 8 enforced) only
-  build --pack-only               Build loader.bin & package artifacts/latest/xnu-boot.img only
+  build --pack-only [--fast]      Build loader.bin & package xnu-boot[-fast].img only
 
 Hardware Boot, Verification & Rescue (non-persistent boot ONLY):
   boot [img]                      Non-persistent 'fastboot boot' & wait for auto-return
-  verify [tag]                    Read physical DRAM ring mirror & assert milestone markers
+  verify [--fast] [tag]           Read physical DRAM ring mirror & assert milestone markers
+  boot-fast                       Pack --fast, boot xnu-boot-fast.img, verify --fast (~20s)
   cycle [N]                       Full build + run N consecutive boot & verify cycles (default: 1)
   rescue-900e                     1-second Sahara 05c6:900e soft-reset back to fastboot
   archive-ramdump [src] [stamp]   Archive EDL memory/ dump into artifacts/rescue/ramdump-<stamp>/
@@ -78,12 +79,13 @@ EOF
 case "${1:-help}" in
   doctor)           "${SCRIPTS_DIR}/preflight.sh" ;;
   status)           "${SCRIPTS_DIR}/manage-artifacts.sh" status ;;
-  build)            cmd_build "${2:-all}" ;;
+  build)            cmd_build "${2:-all}" "${3:-}" ;;
   build-userland)   cmd_build --userland-only ;;
   build-kernel)     cmd_build --kernel-only ;;
-  pack)             cmd_build --pack-only ;;
+  pack)             cmd_build --pack-only "${2:-}" ;;
   boot)             "${SCRIPTS_DIR}/device-boot.sh" "${2:-${LATEST_IMG}}" ;;
-  verify)           "${SCRIPTS_DIR}/device-verify.sh" "${2:-VERIFY}" ;;
+  boot-fast)        cmd_build --pack-only --fast && "${SCRIPTS_DIR}/device-boot.sh" "${ARTIFACTS_DIR}/latest/xnu-boot-fast.img" && "${SCRIPTS_DIR}/device-verify.sh" --fast "FAST_VERIFY" ;;
+  verify)           "${SCRIPTS_DIR}/device-verify.sh" "${2:-VERIFY}" "${3:-}" ;;
   cycle)            cmd_cycle "${2:-1}" ;;
   archive)          "${SCRIPTS_DIR}/manage-artifacts.sh" archive "${2:-}" "${3:-}" ;;
   prune-milestones) "${SCRIPTS_DIR}/manage-artifacts.sh" prune "${2:-${MAX_MILESTONE_IMGS}}" ;;

@@ -122,6 +122,20 @@ finally:
 txt = bytes(buf)[start - wa:start - wa + n].decode('latin1', errors='replace')
 print(f'{tag}_CON_MARKERS:', re.findall(r'CON:[^;]+', txt))
 print(f'{tag}_EXITS:', re.findall(r'EXIT:[0-9a-fA-F]+', txt))
+if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
+    assert 'CON:C_SIG_OK!' in txt
+    assert 'CON:EXT4_VFS_OK!' in txt
+    assert 'CON:FB0_DEV_OK!' in txt
+    assert 'CON:INET_TCP_OK!' in txt
+    assert 'CON:D24_COALITION_POLICY_556_557_OK!' in txt
+    assert 'CON:CFRUNLOOP_COALITION_LEDGER_OK!' in txt
+    assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
+    assert 'CON:D24_MEMSTAT_PRIORITY_V2_CMD35_OK!' in txt
+    assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
+    assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
+    assert 'CON:MSM_FAST_BOOT_OK!' in txt
+    print(f'{tag}_FAST_VERIFIED_OK!')
+    sys.exit(0)
 assert 'CON:SPAWN_TFP_DYLDINFO_OK!' in txt
 assert 'CON:POSIX_SPAWN_DBG_OK!' in txt
 assert 'CON:DYLD_DLOPEN_PROCINFO_OK!' in txt
