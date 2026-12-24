@@ -230,6 +230,21 @@ __attribute__((naked)) static void c_smp_tramp(void) {
 }
 
 
+static void run_extra_msh_smoke(void) {
+	int32_t icm = 0;
+	int mpid = sys_fork_pair(&icm);
+	if (icm) {
+		char *avm[3] = { "/extra/msh", "--smoke", (char *)0 };
+		char *evm[1] = { (char *)0 };
+		sys3(59, (uint32_t)"/extra/msh", (uint32_t)avm, (uint32_t)evm);
+		sys1(1, 0xdf);
+	} else if (mpid > 0) {
+		int stm = 0;
+		sys4(7, (uint32_t)mpid, (uint32_t)&stm, 0, 0);
+		if (((stm >> 8) & 0xff) == 0x77) con_puts("EXRD_MSH_EXEC_OK!");
+	}
+}
+
 int c_main(int argc, char **argv) {
 	g_con_fd = sys3(5, (uint32_t)"/dev/console", 2, 0);
 
@@ -581,6 +596,7 @@ int c_main(int argc, char **argv) {
 						sys4(7, (uint32_t)jpid, (uint32_t)&stj, 0, 0);
 						if (((stj >> 8) & 0xff) == 0xb2) con_puts("EVLINK_JETSAM_OSREASON_OK!");
 					}
+					run_extra_msh_smoke();
 					con_puts("MSM_FAST_BOOT_OK!");
 					sys1(6, (uint32_t)g_con_fd);
 					return 0x2c;
@@ -1368,6 +1384,7 @@ int c_main(int argc, char **argv) {
 			}
 		}
 	}
+	run_extra_msh_smoke();
 	sys1(6, (uint32_t)g_con_fd);
 	return 0x2c;
 }

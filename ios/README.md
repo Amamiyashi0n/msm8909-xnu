@@ -4,6 +4,7 @@
 - `libSystem/`：最小化 `libSystem.B.dylib`（`libsys.c`，覆盖 443 项 BSD 系统调用与 60 项 Mach 陷阱）。
 - `frameworks/`：内嵌动态库源码与镜像头（`libui431.c`、`libplug433.c`、`libxnu430.c`、`libxnu430_inc.h`）。
 - `init/`：静态 PID 1 `launchd.c` 与主测控套件 `sysinfo.c`。
+- `extra/`：脱离 `335` 页固定 `mockfs` 的独立 `EXRD` 只读可执行载荷（`/extra/msh`，打包阶段编译于临时 stage 目录并附着于 `[0x82700000, 0x82f00000)`）。
 - `tests/`：按子系统域划分的 **89 个 `0-blx` PIE 端到端测试套件**（`#431..#519`）：
   - `runtime/`（8）：`dyld`、`posix_spawn`、XPC、GCD、CFRunLoop、`kdebug`、`eventlink`
   - `security/`（8）：NECP 防火墙、代码签名、MACF/Sandbox、Persona、PF/BPF、`pflog`、IPsec、`pktap`

@@ -25,7 +25,19 @@ if [ "${fast}" -eq 1 ]; then
   out_name="xnu-boot-fast.img"
 fi
 
-echo "[4/4] Packaging boot image -> artifacts/latest/${out_name} (fast=${fast})..."
+echo "[4/4] Building /extra EXRD payload & packaging boot image -> artifacts/latest/${out_name} (fast=${fast})..."
+EXTRA_STAGE="${STAGE_DIR}/extra"
+rm -rf "${EXTRA_STAGE}"
+mkdir -p "${EXTRA_STAGE}"
+clang -target armv7k-apple-ios10.0 -marm -Oz -fno-jump-tables \
+  -ffreestanding -fno-stack-protector -fno-builtin -mno-unaligned-access \
+  -mno-implicit-float -Xclang -target-feature -Xclang -neon \
+  -c "${IOS_DIR}/extra/msh.c" -o "${STAGE_DIR}/msh.o"
+ld -arch armv7k -platform_version ios 10.0 10.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
+  -o "${EXTRA_STAGE}/msh" "${STAGE_DIR}/msh.o" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/msh"
+check_no_blx "msh" "${EXTRA_STAGE}/msh"
+echo "  /extra/msh: $(wc -c < "${EXTRA_STAGE}/msh") bytes (0-blx)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then
@@ -36,6 +48,7 @@ echo "[4/4] Packaging boot image -> artifacts/latest/${out_name} (fast=${fast}).
   python3 scripts/build_xnu_image.py \
     --loader "${STAGE_DIR}/loader/loader.bin" \
     --xnu "${XNU_KBIN}" \
+    --extra-dir "${EXTRA_STAGE}" \
     --boot-image "${STOCK_BOOT_REF}" \
     -o "${out_img}"
 )
