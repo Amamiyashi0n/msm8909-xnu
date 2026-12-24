@@ -7,11 +7,13 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
 .
 ├── Makefile                     # Unified Make entrypoint (make doctor/build/ios/kernel/boot/verify)
 ├── xnu.sh                       # Zero-cache-leak CLI dispatcher delegating to scripts/
-├── kernel/
+├── .gitignore / .gitmodules     # Ignore rules + 7 upstream public-URL submodule declarations
+├── kernel/                      # See kernel/README.md
 │   └── xnu-10063-port/          # Patched XNU-10063 tree (xnu-10063/) + 43 EXPORT_HDRS shims (export-hdrs-shims/)
-├── boot/
-│   └── unixnu-loader/           # ARMv7 loader.bin, LZ4X decompressor & Android boot image packager
-├── ios/                         # 32-bit armv7k iOS/Darwin userspace runtime & verification suites
+├── boot/                        # See boot/README.md
+│   ├── unixnu-loader/           # ARMv7 loader.bin, LZ4X decompressor & Android boot image packager
+│   └── aboot-restore/           # Stock aboot ELF32 fastboot patch source & Sahara 900e soft-reset script
+├── ios/                         # 32-bit armv7k iOS/Darwin userspace runtime & tests (see ios/README.md)
 │   ├── dyld/                    # Dynamic linker (/usr/lib/dyld)
 │   ├── libSystem/               # Minimal libSystem.B.dylib (443 BSD syscalls, 60 Mach traps)
 │   ├── frameworks/              # Embedded runtime dylibs (libui431, libplug433, libxnu430)
@@ -25,12 +27,17 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
 │   │   └── drivers/             # #475..#519 MSM8909/PM8909 drivers, HUD & SHM38 suites (45)
 │   └── tools/                   # gen_inc.py, embed_multibin.py, verify_boot.py
 ├── scripts/                     # Modular build, preflight, non-persistent boot, verify & rescue scripts
-├── artifacts/
+├── docs/                        # Technical handbook, logs & history archive (see docs/README.md)
+│   ├── architecture-and-abi.md
+│   ├── progress.md
+│   ├── aboot-fastboot-restore.md
+│   └── history-bringup/         # Earlier bringup archive (nested gitlink)
+├── artifacts/                   # Build images, milestones & rescue dumps (see artifacts/README.md)
 │   ├── latest/xnu-boot.img      # Single active non-persistent boot image (gitignored)
 │   ├── milestones/              # Verified milestone images (#515..#519 retained) & SHA256SUMS
 │   └── rescue/                  # Emergency lk2nd/aboot images & Sahara 900e RAM dumps
-├── .agent/                      # Architecture/ABI handbook, milestone logs, 900e rescue & bringup archive
-└── refs/                        # Preserved upstream & reference nested Git repos
+├── .agent/                      # Agent collaboration rules & global session context (README.md, context.md)
+└── refs/                        # Preserved upstream & reference nested Git repos (see refs/README.md)
     ├── lk2nd/                   # Secondary fastboot bootloader source (KEEP_DISPLAY)
     ├── msm8909-nura/            # MSM8909 Linux DTS, edl/ 9008 tools, pmaports, pmbootstrap, firmware
     ├── msm8916-xnu/             # Upstream ARM64 UniXNU reference
@@ -39,7 +46,7 @@ Unified workspace for adapting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 
     └── xnu-armv7-reference/     # Apple upstream xnu-3789.70.16 source reference
 ```
 
-> Note: `kernel/xnu-10063-port`, `boot/unixnu-loader`, `.agent/history-bringup`, and the repos under `refs/` are nested Git repositories (`160000` gitlinks) rather than flattened monorepo copies.
+> Note: 7 upstream reference repos with public URLs are declared in `.gitmodules`; the 6 local-only nested repos (`kernel/xnu-10063-port`, nested `kernel/xnu-10063-port/xnu-10063`, `boot/unixnu-loader`, `docs/history-bringup`, `refs/UniXNU-msm8916-common`, `refs/xnu-armv7-port`) remain local gitlinks without fabricated URLs.
 
 ## Quick Start
 ```bash

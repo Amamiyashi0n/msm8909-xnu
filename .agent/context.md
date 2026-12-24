@@ -1,12 +1,12 @@
 # MSM8909 / Ctyon A3+ XNU-10063.141.1 移植项目全局上下文（更新至 #519，2026-12-21）
 
-## 0. 文档导航索引（`.agent/` 目录结构）
+## 0. 文档导航索引（`.agent/` 与 `docs/` 目录结构）
 - `context.md`（本文档）：目标硬件、核心工具链路径、安全与零手动重启红线、DRAM 与 `mockfs` 布局、里程碑全景总表及归档镜像索引。
-- `architecture-and-abi.md`：XNU-10063（Darwin 23.5.0 / iOS 16，32 位 `armv7k`）内核修改模块地图、32 位 Mach/BSD ABI 沉淀、硬性架构不变量与系统调用/MIG 速查手册。
-- `progress.md`：按里程碑记录的实机验证证据、硬件读回计数器与关键排障演进全集（覆盖早中期基础带起到最新 `#510` 里程碑）。
-- `aboot-fastboot-restore.md` 及 `aboot-restore/`：原厂 `aboot.bin` ELF32 Fastboot 命令注入详情、源码链接脚本与 `05c6:900e` Sahara 一键软复位脚本（`sahara_reset_900e.py`）。
-- `history-bringup/`：早中期底层启动排障历史记录归档（原顶层 `agent/` 与零散调测记录）。
-- **项目顶层统一工程目录**：`./xnu.sh` & `Makefile`（统一分发入口）、`scripts/`（模块化构建、预检、非持久化引导、回读校验、900e 软复位与产物治理子脚本集，详见 `scripts/README.md`）、`ios/`（iOS/Darwin 用户态源码树 `dyld/`、`libSystem/`、`frameworks/`、`init/`、`tests/{runtime,security,net,ipc_vm,skywalk,drivers}/`、`tools/`）、`kernel/xnu-10063-port/`、`boot/unixnu-loader/`、`refs/`（全部参考/上游嵌套子仓）以及 `artifacts/{latest,milestones,rescue}/`（统一镜像与救援文件归档）。
+- `../docs/architecture-and-abi.md`：XNU-10063（Darwin 23.5.0 / iOS 16，32 位 `armv7k`）内核修改模块地图、32 位 Mach/BSD ABI 沉淀、硬性架构不变量与系统调用/MIG 速查手册。
+- `../docs/progress.md`：按里程碑记录的实机验证证据、硬件读回计数器与关键排障演进全集（覆盖早中期基础带起到最新 `#519` 里程碑）。
+- `../docs/aboot-fastboot-restore.md` 及 `../boot/aboot-restore/`：原厂 `aboot.bin` ELF32 Fastboot 命令注入详情、源码链接脚本与 `05c6:900e` Sahara 一键软复位脚本（`sahara_reset_900e.py`）。
+- `../docs/history-bringup/`：早中期底层启动排障历史记录归档（原顶层 `agent/` 与零散调测记录）。
+- **项目顶层统一工程目录**：`./xnu.sh` & `Makefile`（统一分发入口）、`scripts/`（模块化构建、预检、非持久化引导、回读校验、900e 软复位与产物治理子脚本集，详见 `scripts/README.md`）、`ios/`（iOS/Darwin 用户态源码树 `dyld/`、`libSystem/`、`frameworks/`、`init/`、`tests/{runtime,security,net,ipc_vm,skywalk,drivers}/`、`tools/`）、`kernel/xnu-10063-port/`、`boot/{unixnu-loader,aboot-restore}/`、`docs/`、`refs/`（全部参考/上游嵌套子仓）以及 `artifacts/{latest,milestones,rescue}/`（统一镜像与救援文件归档）。
 
 ## 1. 目标设备与开发主机环境
 - **物理真机**：Ctyon A3+（序列号 `dacbce4`），Qualcomm **Snapdragon 210 / MSM8909**（用户确认零售型号 210；4x Cortex-A7 r0p5，`MIDR=0x410fc075`，ARMv7-A SMP，配套 PM8909），1 GB 物理 DRAM（`0x80000000..0xbfffffff`），ST7789 `240x320 RGB565` SPI 屏幕，`secure: no`。
@@ -22,13 +22,13 @@
   - **2026-12-24 目录重构与从零重建基线**：完成 `kernel/`、`boot/`、`ios/{dyld,libSystem,frameworks,init,tests/*,tools}/`、`refs/` 重组并推送至 `origin/main`；补种 43 个 `EXPORT_HDRS` shim 与空 `iokit.filelist`/`iokit.libfilelist` 后，`./xnu.sh clean --deep && ./xnu.sh build` 产出干净内核 `8,284,464 B`（`MOD8=0`）与 `artifacts/latest/xnu-boot.img` `5,265,408 B`（`sha256: 537ab8ccc9e60d526913811947033ec82a4c6fef7435521ce0ffb1f68fdd1d68`），已在 `dacbce4` 实测非持久化 `boot` + `verify` 全绿（`171.2s` 自动回退，`CLEAN_REORG_VERIFY_VERIFIED_OK!`）；原归档里程碑 `xnu-boot-519-verified.img`（`16ae283e...`）保持未动。
 
 ## 2. 安全红线、永久零手动重启纪律与仓库文件规范化管理
-- **仓库文件规范化治理铁律（不要东西乱放）**：顶层仅保留 `xnu.sh`、`Makefile`、`README.md`、`.gitignore` 与标准子目录（`.agent/`、`scripts/`、`ios/`、`kernel/`、`boot/`、`artifacts/`、`refs/`）；构建与运维脚本严格归口 `scripts/`，iOS/Darwin 用户态代码严格归口 `ios/{dyld,libSystem,frameworks,init,tests,tools}/`，镜像与转储产物严格归口 `artifacts/{latest,milestones,rescue}/`，参考/上游子仓严格归口 `refs/`，交接文档严格归口 `.agent/`；严禁在任意目录散落 `*.bak`、`*.orig`、`*.tmp`、`.agent-tmp`、裸 `.o`/`.macho`/`.img` 或零散测试脚本（由 `./xnu.sh doctor` 自动巡检拦截）。
+- **仓库文件规范化治理铁律（不要东西乱放）**：顶层仅保留 `xnu.sh`、`Makefile`、`README.md`、`.gitignore`、`.gitmodules` 与标准子目录（`.agent/`、`docs/`、`scripts/`、`ios/`、`kernel/`、`boot/`、`artifacts/`、`refs/`）；构建与运维脚本严格归口 `scripts/`，iOS/Darwin 用户态代码严格归口 `ios/{dyld,libSystem,frameworks,init,tests,tools}/`，救砖源码与引导器严格归口 `boot/{unixnu-loader,aboot-restore}/`，镜像与转储产物严格归口 `artifacts/{latest,milestones,rescue}/`，参考/上游子仓严格归口 `refs/`，技术文档与历史归口 `docs/`，代理规范与全局上下文归口 `.agent/`；严禁在任意目录散落 `*.bak`、`*.orig`、`*.tmp`、`.agent-tmp`、裸 `.o`/`.macho`/`.img` 或零散测试脚本（由 `./xnu.sh doctor` 自动巡检拦截）。
 - **永久最高工程纪律（尽量不要我进行手动重启操作）**：所有阶段与后续里程碑严守零手动物理重启原则——保持硬件看门狗激活、内核退出经 `PEHaltRestartInternal` 自动回退 `lk2nd` `fastboot`（早期精简套件约 25–30 秒，`#519` 全量 89 套件实测约 170 秒）、主机侧单步 USB 软复位自愈，严禁引发需人工长按电源键的挂死状态。
 - **非持久化内存引导铁律**：全程仅使用 `fastboot -s dacbcea/dacbce4 boot artifacts/latest/xnu-boot.img` 在 RAM 中非持久化验证；未经用户明确指示，严禁执行 `fastboot flash` 或 `fastboot erase`，硬件外设（eMMC/TLMM/PMIC）保持严格只读（`/dev/fb0` 屏幕帧缓冲带绘制已实机验证安全）。
 - **电源欠压（UVLO）注意事项**：`lk2nd` 停靠界面背光常亮且无完整充电管理，长时闲置（>70 分钟）会耗尽电池触发 PM8909 欠压关机并进入 `05c6:f006` 预充状态，补电后会自动恢复引导至 `fastboot`。
 - **多重救砖与软复位安全网**：
   - `abootbak` 保持原厂未修改，原厂 `raw/aboot.bin` 与 9008 Firehose 随时兜底。
-  - 若遇 `05c6:900e`（Sahara v2 崩溃内存调试模式），直接运行 `.agent/aboot-restore/sahara_reset_900e.py`（排空 `ep_in` 后发送原始 `SAHARA_RESET_REQ` `07000000 08000000`）可在 1 秒内远程软复位回 `fastboot`。
+  - 若遇 `05c6:900e`（Sahara v2 崩溃内存调试模式），直接运行 `boot/aboot-restore/sahara_reset_900e.py`（排空 `ep_in` 后发送原始 `SAHARA_RESET_REQ` `07000000 08000000`）可在 1 秒内远程软复位回 `fastboot`。
   - `fastboot oem debug readl` 仅允许传入物理 DRAM 地址（`0x80000000..0xbfffffff`），严禁传入虚拟地址（`0xcxxxxxxx`）。
 
 ## 3. 分区状态、物理内存映射与 335 页 `mockfs` 布局

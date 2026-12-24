@@ -27,7 +27,7 @@ check_path "Stock Boot Ref" "${STOCK_BOOT_REF}"
 check_path "XNU Kernel Tree" "${XNU_SRC}"
 check_path "Loader Repo" "${UNIXNU_DIR}"
 check_path "Userland / iOS Tree" "${IOS_DIR}"
-check_path "900e Reset Tool" "${ROOT_DIR}/.agent/aboot-restore/sahara_reset_900e.py"
+check_path "900e Reset Tool" "${ROOT_DIR}/boot/aboot-restore/sahara_reset_900e.py"
 
 if [ -f "${TOOLCHAIN_ENV}" ]; then
   load_toolchain
@@ -42,25 +42,25 @@ if [ -f "${TOOLCHAIN_ENV}" ]; then
   done
 fi
 
-# Check 16: .agent/ Zero-Manual-Reset & Repo-Hygiene Policy Guard (7/7 docs)
+# Check 16: Zero-Manual-Reset & Repo-Hygiene Policy Guard (7/7 docs across .agent/ and docs/)
 missing_policy=0
-for doc in README.md context.md architecture-and-abi.md progress.md aboot-fastboot-restore.md history-bringup/NEXT-SESSION.md history-bringup/PROGRESS.md; do
-  p="${ROOT_DIR}/.agent/${doc}"
+for doc in .agent/README.md .agent/context.md docs/architecture-and-abi.md docs/progress.md docs/aboot-fastboot-restore.md docs/history-bringup/NEXT-SESSION.md docs/history-bringup/PROGRESS.md; do
+  p="${ROOT_DIR}/${doc}"
   if [ ! -f "${p}" ] || ! grep -q "尽量不要我进行手动重启操作" "${p}" || ! grep -Eq "乱放|仓库文件" "${p}"; then
-    echo "  [FAIL] .agent/${doc} missing zero-manual-reset or repo-hygiene mandate" >&2
+    echo "  [FAIL] ${doc} missing zero-manual-reset or repo-hygiene mandate" >&2
     missing_policy=$((missing_policy + 1))
   fi
 done
 if [ "${missing_policy}" -eq 0 ]; then
-  echo "  [OK]   .agent Policy Guard: 7/7 docs enforce zero-manual-reset & repo rules"
+  echo "  [OK]   Policy Guard: 7/7 docs (.agent/ + docs/) enforce zero-manual-reset & repo rules"
   ok=$((ok + 1))
 else
   fail=$((fail + 1))
 fi
 
 # Check 17: Repository Layout Hygiene Guard (no misplaced/stray files)
-stray_root="$(find "${ROOT_DIR}" -maxdepth 1 -type f ! -name "xnu.sh" ! -name "Makefile" ! -name "README.md" ! -name ".gitignore" 2>/dev/null || true)"
-stray_junk="$(find "${ROOT_DIR}/.agent" "${ROOT_DIR}/scripts" "${IOS_DIR}" "${ROOT_DIR}/boot" "${ROOT_DIR}/artifacts" -not -path '*/.git/*' \( -name "*.bak" -o -name "*.orig" -o -name "*.tmp" -o -name "*.o" -o -name "*.macho" -o -name ".agent-tmp" \) 2>/dev/null || true)"
+stray_root="$(find "${ROOT_DIR}" -maxdepth 1 -type f ! -name "xnu.sh" ! -name "Makefile" ! -name "README.md" ! -name ".gitignore" ! -name ".gitmodules" 2>/dev/null || true)"
+stray_junk="$(find "${ROOT_DIR}/.agent" "${ROOT_DIR}/docs" "${ROOT_DIR}/scripts" "${IOS_DIR}" "${ROOT_DIR}/boot" "${ROOT_DIR}/artifacts" -not -path '*/.git/*' \( -name "*.bak" -o -name "*.orig" -o -name "*.tmp" -o -name "*.o" -o -name "*.macho" -o -name ".agent-tmp" \) 2>/dev/null || true)"
 if [ -z "${stray_root}" ] && [ -z "${stray_junk}" ] && [ ! -e "${ROOT_DIR}/.agent-tmp" ]; then
   echo "  [OK]   Repo Layout Hygiene: 0 misplaced root files, 0 stray scratch/backup files"
   ok=$((ok + 1))

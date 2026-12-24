@@ -10,7 +10,7 @@ shift || true
 
 case "${action}" in
   900e|reset-900e)
-    python3 "${ROOT_DIR}/.agent/aboot-restore/sahara_reset_900e.py"
+    python3 "${ROOT_DIR}/boot/aboot-restore/sahara_reset_900e.py"
     ;;
   archive-ramdump)
     src="${1:-${HOME}/memory}"
