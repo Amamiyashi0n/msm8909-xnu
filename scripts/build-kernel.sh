@@ -14,6 +14,16 @@ echo "[3/4] Building XNU-10063 kernel (RELEASE_ARM_MSM8909, jobs=${JOBS}, 0 mod 
   export SRCROOT="$PWD" OBJROOT="$PWD/BUILD/obj" SYMROOT="$PWD/BUILD/sym" DSTROOT="$PWD/BUILD/dst"
   export RC_DARWIN_KERNEL_VERSION=23.5.0 HOST_FLEX=/usr/bin/flex HOST_BISON=/usr/bin/bison HOST_GM4=/usr/bin/m4
 
+  # Seed historic hand-placed EXPORT_HDRS shims dropped when BUILD/ was untracked in f0b76569.
+  if [ -d "${XNU_SRC}/../export-hdrs-shims" ]; then
+    mkdir -p "${OBJROOT}/EXPORT_HDRS"
+    cp -rn "${XNU_SRC}/../export-hdrs-shims/." "${OBJROOT}/EXPORT_HDRS/"
+  fi
+  # Empty iokit filelists (no IOKit C++ runtime objects linked on bare-metal MSM8909).
+  mkdir -p "${OBJROOT}/RELEASE_ARM_MSM8909/iokit/RELEASE"
+  touch "${OBJROOT}/RELEASE_ARM_MSM8909/iokit/RELEASE/iokit.filelist" \
+        "${OBJROOT}/RELEASE_ARM_MSM8909/iokit/RELEASE/iokit.libfilelist"
+
   run_kmake() {
     local logfile="$1"
     if ! make -j"${JOBS}" MAKEJOBS="-j${JOBS}" PLATFORM=iPhoneOS \
