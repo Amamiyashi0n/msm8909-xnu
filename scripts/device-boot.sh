@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Non-persistent 'fastboot boot' with auto-return polling back to lk2nd fastboot.
+# Automatically rides through brief PM8909 05c6:f006 USB pre-charge cycles (zero manual resets).
 # SAFETY: Never flashes or erases partitions.
 set -euo pipefail
 
@@ -17,12 +18,18 @@ r = subprocess.run([fb, "-s", serial, "boot", img], capture_output=True, text=Tr
 print("FASTBOOT_BOOT:", r.returncode, (r.stdout + r.stderr).strip())
 assert r.returncode == 0
 time.sleep(4.0)
-deadline = time.time() + 50.0
+deadline = time.time() + 75.0
+extended_f006 = False
 while time.time() < deadline:
     d = subprocess.run([fb, "devices"], capture_output=True, text=True, timeout=5).stdout.strip()
     if serial in d:
         print(f"AUTO_RETURNED_FASTBOOT elapsed={time.time()-t0:.1f}s devs={d}")
         sys.exit(0)
+    if not extended_f006:
+        u = subprocess.run(["lsusb"], capture_output=True, text=True, timeout=5).stdout
+        if "05c6:f006" in u:
+            deadline = max(deadline, time.time() + 95.0)
+            extended_f006 = True
     time.sleep(1.0)
 raise SystemExit("TIMEOUT_WAITING_FOR_FASTBOOT")
 ' "${FASTBOOT}" "${DEVICE_SERIAL}" "${img}"

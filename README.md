@@ -25,7 +25,7 @@ Unified workspace for porting Apple `xnu-10063.141.1` (Darwin 23.5.0 / iOS 16, 3
 make doctor     # Preflight check: toolchain, device, caches & nested git hygiene
 make status     # Check device, image hash, cache sizes & /tmp hygiene
 make build      # Full build (userland -> mockfs -> kernel -> artifacts/latest/xnu-boot.img)
-make userland   # Fast userland-only rebuild & 77-page mockfs sync
+make userland   # Fast userland-only rebuild & 335-page mockfs sync
 make kernel     # Kernel-only incremental build (0 mod 8 enforced)
 make pack       # Repackage loader.bin + kernel -> artifacts/latest/xnu-boot.img
 make boot       # Non-persistent fastboot boot & auto-return wait

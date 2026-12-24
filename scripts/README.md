@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `scripts/lib/common.sh` | 公共路径、工具链加载、`STAGE_DIR` 自动销毁、`0-blx` 检查与缓存清扫 | （供各脚本 `source`） |
 | `scripts/preflight.sh` | 环境与仓库健康自检（工具链、fastboot、参考镜像、`/tmp` 泄漏、全子仓库 Git 状态） | `./xnu.sh doctor` / `make doctor` |
-| `scripts/build-userland.sh` | 编译 `dyld`、`libSystem.B.dylib`、dylib、8 个 PIE 应用、静态 `launchd`/`sysinfo`，逐个校验 `0-blx` 并同步 77 页 `mockfs` 至 `bsd_init.c` | `./xnu.sh build --userland-only` / `make userland` |
+| `scripts/build-userland.sh` | 编译 `dyld`、`libSystem.B.dylib`、dylib、44 个 PIE 应用、静态 `launchd`/`sysinfo`，逐个校验 `0-blx` 并同步 335 页 `mockfs` 至 `bsd_init.c` | `./xnu.sh build --userland-only` / `make userland` |
 | `scripts/build-kernel.sh` | 编译 `XNU-10063`（`RELEASE_ARM_MSM8909`），自动校验并修正内核体积 `0 mod 8` 对齐 | `./xnu.sh build --kernel-only` / `make kernel` |
 | `scripts/pack-image.sh` | 编译 ARMv7 `loader.bin` 并打包 `artifacts/latest/xnu-boot.img` 与 `.sha256` | `./xnu.sh build --pack-only` / `make pack` |
 | `scripts/device-boot.sh` | 非持久化 `fastboot boot` 并自动轮询等待真机回退至 `lk2nd fastboot` | `./xnu.sh boot [img]` / `make boot` |
@@ -34,7 +34,7 @@ make doctor
    ```bash
    make userland
    ```
-2. 编译并生成可启动镜像（`embed_multibin.py` 仅在 77 页字节变化时更新 `bsd_init.c`，内核仅增量重编必要目标）：
+2. 编译并生成可启动镜像（`embed_multibin.py` 仅在 335 页字节变化时更新 `bsd_init.c`，内核仅增量重编必要目标）：
    ```bash
    make build
    ```
@@ -66,9 +66,9 @@ make cycle3
 
 ### 场景 F：里程碑镜像归档与旧镜像裁剪
 ```bash
-./xnu.sh archive 439 --prune
+./xnu.sh archive 474 --prune
 ```
-会复制 `artifacts/latest/xnu-boot.img` 到 `artifacts/milestones/xnu-boot-439-verified.img`，更新排序后的 `SHA256SUMS`，并仅保留最近 `MAX_MILESTONE_IMGS`（默认 `5`）个 `.img` 文件（历史校验和永久保留在 `SHA256SUMS`）。
+会复制 `artifacts/latest/xnu-boot.img` 到 `artifacts/milestones/xnu-boot-474-verified.img`，更新排序后的 `SHA256SUMS`，并仅保留最近 `MAX_MILESTONE_IMGS`（默认 `5`）个 `.img` 文件（历史校验和永久保留在 `SHA256SUMS`）。
 
 ### 场景 G：真机掉入 `05c6:900e`（Sahara 内存调试模式）或处理 RAM Dump
 ```bash

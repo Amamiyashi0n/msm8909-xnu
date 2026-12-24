@@ -31,7 +31,7 @@ echo "[3/4] Building XNU-10063 kernel (RELEASE_ARM_MSM8909, jobs=${JOBS}, 0 mod 
     python3 -c '
 for p in ["osfmk/arm/msm8909_gic.c", "osfmk/arm/port_stubs.c"]:
     t = open(p).read()
-    t = t.replace("m2_watchdog_fast_reset_pad4", "m2_watchdog_fast_reset_p") if "m2_watchdog_fast_reset_pad4" in t else t.replace("m2_watchdog_fast_reset_p", "m2_watchdog_fast_reset_pad4")
+    t = t.replace("m2_watchdog_fast_reset_pad40", "m2_watchdog_fast_reset_p") if "m2_watchdog_fast_reset_pad40" in t else t.replace("m2_watchdog_fast_reset_p", "m2_watchdog_fast_reset_pad40")
     open(p, "w").write(t)
 '
     run_kmake "${STAGE_DIR}/make_pad.log"

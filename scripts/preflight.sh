@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Preflight environment & repository health check (./xnu.sh doctor).
+# Preflight environment, .agent policy & repository layout health check (./xnu.sh doctor).
 set -euo pipefail
 
 # shellcheck source=lib/common.sh
@@ -40,6 +40,33 @@ if [ -f "${TOOLCHAIN_ENV}" ]; then
       fail=$((fail + 1))
     fi
   done
+fi
+
+# Check 16: .agent/ Zero-Manual-Reset & Repo-Hygiene Policy Guard (7/7 docs)
+missing_policy=0
+for doc in README.md context.md architecture-and-abi.md progress.md aboot-fastboot-restore.md history-bringup/NEXT-SESSION.md history-bringup/PROGRESS.md; do
+  p="${ROOT_DIR}/.agent/${doc}"
+  if [ ! -f "${p}" ] || ! grep -q "尽量不要我进行手动重启操作" "${p}" || ! grep -Eq "乱放|仓库文件" "${p}"; then
+    echo "  [FAIL] .agent/${doc} missing zero-manual-reset or repo-hygiene mandate" >&2
+    missing_policy=$((missing_policy + 1))
+  fi
+done
+if [ "${missing_policy}" -eq 0 ]; then
+  echo "  [OK]   .agent Policy Guard: 7/7 docs enforce zero-manual-reset & repo rules"
+  ok=$((ok + 1))
+else
+  fail=$((fail + 1))
+fi
+
+# Check 17: Repository Layout Hygiene Guard (no misplaced/stray files)
+stray_root="$(find "${ROOT_DIR}" -maxdepth 1 -type f ! -name "xnu.sh" ! -name "Makefile" ! -name "README.md" ! -name ".gitignore" 2>/dev/null || true)"
+stray_junk="$(find "${ROOT_DIR}/.agent" "${ROOT_DIR}/scripts" "${ROOT_DIR}/userland" "${ROOT_DIR}/artifacts" \( -name "*.bak" -o -name "*.orig" -o -name "*.tmp" -o -name "*.o" -o -name "*.macho" -o -name ".agent-tmp" \) 2>/dev/null || true)"
+if [ -z "${stray_root}" ] && [ -z "${stray_junk}" ] && [ ! -e "${ROOT_DIR}/.agent-tmp" ]; then
+  echo "  [OK]   Repo Layout Hygiene: 0 misplaced root files, 0 stray scratch/backup files"
+  ok=$((ok + 1))
+else
+  echo "  [FAIL] Repo Layout Hygiene: stray files detected: ${stray_root} ${stray_junk}" >&2
+  fail=$((fail + 1))
 fi
 
 echo "--- Device & Cache Hygiene ---"

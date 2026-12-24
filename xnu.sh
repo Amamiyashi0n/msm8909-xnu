@@ -57,7 +57,7 @@ Preflight & Status:
 
 Build Pipeline (see scripts/README.md for repetitive recipes):
   build                           Full build: userland -> mockfs -> kernel -> boot image
-  build --userland-only           Build userland + 0-blx checks + 77-page mockfs sync only
+  build --userland-only           Build userland + 0-blx checks + 89-page mockfs sync only
   build --kernel-only             Build XNU-10063 kernel (0 mod 8 enforced) only
   build --pack-only               Build loader.bin & package artifacts/latest/xnu-boot.img only
 
