@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `scripts/lib/common.sh` | 公共路径、工具链加载、`STAGE_DIR` 自动销毁、`0-blx` 检查与缓存清扫 | （供各脚本 `source`） |
 | `scripts/preflight.sh` | 环境与仓库健康自检（工具链、fastboot、参考镜像、`/tmp` 泄漏、全子仓库 Git 状态） | `./xnu.sh doctor` / `make doctor` |
-| `scripts/build-userland.sh` | 编译 `dyld`、`libSystem.B.dylib`、dylib、89 个 PIE 应用、静态 `launchd`/`sysinfo`，逐个校验 `0-blx` 并同步 335 页 `mockfs` 至 `bsd_init.c` | `./xnu.sh build --userland-only` / `make userland` |
+| `scripts/build-userland.sh` | 编译 `dyld`、`libSystem.B.dylib`、`frameworks/` dylib、`ios/tests/` 下 6 个域共 89 个 PIE 应用、静态 `launchd`/`sysinfo`，逐个校验 `0-blx` 并同步 335 页 `mockfs` 至 `bsd_init.c` | `./xnu.sh build --userland-only` / `make ios` |
 | `scripts/build-kernel.sh` | 编译 `XNU-10063`（`RELEASE_ARM_MSM8909`），自动校验并修正内核体积 `0 mod 8` 对齐 | `./xnu.sh build --kernel-only` / `make kernel` |
 | `scripts/pack-image.sh` | 编译 ARMv7 `loader.bin` 并打包 `artifacts/latest/xnu-boot.img` 与 `.sha256` | `./xnu.sh build --pack-only` / `make pack` |
 | `scripts/device-boot.sh` | 非持久化 `fastboot boot` 并自动轮询等待真机回退至 `lk2nd fastboot` | `./xnu.sh boot [img]` / `make boot` |
@@ -29,17 +29,17 @@ make doctor
 ```
 检查工具链、参考 `boot.bin`、在线 `fastboot` 设备、`/tmp` 泄漏计数及全部嵌套仓库 Git 状态。
 
-### 场景 B：只改了用户态代码（`userland/`）
+### 场景 B：只改了 iOS / 用户态代码（`ios/`）
 1. 只验证编译、`0-blx` 与 `mockfs` 同步（不编内核、不打包）：
    ```bash
-   make userland
+   make ios   # 等价：make userland
    ```
 2. 编译并生成可启动镜像（`embed_multibin.py` 仅在 335 页字节变化时更新 `bsd_init.c`，内核仅增量重编必要目标）：
    ```bash
    make build
    ```
 
-### 场景 C：只改了 XNU 内核源码（`xnu10063-port/xnu-10063/`）
+### 场景 C：只改了 XNU 内核源码（`kernel/xnu-10063-port/xnu-10063/`）
 ```bash
 make kernel && make pack
 # 或直接跑全链路（用户态若无字节变化不会触发 bsd_init.c 重写）：

@@ -1,6 +1,6 @@
 # 原厂 aboot.bin Fastboot 命令修复与实现记录
 
-> **永久最高工程纪律（所有当前与后续里程碑必须严格遵守）**：① **尽量不要我进行手动重启操作**（全程仅允许非持久化 `fastboot boot`，保持看门狗与 `900e` 软件秒级自愈，零手动物理按键重启）；② **注意进行仓库文件的管理，不要东西乱放**（所有脚本、用户态源码、镜像与救援归档严格归口于 `scripts/`、`userland/`、`artifacts/{latest,milestones,rescue}/` 与 `.agent/`，零散落杂物）。
+> **永久最高工程纪律（所有当前与后续里程碑必须严格遵守）**：① **尽量不要我进行手动重启操作**（全程仅允许非持久化 `fastboot boot`，保持看门狗与 `900e` 软件秒级自愈，零手动物理按键重启）；② **注意进行仓库文件的管理，不要东西乱放**（所有脚本、用户态源码、内核/引导器、参考子仓、镜像与救援归档严格归口于 `scripts/`、`ios/`、`kernel/`、`boot/`、`refs/`、`artifacts/{latest,milestones,rescue}/` 与 `.agent/`，零散落杂物）。
 
 ## 1. 问题背景
 原厂 Ctyon A3+ `aboot.bin`（1 MB ELF32 ARM32 PIC，入口 `0x8f600000`）在 `aboot_fastboot_register_commands`（`0x8f61fa80`）中仅注册了 `getvar:`（`0x8f620d34`）和 `download:`（`0x8f620d48`），裁剪掉了 `boot`、`flash:`、`erase:`、`reboot`、`reboot-bootloader`、`continue`、`oem device-info`、`oem reboot-edl`。

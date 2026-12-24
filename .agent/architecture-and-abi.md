@@ -10,7 +10,7 @@
 5. **位置无关 `/usr/lib/dyld` 零重定位启动（`rebase_size == 0`）**：`/usr/lib/dyld`（`MH_DYLINKER`，`-seg1addr 0x00100000`）内部禁止包含编译期静态绝对指针初值（含 `__DATA,__all_image_info` 初始全零），保证内核附加任意 `dyld_aslr_page_offset` 时从第 0 条指令起直接位置无关运行。
 6. **`mockfs` `/tmp` 文件权限约定**：写入 `/tmp/*.dylib` 必须使用 `0644`（非 `0755`），因为 `mockfs` 针对 `0755` 可执行文件在 `close()` 时会重置 `live_vp` 以刷新 `execve` UBC 页面；而动态共享库保持 `0644` 可避免多进程并发加载时重置已映射的 vnode；同时 `mockfs_remove` 会在 `unlink` 时立即释放底层内存缓冲，故跨进程传递 `IKOT_FILEPORT` 时须待子进程读取完毕后再 `unlink`。
 
-## 2. 内核源码树核心修改地图（`xnu10063-port/xnu-10063`）
+## 2. 内核源码树核心修改地图（`kernel/xnu-10063-port/xnu-10063`）
 | 子系统目录 | 关键修改源码文件 | 核心职责与移植增强内容 |
 |---|---|---|
 | **ARMv7 底层与多核启动** | `osfmk/arm/{start.s, locore.s, cswitch.s, arm_init.c, arm_vm_init.c, pmap.c, caches.c, cpu.c, locks_arm.c}` | Cortex-A7 四核 SMP 唤醒、L1/L2 与 PoU `I-Cache` 维护、TTBR0/TTBR1 页表与 `pmap` 驻留统计、四核原子排他锁（`ldrex`/`strex`）、上下文切换与全四核 `CNTKCTL`（`PL0PCTEN | PL0VCTEN = 0x3`）用户态 64 位物理计数器直读使能 |

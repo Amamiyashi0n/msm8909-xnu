@@ -6,22 +6,22 @@
 - `progress.md`：按里程碑记录的实机验证证据、硬件读回计数器与关键排障演进全集（覆盖早中期基础带起到最新 `#510` 里程碑）。
 - `aboot-fastboot-restore.md` 及 `aboot-restore/`：原厂 `aboot.bin` ELF32 Fastboot 命令注入详情、源码链接脚本与 `05c6:900e` Sahara 一键软复位脚本（`sahara_reset_900e.py`）。
 - `history-bringup/`：早中期底层启动排障历史记录归档（原顶层 `agent/` 与零散调测记录）。
-- **项目顶层统一工程目录**：`./xnu.sh` & `Makefile`（统一分发入口）、`scripts/`（模块化构建、预检、非持久化引导、回读校验、900e 软复位与产物治理子脚本集，详见 `scripts/README.md`）、`userland/`（规范化用户态源码树 `dyld/`、`libSystem/`、`dylibs/`、`apps/`、`init/`、`tools/`）以及 `artifacts/{latest,milestones,rescue}/`（统一镜像与救援文件归档）。
+- **项目顶层统一工程目录**：`./xnu.sh` & `Makefile`（统一分发入口）、`scripts/`（模块化构建、预检、非持久化引导、回读校验、900e 软复位与产物治理子脚本集，详见 `scripts/README.md`）、`ios/`（iOS/Darwin 用户态源码树 `dyld/`、`libSystem/`、`frameworks/`、`init/`、`tests/{runtime,security,net,ipc_vm,skywalk,drivers}/`、`tools/`）、`kernel/xnu-10063-port/`、`boot/unixnu-loader/`、`refs/`（全部参考/上游嵌套子仓）以及 `artifacts/{latest,milestones,rescue}/`（统一镜像与救援文件归档）。
 
 ## 1. 目标设备与开发主机环境
-- **物理真机**：Ctyon A3+（序列号 `dacbce4`），Qualcomm MSM8909（4x Cortex-A7 ARMv7-A SMP），1 GB 物理 DRAM（`0x80000000..0xbfffffff`），ST7789 `240x320 RGB565` SPI 屏幕，`secure: no`。
+- **物理真机**：Ctyon A3+（序列号 `dacbce4`），Qualcomm **Snapdragon 210 / MSM8909**（用户确认零售型号 210；4x Cortex-A7 r0p5，`MIDR=0x410fc075`，ARMv7-A SMP，配套 PM8909），1 GB 物理 DRAM（`0x80000000..0xbfffffff`），ST7789 `240x320 RGB565` SPI 屏幕，`secure: no`。
 - **开发主机**：`192.168.30.120`（用户 `amamiya`，具备免密 `sudo`）。
 - **核心工具与代码仓库路径**：
   - 工具链环境脚本：`. /home/amamiya/Dev-ws/tools/toolchain-armv7k/xnu-env.sh`
   - `fastboot` / `adb`：`/home/amamiya/Dev-ws/tools/platform-tools/`
-  - EDL 9008 工具：`/home/amamiya/Dev-ws/tools/edl-venv/bin/python3 /home/amamiya/Dev-ws/repos/msm-xnu/msm8909-nura/edl/edl.py`
+  - EDL 9008 工具：`/home/amamiya/Dev-ws/tools/edl-venv/bin/python3 /home/amamiya/Dev-ws/repos/msm-xnu/refs/msm8909-nura/edl/edl.py`
   - Firehose Loader：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/firehose-msm8909.bin`
   - 原厂全量分区备份：`/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/`（含未修改 `aboot.bin`、`boot.bin` 等）
-  - XNU-10063 内核源码树：`/home/amamiya/Dev-ws/repos/msm-xnu/xnu10063-port/xnu-10063`
-  - 引导加载器与打包仓库：`/home/amamiya/Dev-ws/repos/msm-xnu/UniXNU-ctyon-a3plus`
+  - XNU-10063 内核源码树：`/home/amamiya/Dev-ws/repos/msm-xnu/kernel/xnu-10063-port/xnu-10063`
+  - 引导加载器与打包仓库：`/home/amamiya/Dev-ws/repos/msm-xnu/boot/unixnu-loader`
 
 ## 2. 安全红线、永久零手动重启纪律与仓库文件规范化管理
-- **仓库文件规范化治理铁律（不要东西乱放）**：顶层仅保留 `xnu.sh`、`Makefile`、`README.md`、`.gitignore` 与标准子目录；构建与运维脚本严格归口 `scripts/`，用户态代码严格归口 `userland/{dyld,libSystem,dylibs,apps,init,tools}/`，镜像与转储产物严格归口 `artifacts/{latest,milestones,rescue}/`，交接文档严格归口 `.agent/`；严禁在任意目录散落 `*.bak`、`*.orig`、`*.tmp`、`.agent-tmp`、裸 `.o`/`.macho`/`.img` 或零散测试脚本（由 `./xnu.sh doctor` 自动巡检拦截）。
+- **仓库文件规范化治理铁律（不要东西乱放）**：顶层仅保留 `xnu.sh`、`Makefile`、`README.md`、`.gitignore` 与标准子目录（`.agent/`、`scripts/`、`ios/`、`kernel/`、`boot/`、`artifacts/`、`refs/`）；构建与运维脚本严格归口 `scripts/`，iOS/Darwin 用户态代码严格归口 `ios/{dyld,libSystem,frameworks,init,tests,tools}/`，镜像与转储产物严格归口 `artifacts/{latest,milestones,rescue}/`，参考/上游子仓严格归口 `refs/`，交接文档严格归口 `.agent/`；严禁在任意目录散落 `*.bak`、`*.orig`、`*.tmp`、`.agent-tmp`、裸 `.o`/`.macho`/`.img` 或零散测试脚本（由 `./xnu.sh doctor` 自动巡检拦截）。
 - **永久最高工程纪律（尽量不要我进行手动重启操作）**：所有阶段与后续里程碑严守零手动物理重启原则——保持硬件看门狗激活、内核退出经 `PEHaltRestartInternal` 自动回退 `lk2nd` `fastboot`（早期精简套件约 25–30 秒，`#519` 全量 89 套件实测约 170 秒）、主机侧单步 USB 软复位自愈，严禁引发需人工长按电源键的挂死状态。
 - **非持久化内存引导铁律**：全程仅使用 `fastboot -s dacbcea/dacbce4 boot artifacts/latest/xnu-boot.img` 在 RAM 中非持久化验证；未经用户明确指示，严禁执行 `fastboot flash` 或 `fastboot erase`，硬件外设（eMMC/TLMM/PMIC）保持严格只读（`/dev/fb0` 屏幕帧缓冲带绘制已实机验证安全）。
 - **电源欠压（UVLO）注意事项**：`lk2nd` 停靠界面背光常亮且无完整充电管理，长时闲置（>70 分钟）会耗尽电池触发 PM8909 欠压关机并进入 `05c6:f006` 预充状态，补电后会自动恢复引导至 `fastboot`。
