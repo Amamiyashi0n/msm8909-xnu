@@ -1,5 +1,7 @@
 # 原厂 aboot.bin Fastboot 命令修复与实现记录
 
+> **永久最高工程纪律（所有当前与后续里程碑必须严格遵守）**：① **尽量不要我进行手动重启操作**（全程仅允许非持久化 `fastboot boot`，保持看门狗与 `900e` 软件秒级自愈，零手动物理按键重启）；② **注意进行仓库文件的管理，不要东西乱放**（所有脚本、用户态源码、镜像与救援归档严格归口于 `scripts/`、`userland/`、`artifacts/{latest,milestones,rescue}/` 与 `.agent/`，零散落杂物）。
+
 ## 1. 问题背景
 原厂 Ctyon A3+ `aboot.bin`（1 MB ELF32 ARM32 PIC，入口 `0x8f600000`）在 `aboot_fastboot_register_commands`（`0x8f61fa80`）中仅注册了 `getvar:`（`0x8f620d34`）和 `download:`（`0x8f620d48`），裁剪掉了 `boot`、`flash:`、`erase:`、`reboot`、`reboot-bootloader`、`continue`、`oem device-info`、`oem reboot-edl`。
 
@@ -42,3 +44,9 @@
 
 ## 6. 永久免手动重启准则（尽量不要我进行手动重启操作）
 - 全程坚持 `fastboot boot` 内存非持久化验证、AP 看门狗 ~28s 自动回退 `lk2nd` fastboot 与 `.agent/aboot-restore/sahara_reset_900e.py` 远程软复位，严禁引发需人工长按电源键的挂死状态。
+
+## SBL1 `05c6:f006` PM8909 LBC `90 mA` / 60-Minute `TCHG_MAX` Power-Off Mechanism
+- Disassembly of `sbl1.bin` (`524,288 B`, DAL config `0x35dc4`, LBC reg table `0x35d24`) proved `boot_up_threshold = 3400 mV`, `usb_500_ilim = 500 mA`, `usb_100_ilim = 90 mA`, `TCHG_MAX = 0x1055` (~60 min).
+- In `pm_lbc_driver.c` (`charger_type == 1`), after `"===== enum success ====="` (`0x229b4`), `0x22cd8 -> 0x23bda` writes `ENUM_TIMER_STOP (0x134e) = 1` without raising PM8909 `USB_CHGPTH` out of its `90 mA` (`USB100`) reset default (~48 mA net charge). If `VBATT` has not crossed `3400 mV` within ~59 minutes, `TCHG_MAX` expires into State 11 `"shut down"` (`0x22c30 -> PS_HOLD=0`), powering the phone off while PM8909 hardware linear trickle/ATC charging continues with 0 mA CPU/LCD load until a `0V -> 5V` VBUS rising edge (`PON_USB_CHG`) wakes SBL1.
+- **Prevention (upholding `尽量不要我进行手动重启操作` & `不要东西乱放`)**: Never leave `dacbce4` idling in backlight-on `lk2nd fastboot` for tens of minutes between runs; complete cold-boot verification immediately upon entering `lk2nd`.
+- **Host USB Port Guard (`wHubCharacteristic = 0x000a`, `No power switching`)**: `usb5-port2` (`0000:05:00.4` Port 2) has hardwired 5V VBUS (`PPC=0`). Never write `1` to `usb5-port2/disable` or unbind `xhci_hcd` while `05c6:f006` is enumerated: cutting High-Speed SOFs for `>3 ms` triggers USB 2.0 Suspend (`<=2.5 mA` limit), causing SBL1 `pm_chg_app` to execute `PS_HOLD=0` shutdown (`Port 2: 0000.0100 power`). Leave `05c6:f006` undisturbed with active SOFs so it auto-transitions to `18d1:d00d` (`dacbce4` `lk2nd fastboot`) upon crossing `3400 mV` (as observed in `dmesg` `21:33:19 -> 21:33:23`).
