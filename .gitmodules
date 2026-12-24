@@ -1,0 +1,21 @@
+[submodule "refs/lk2nd"]
+	path = refs/lk2nd
+	url = https://github.com/msm8916-mainline/lk2nd.git
+[submodule "refs/msm8909-nura/edl"]
+	path = refs/msm8909-nura/edl
+	url = https://github.com/bkerler/edl.git
+[submodule "refs/msm8909-nura/linux-msm8909"]
+	path = refs/msm8909-nura/linux-msm8909
+	url = https://github.com/msm8916-mainline/linux.git
+[submodule "refs/msm8909-nura/pmaports"]
+	path = refs/msm8909-nura/pmaports
+	url = https://gitlab.nura.eco/postmarketOS/pmaports.git
+[submodule "refs/msm8909-nura/pmbootstrap"]
+	path = refs/msm8909-nura/pmbootstrap
+	url = https://gitlab.nura.eco/postmarketOS/pmbootstrap.git
+[submodule "refs/msm8916-xnu"]
+	path = refs/msm8916-xnu
+	url = https://github.com/UniXNU/UniXNU.git
+[submodule "refs/xnu-armv7-reference"]
+	path = refs/xnu-armv7-reference
+	url = https://github.com/apple-oss-distributions/xnu.git
