@@ -1,4 +1,4 @@
-.PHONY: help doctor status build userland kernel pack boot verify cycle cycle3 clean deep-clean rescue-900e
+.PHONY: help doctor status build ios userland kernel pack boot verify cycle cycle3 clean deep-clean rescue-900e
 
 help:
 	@./xnu.sh help
@@ -11,6 +11,9 @@ status:
 
 build:
 	@./xnu.sh build
+
+ios:
+	@./xnu.sh build --userland-only
 
 userland:
 	@./xnu.sh build --userland-only

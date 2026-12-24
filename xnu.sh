@@ -19,9 +19,9 @@ cmd_build() {
       "${SCRIPTS_DIR}/build-kernel.sh"
       "${SCRIPTS_DIR}/pack-image.sh"
       ;;
-    --userland-only|userland)
+    --userland-only|--ios-only|userland|ios)
       "${SCRIPTS_DIR}/build-userland.sh"
-      echo "Userland-only build & mockfs sync complete."
+      echo "iOS/userland build & mockfs sync complete."
       ;;
     --kernel-only|kernel)
       "${SCRIPTS_DIR}/build-kernel.sh"

@@ -26,7 +26,7 @@ check_path "Fastboot" "${FASTBOOT}"
 check_path "Stock Boot Ref" "${STOCK_BOOT_REF}"
 check_path "XNU Kernel Tree" "${XNU_SRC}"
 check_path "Loader Repo" "${UNIXNU_DIR}"
-check_path "Userland Tree" "${USERLAND_DIR}"
+check_path "Userland / iOS Tree" "${IOS_DIR}"
 check_path "900e Reset Tool" "${ROOT_DIR}/.agent/aboot-restore/sahara_reset_900e.py"
 
 if [ -f "${TOOLCHAIN_ENV}" ]; then
@@ -60,7 +60,7 @@ fi
 
 # Check 17: Repository Layout Hygiene Guard (no misplaced/stray files)
 stray_root="$(find "${ROOT_DIR}" -maxdepth 1 -type f ! -name "xnu.sh" ! -name "Makefile" ! -name "README.md" ! -name ".gitignore" 2>/dev/null || true)"
-stray_junk="$(find "${ROOT_DIR}/.agent" "${ROOT_DIR}/scripts" "${ROOT_DIR}/userland" "${ROOT_DIR}/artifacts" \( -name "*.bak" -o -name "*.orig" -o -name "*.tmp" -o -name "*.o" -o -name "*.macho" -o -name ".agent-tmp" \) 2>/dev/null || true)"
+stray_junk="$(find "${ROOT_DIR}/.agent" "${ROOT_DIR}/scripts" "${IOS_DIR}" "${ROOT_DIR}/artifacts" \( -name "*.bak" -o -name "*.orig" -o -name "*.tmp" -o -name "*.o" -o -name "*.macho" -o -name ".agent-tmp" \) 2>/dev/null || true)"
 if [ -z "${stray_root}" ] && [ -z "${stray_junk}" ] && [ ! -e "${ROOT_DIR}/.agent-tmp" ]; then
   echo "  [OK]   Repo Layout Hygiene: 0 misplaced root files, 0 stray scratch/backup files"
   ok=$((ok + 1))
@@ -80,7 +80,7 @@ echo "  XNU BUILD Cache  : $(du -sh "${XNU_SRC}/BUILD" 2>/dev/null | awk '{print
 
 echo "--- Git Worktree Hygiene ---"
 dirty=0
-for g in $(find "${ROOT_DIR}" -maxdepth 3 -name ".git" | sort); do
+for g in $(find "${ROOT_DIR}" -maxdepth 4 -name ".git" | sort); do
   d="$(dirname "${g}")"
   st="$(git -C "${d}" status --porcelain 2>/dev/null || true)"
   if [ -n "${st}" ]; then

@@ -12,10 +12,10 @@ FASTBOOT="${FASTBOOT:-/home/amamiya/Dev-ws/tools/platform-tools/fastboot}"
 DEVICE_SERIAL="${DEVICE_SERIAL:-dacbce4}"
 STOCK_BOOT_REF="${STOCK_BOOT_REF:-/home/amamiya/Dev-ws/backups/ctyon-a3plus/2026-11-05-9008/raw/boot.bin}"
 
-XNU_SRC="${ROOT_DIR}/xnu10063-port/xnu-10063"
+XNU_SRC="${ROOT_DIR}/kernel/xnu-10063-port/xnu-10063"
 XNU_KBIN="${XNU_SRC}/BUILD/obj/RELEASE_ARM_MSM8909/mach.release.msm8909"
-UNIXNU_DIR="${ROOT_DIR}/UniXNU-ctyon-a3plus"
-USERLAND_DIR="${ROOT_DIR}/userland"
+UNIXNU_DIR="${ROOT_DIR}/boot/unixnu-loader"
+IOS_DIR="${ROOT_DIR}/ios"
 ARTIFACTS_DIR="${ROOT_DIR}/artifacts"
 LATEST_IMG="${ARTIFACTS_DIR}/latest/xnu-boot.img"
 MILESTONE_DIR="${ARTIFACTS_DIR}/milestones"
@@ -53,7 +53,7 @@ load_toolchain() {
 
 sweep_stray_caches() {
   find /tmp -maxdepth 1 -name "msm-xnu-stage.*" -mmin +30 -exec rm -rf {} + 2>/dev/null || true
-  find "${ROOT_DIR}/userland" "${ROOT_DIR}/scripts" "${UNIXNU_DIR}/scripts" "${ROOT_DIR}/.agent" \
+  find "${IOS_DIR}" "${ROOT_DIR}/scripts" "${UNIXNU_DIR}/scripts" "${ROOT_DIR}/.agent" \
     -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
 }
 

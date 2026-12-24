@@ -11,7 +11,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 FB = os.environ.get('FASTBOOT', '/home/amamiya/Dev-ws/tools/platform-tools/fastboot')
 KBIN = os.environ.get(
     'XNU_KERNEL_BIN',
-    os.path.join(ROOT, 'xnu10063-port/xnu-10063/BUILD/obj/RELEASE_ARM_MSM8909/mach.release.msm8909'),
+    os.path.join(ROOT, 'kernel/xnu-10063-port/xnu-10063/BUILD/obj/RELEASE_ARM_MSM8909/mach.release.msm8909'),
 )
 SERIAL = os.environ.get('DEVICE_SERIAL', 'dacbce4')
 tag = sys.argv[1] if len(sys.argv) > 1 else 'B448'

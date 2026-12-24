@@ -7,4 +7,4 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 
 tag="${1:-VERIFY}"
 FASTBOOT="${FASTBOOT}" DEVICE_SERIAL="${DEVICE_SERIAL}" XNU_KERNEL_BIN="${XNU_KBIN}" \
-  python3 -u "${USERLAND_DIR}/tools/verify_boot.py" "${tag}"
+  python3 -u "${IOS_DIR}/tools/verify_boot.py" "${tag}"
