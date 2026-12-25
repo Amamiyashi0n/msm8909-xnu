@@ -2181,3 +2181,15 @@
   - `xnu-boot-fast.img` (`5,312,512 B`, `sha256: 672598e4aeae81e817d51e5a4f5a3ca89212013bdc461c018c05b147147270e7`): `AUTO_RETURNED_FASTBOOT elapsed=15.6s`, `wpos=0xb1f9 total=0xb215 con_total=0x36b`, `PHASE3_FAST_FAST_VERIFIED_OK!`.
   - `xnu-boot.img` (`5,312,512 B`, `sha256: 74ce3287a6076c003a29c5e6fc4ac08e24f099774f9285d74be0fb81d30c4105`): `AUTO_RETURNED_FASTBOOT elapsed=172.2s`, `wpos=0x1182d total=0x3321ef con_total=0x2aea`, `PHASE3_FULL_VERIFIED_OK!`.
 - **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
+
+## Phase 3B — 3-Page ST7789 Dashboard (SoC / Darwin 24 `cmd 35` / VFS), `/dev/input0` Edge Switching & TCP6 `[::1]` Remote `/extra/msh` (2026-12-25)
+- **Scope**: Zero kernel changes and unchanged 335-page `mockfs`; `EXRD` `45,056 B` at `pa 0x82be0000` (`~3.08 MiB` free).
+- **Changes**:
+  1. `ios/extra/msh_abi.h`: added `sys5_cf`, `_Static_assert`-checked `memstat_prio_v2` (`128 B`) & `sockaddr_in6_32` (`28 B`), `m_memstat_list_v2()` (`SYS_memorystatus_control 440`, `cmd=35`), `m_attach_in6_lo0()` (`SIOCPROTOATTACH_IN6_32`), and KV token extractor.
+  2. `ios/extra/msh.c` (`17,208 B`, `0-blx`): added `ps`, `d24`, `ui [0|1|2]`, and `--tcp6 [port]` (`[::1]:12388`); `--smoke` executes 9 `AF_UNIX` commands (`EXIT:0x5a`) plus 3 `AF_INET6` TCP6 loopback commands (`EXIT:0x5b`, `CON:MSH_TCP6_SHELL_OK!`).
+  3. `ios/extra/springui.c` (`17,072 B`, `0-blx`): upgraded to 3 pages (Page 0 SoC HW, Page 1 Darwin 24 live `cmd 35` process list, Page 2 `/extra` `EXRD` + `/system` `ext4`/`build.prop` model); `--demo` renders & shadow-verifies `0 -> 1 -> 2 -> 0` (`CON:SPRINGUI_3PAGE_OK!`, `EXIT:0x78`), `--watch` cycles pages on `/dev/input0` GPIO edge changes.
+  4. `ios/tools/verify_boot.py`: added `CON:SPRINGUI_3PAGE_OK!` and `CON:MSH_TCP6_SHELL_OK!`.
+- **Build & Hardware Verification (`dacbce4`, `0` Manual Resets)**:
+  - `xnu-boot-fast.img` (`5,316,608 B`, `sha256: 93d158042c18f2af22860b39f75d5f12a7fca726668b4ea10c671dc2cb2dee38`): `elapsed=17.6s`, `con_total=0x3a7`, `PHASE3B_FAST_FAST_VERIFIED_OK!`.
+  - `xnu-boot.img` (`5,316,608 B`, `sha256: bca356ff0143935802f6182a75b25a4c53723803c3ac7475c81cf7dfc67d0892`): Run 1 (`elapsed=182.4s`) passed all Phase 3B markers but hit one pre-existing `#439` `6s` `mach_msg` registration timeout (`ios/init/sysinfo.c:5174`, `EXIT:0xb7`); Retry (`elapsed=175.3s`, `wpos=0x159 total=0x334be6 con_total=0x2b26`) passed `PHASE3B_FULL_RETRY_VERIFIED_OK!`.
+- **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.

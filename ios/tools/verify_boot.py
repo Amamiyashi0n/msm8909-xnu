@@ -134,8 +134,10 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
+    assert 'CON:SPRINGUI_3PAGE_OK!' in txt
     assert 'CON:SPRINGUI_FB0_OK!' in txt
     assert 'CON:MSH_IPC_SHELL_OK!' in txt
+    assert 'CON:MSH_TCP6_SHELL_OK!' in txt
     assert 'CON:EXRD_MSH_EXEC_OK!' in txt
     assert 'CON:MSM_FAST_BOOT_OK!' in txt
     print(f'{tag}_FAST_VERIFIED_OK!')
@@ -320,8 +322,10 @@ assert 'CON:MSM8909_COMPLETE128_CDEV8_SHM37_518_OK!' in txt
 assert 'CON:DTB325B8_PMIC8CLK_FP63_FB0519_SHM38_E2E_OK!' in txt
 assert 'CON:MSM8909_COMPLETE128_DTB325_PMIC8_SHM38_519_OK!' in txt
 assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
+assert 'CON:SPRINGUI_3PAGE_OK!' in txt
 assert 'CON:SPRINGUI_FB0_OK!' in txt
 assert 'CON:MSH_IPC_SHELL_OK!' in txt
+assert 'CON:MSH_TCP6_SHELL_OK!' in txt
 assert 'CON:EXRD_MSH_EXEC_OK!' in txt
 assert 'EXIT:00000010' in txt
 assert 'EXIT:00000011' in txt

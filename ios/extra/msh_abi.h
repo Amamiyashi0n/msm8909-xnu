@@ -3,11 +3,12 @@
 
 /*
  * Shared freestanding ARMv7k Darwin syscall, string, formatting, and verified
- * MSM8909 kernel ABI definitions for /extra interactive userspace (Phase 3).
+ * MSM8909 kernel ABI definitions for /extra interactive userspace (Phase 3B).
  *
  * Verified against kernel/xnu-10063-port/xnu-10063:
  *   - osfmk/arm/msm8909_drivers.h (MSM_IOC_FB0_USER_ROW, MSM_IOC_FB0_DRAW_TEXT)
  *   - osfmk/arm/msm8909_gic.c (msm8909_input_sample "KINP" 16-byte packet)
+ *   - bsd/sys/kern_memorystatus.h (MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 = 35, 128 B)
  *   - bsd/kern/kern_mib.c (hw.msm8909.* read-only sysctls)
  */
 
@@ -16,17 +17,28 @@ typedef int int32_t;
 typedef unsigned short uint16_t;
 typedef short int16_t;
 typedef unsigned char uint8_t;
+typedef unsigned long long uint64_t;
 typedef unsigned int size_t;
 
-#define MSH_SOCK_DEFAULT "/tmp/msh.sock"
+#define MSH_SOCK_DEFAULT   "/tmp/msh.sock"
+#define MSH_TCP6_PORT_DEF  12388u
 
 #define O_RDONLY 0x0000u
 #define O_RDWR   0x0002u
 #define O_CREAT  0x0200u
 #define O_TRUNC  0x0400u
 
-#define AF_UNIX     1
-#define SOCK_STREAM 1
+#define AF_UNIX      1
+#define AF_INET6     30
+#define SOCK_STREAM  1
+#define SOCK_DGRAM   2
+#define SOL_SOCKET   0xffffu
+#define SO_REUSEADDR 0x0004u
+
+#define SIOCPROTOATTACH_IN6_32 0xc078696eul
+
+#define SYS_memorystatus_control              440
+#define MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 35u
 
 #define MSM_FB0_ROW_MAGIC      0x57524246u /* "FBRW" */
 #define MSM_FB0_TEXT_MAGIC     0x58544246u /* "FBTX" */
@@ -61,14 +73,35 @@ struct msm_fb0_draw_text {
 	char     text[32];
 };
 
+struct memstat_prio_v2 {
+	int32_t  pid;
+	int32_t  priority;
+	uint64_t user_data;
+	int32_t  limit;
+	uint32_t state;
+	uint64_t priority_start_mtime;
+	uint8_t  reserved[96];
+};
+
 struct sockaddr_un32 {
 	uint8_t sun_len;
 	uint8_t sun_family;
 	char    sun_path[104];
 };
 
+struct sockaddr_in6_32 {
+	uint8_t  sin6_len;
+	uint8_t  sin6_family;
+	uint16_t sin6_port;
+	uint32_t sin6_flowinfo;
+	uint8_t  sin6_addr[16];
+	uint32_t sin6_scope_id;
+};
+
 _Static_assert(sizeof(struct msm_fb0_user_row) == 512, "msm_fb0_user_row layout");
 _Static_assert(sizeof(struct msm_fb0_draw_text) == 64, "msm_fb0_draw_text layout");
+_Static_assert(sizeof(struct memstat_prio_v2) == 128, "memstat_prio_v2 layout");
+_Static_assert(sizeof(struct sockaddr_in6_32) == 28, "sockaddr_in6_32 layout");
 
 static inline int32_t sys0(int32_t num) {
 	register int32_t r0 __asm__("r0") = 0;
@@ -144,6 +177,24 @@ static inline int32_t sys4(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, u
 	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r3), "r"(r12) : "memory", "cc");
 	return (int32_t)r0;
 }
+static inline int32_t sys5_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register uint32_t r4 __asm__("r4") = a4;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf), "+r"(r1)
+		: "r"(r2), "r"(r3), "r"(r4), "r"(r12)
+		: "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
 static inline int32_t sys6_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, int *out_err) {
 	register uint32_t r0 __asm__("r0") = a0;
 	register uint32_t r1 __asm__("r1") = a1;
@@ -216,6 +267,13 @@ static inline char *m_put_u32(char *p, char *end, uint32_t v) {
 	while (n > 0 && p < end) *p++ = tmp[--n];
 	return p;
 }
+static inline char *m_put_i32(char *p, char *end, int32_t v) {
+	if (v < 0) {
+		if (p < end) *p++ = '-';
+		return m_put_u32(p, end, (uint32_t)(0u - (uint32_t)v));
+	}
+	return m_put_u32(p, end, (uint32_t)v);
+}
 static inline char *m_put_hex32(char *p, char *end, uint32_t v) {
 	static const char hx[] = "0123456789ABCDEF";
 	for (int sh = 28; sh >= 0 && p < end; sh -= 4) {
@@ -229,6 +287,15 @@ static inline char *m_put_hex_tail(char *p, char *end, uint32_t v, int nibs) {
 		*p++ = hx[(v >> sh) & 0xfu];
 	}
 	return p;
+}
+static inline uint32_t m_parse_u32(const char *s, uint32_t fallback) {
+	if (!s || *s < '0' || *s > '9') return fallback;
+	uint32_t v = 0u;
+	while (*s >= '0' && *s <= '9') {
+		v = v * 10u + (uint32_t)(*s - '0');
+		s++;
+	}
+	return v;
 }
 static inline uint32_t m_fnv1a(const uint8_t *buf, uint32_t len) {
 	uint32_t h = 2166136261u;
@@ -283,6 +350,29 @@ static inline int m_sysctl_u32(const char *name, uint32_t *out) {
 	*out = val;
 	return 0;
 }
+static inline int m_memstat_list_v2(struct memstat_prio_v2 *out, uint32_t max_entries) {
+	int err = 0;
+	int need = sys5_cf(SYS_memorystatus_control, MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2, 0u, 0u, 0u, 0u, &err);
+	if (err != 0 || need < (int)sizeof(struct memstat_prio_v2)) return -1;
+	uint32_t cap_bytes = max_entries * (uint32_t)sizeof(struct memstat_prio_v2);
+	uint32_t req_bytes = ((uint32_t)need <= cap_bytes) ? (uint32_t)need : cap_bytes;
+	int got = sys5_cf(SYS_memorystatus_control, MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2, 0u, 0u, (uint32_t)out, req_bytes, &err);
+	if (err != 0 || got < (int)sizeof(struct memstat_prio_v2) || (got % (int)sizeof(struct memstat_prio_v2)) != 0) {
+		return -1;
+	}
+	return got / (int)sizeof(struct memstat_prio_v2);
+}
+static inline int m_attach_in6_lo0(void) {
+	int err = 0;
+	int fd = sys3_cf(97, AF_INET6, SOCK_DGRAM, 0u, &err);
+	if (fd < 0 || err != 0) return -1;
+	uint8_t ifra6[120];
+	m_zero(ifra6, sizeof(ifra6));
+	ifra6[0] = 'l'; ifra6[1] = 'o'; ifra6[2] = '0';
+	(void)sys3_cf(54, (uint32_t)fd, (uint32_t)SIOCPROTOATTACH_IN6_32, (uint32_t)ifra6, &err);
+	sys1(6, (uint32_t)fd);
+	return (err == 0 || err == 17 /* EEXIST */) ? 0 : -1;
+}
 static inline void m_fill_sun(struct sockaddr_un32 *sa, const char *path) {
 	m_zero(sa, sizeof(*sa));
 	size_t n = m_strlen(path);
@@ -291,6 +381,34 @@ static inline void m_fill_sun(struct sockaddr_un32 *sa, const char *path) {
 	m_copy(sa->sun_path, path, n);
 	sa->sun_path[n] = '\0';
 	sa->sun_len = (uint8_t)(2u + n + 1u);
+}
+static inline void m_fill_sin6_loopback(struct sockaddr_in6_32 *sa, uint16_t port) {
+	m_zero(sa, sizeof(*sa));
+	sa->sin6_len = (uint8_t)sizeof(*sa);
+	sa->sin6_family = AF_INET6;
+	sa->sin6_port = (uint16_t)(((port & 0xffu) << 8) | ((port >> 8) & 0xffu));
+	sa->sin6_addr[15] = 1u; /* ::1 */
+}
+static inline int m_extract_kv_token(const char *hay, const char *key, char *out, uint32_t cap) {
+	uint32_t hlen = (uint32_t)m_strlen(hay);
+	uint32_t klen = (uint32_t)m_strlen(key);
+	if (klen == 0u || klen >= hlen || cap < 2u) return -1;
+	for (uint32_t i = 0u; i + klen < hlen; i++) {
+		int match = 1;
+		for (uint32_t j = 0u; j < klen; j++) {
+			if (hay[i + j] != key[j]) { match = 0; break; }
+		}
+		if (match) {
+			uint32_t pos = i + klen;
+			uint32_t w = 0u;
+			while (pos < hlen && hay[pos] != ' ' && hay[pos] != '\n' && hay[pos] != '\r' && w + 1u < cap) {
+				out[w++] = hay[pos++];
+			}
+			out[w] = '\0';
+			return (w > 0u) ? 0 : -1;
+		}
+	}
+	return -1;
 }
 
 #endif /* MSH_ABI_H */
