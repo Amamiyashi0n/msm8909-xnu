@@ -2210,3 +2210,22 @@
   - `M521_RUN2`: `elapsed=176.5s`, `wpos=0x1ad6 total=0x3365b8 con_total=0x2b4c` -> `M521_RUN2_VERIFIED_OK!`.
   - `M521_RUN3`: `elapsed=182.5s`, `wpos=0x10fb total=0x335b47 con_total=0x2b4c` -> `M521_RUN3_VERIFIED_OK!`.
 - **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.
+
+## #522 ★★★ MILESTONE COMPLETED — 32 位强行兼容 iOS 18 / Darwin 24：`exec_arm64_compat_imgact`、`/extra/arm64run`（AArch64 解释器）、真实 `arm64-apple-ios18.0` `/extra/ios18_hello64`、`kern.osproductversion="18.0"` 与实时 `ZPRINT (32..34)` (2026-12-27)
+
+- **Verified & Archived Image**: `artifacts/milestones/xnu-boot-522-verified.img` (`5,361,664 B`, `sha256: 4cb9ed08cce0a606420d72c1ec9ca245190a0b0be67c82edecbae8a1c2feb72f`), fast image `artifacts/latest/xnu-boot-fast.img` (`5,361,664 B`, `sha256: fdedc3c654e8e748bb6631caa1d8f513e9892aab1851975c13d55f4b5a8986d6`), `mach.release.msm8909` (`8,280,816 B`, `MOD8=0`), `launchd` `26,980 / 32,768 B`, `sysinfo` `1,188,252 / 1,212,416 B`, `EXRD` `86,016 B` at `pa 0x82be1000` (`/extra/msh` `21,364 B`, `/extra/springui` `17,080 B`, `/extra/arm64run` `25,560 B` all `0-blx`; `/extra/ios18_hello64` `4,344 B` genuine `arm64-apple-ios18.0` `MH_MAGIC_64` + `LC_BUILD_VERSION ios 18.0.0`).
+- **Changes**:
+  1. `bsd/kern/kern_exec.c`: added `exec_arm64_compat_imgact()` in `execsw[]` (and yielded `MH_MAGIC_64 && CPU_TYPE_ARM64 && MH_EXECUTE` before `exec_mach_imgact()` sets `ip_origcputype`), transparently forwarding 64-bit ARM64 `execve()`/`posix_spawn()` calls through `/extra/arm64run <path> [args...]` via `IMGPF_INTERPRET` / `return -3`.
+  2. `bsd/kern/kern_sysctl.c`: initialized `osproductversion[48]` and `iossupportversion_string[48]` to `"18.0"` while keeping `RC_DARWIN_KERNEL_VERSION=23.5.0` intact for `#424`/`#466`.
+  3. `osfmk/kern/zalloc.c` + `bsd/sys/kern_memorystatus.h` + `bsd/kern/kern_memorystatus.c`: implemented live `zone_array`-backed `MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_{NAMES=32, INFO=33, MEMINFO=34}` (`64 B` name, `48 B` info, `96 B` meminfo; renamed local `total -> zcount` to clear `-Wshadow`).
+  4. `ios/extra/{arm64run_vm.h,arm64run.c}`: wrote freestanding alignment-safe `0-blx` AArch64 interpreter & Mach-O-64 loader (`MH_MAGIC_64`, `LC_SEGMENT_64`, `LC_BUILD_VERSION`, `LC_MAIN`, `LC_UNIXTHREAD`, exact `DecodeBitMasks`, integer/branch/mem/exclusive/sysreg, `50M`-step guard, 5 compiler-rt 64-bit helpers, Darwin 64->32 `svc #0x80` syscall bridge).
+  5. `ios/extra/ios18_hello64.c` + `ios/tools/stamp_lc_build_version.py`: genuine `clang -target arm64-apple-ios18.0` binary stamped with `LC_BUILD_VERSION(IOS=2, minos=18.0, sdk=18.0)`, verified by `otool -hv -l`; runs 64-bit FNV-1a, `CNTVCT_EL0`, `kern.osproductversion`, `cmd 35`/`37`/`34`, `557 (-ESRCH)`, guest `mmap`, and exits `0x18`.
+  6. `scripts/pack-image.sh`, `ios/init/launchd.c`, `ios/extra/{msh_abi.h,msh.c}`, `ios/tools/verify_boot.py`: built both new `/extra` binaries, added `zprint`/`run64` to `msh` (plus `sys4_cf`), exercised direct `execve("/extra/ios18_hello64")` in PID 1 + IPC `run64` in `msh`, and asserted `D24_ZPRINT_CMD32_34_OK!`, `IOS18_PRODUCTVER_OK!`, `ARM64_IOS18_EXEC_OK!`, `ARM64_IOS18_SYSCALLS_OK!`, `ARM64_IOS18_KERNEL_EXEC_OK!`.
+- **Isolated Check & 3/3 Hardware Cold-Boot Verification (`dacbce4`, `0` Manual Resets)**:
+  - Host test (`arm64run_vm.h` on real `ios18_hello64`): `731` AArch64 instructions, `14` syscalls, `rc=0x18`, `fault=0`, `ARM64RUN_HOST_TEST_OK!`.
+  - `M522_FAST`: `elapsed=17.5s`, `wpos=0xe862 total=0xe870 con_total=0x4c3` -> `M522_FAST_FAST_VERIFIED_OK!` (both `EXIT:00000018` runs green).
+  - `M522_RUN1`: `elapsed=177.5s`, `wpos=0x1b0f total=0x3365bc con_total=0x2c42` -> `M522_RUN1_VERIFIED_OK!`.
+  - `M522_RUN2`: `elapsed=174.4s`, `wpos=0x19cc total=0x33636a con_total=0x2c42` -> `M522_RUN2_VERIFIED_OK!`.
+  - `M522_RUN3`: `elapsed=173.4s`, `wpos=0x1abe total=0x3363ee con_total=0x2c42` -> `M522_RUN3_VERIFIED_OK!`.
+- **Honest Boundaries**: Covers self-contained integer AArch64 Mach-O-64 executables and core Darwin BSD syscalls; no FP/NEON, `dyld shared cache`, PAC/`arm64e`, UIKit, or Metal; `ZPRINT` uses live `zone_array` layouts (upstream `jzs_*` returned HTTP 503); `syscalls 67/68/535` remain unchanged.
+- **Standing Iron Rules Preserved Verbatim**: `尽量不要我进行手动重启操作` & `不要东西乱放`.

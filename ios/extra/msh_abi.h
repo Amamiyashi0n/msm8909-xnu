@@ -38,10 +38,21 @@ typedef unsigned int size_t;
 #define SIOCPROTOATTACH_IN6_32 0xc078696eul
 
 #define SYS_memorystatus_control              440
-#define MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 35u
-#define MEMORYSTATUS_CMD_GET_KILL_COUNTS      37u
-#define MEMORYSTATUS_GET_KILL_COUNTS_CLEAR    0x1u
-#define JETSAM_REASON_MEMORYSTATUS_MAX        17u
+#define MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_NAMES   32u
+#define MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_INFO    33u
+#define MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_MEMINFO 34u
+#define MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2      35u
+#define MEMORYSTATUS_CMD_GET_KILL_COUNTS           37u
+#define MEMORYSTATUS_GET_KILL_COUNTS_CLEAR         0x1u
+#define JETSAM_REASON_MEMORYSTATUS_MAX             17u
+
+struct jetsam_zprint_meminfo {
+	uint64_t wired_bytes;
+	uint64_t capacity_bytes;
+	uint64_t zone_count;
+	uint64_t largest_bytes;
+	char     largest_name[64];
+};
 
 #define MSM_INPUT_LIVE_MAGIC   0x4c504e49u /* "INPL" */
 #define MSM_IOC_INPUT_LIVE     0x40304d72ul
@@ -124,6 +135,7 @@ _Static_assert(sizeof(struct msm_fb0_draw_text) == 64, "msm_fb0_draw_text layout
 _Static_assert(sizeof(struct memstat_prio_v2) == 128, "memstat_prio_v2 layout");
 _Static_assert(sizeof(struct msm_input_live_sample) == 48, "msm_input_live_sample layout");
 _Static_assert(sizeof(struct sockaddr_in6_32) == 28, "sockaddr_in6_32 layout");
+_Static_assert(sizeof(struct jetsam_zprint_meminfo) == 96, "jetsam_zprint_meminfo layout");
 
 static inline int32_t sys0(int32_t num) {
 	register int32_t r0 __asm__("r0") = 0;
@@ -198,6 +210,23 @@ static inline int32_t sys4(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, u
 	register int32_t r12 __asm__("r12") = num;
 	__asm__ volatile("svc #0x80" : "+r"(r0), "+r"(r1) : "r"(r2), "r"(r3), "r"(r12) : "memory", "cc");
 	return (int32_t)r0;
+}
+static inline int32_t sys4_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf), "+r"(r1)
+		: "r"(r2), "r"(r3), "r"(r12)
+		: "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
 }
 static inline int32_t sys5_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, int *out_err) {
 	register uint32_t r0 __asm__("r0") = a0;
@@ -389,6 +418,13 @@ static inline int m_memstat_kill_counts(int32_t priority, uint32_t out18[18], ui
 	int rc = sys5_cf(SYS_memorystatus_control, MEMORYSTATUS_CMD_GET_KILL_COUNTS,
 	    (uint32_t)priority, flags, (uint32_t)out18, 18u * 4u, &err);
 	return (rc == 0 && err == 0) ? 0 : -1;
+}
+static inline int m_memstat_zprint_meminfo(struct jetsam_zprint_meminfo *out) {
+	int err = 0;
+	m_zero(out, sizeof(*out));
+	int rc = sys5_cf(SYS_memorystatus_control, MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_MEMINFO,
+	    0u, 0u, (uint32_t)out, (uint32_t)sizeof(*out), &err);
+	return (rc == (int)sizeof(*out) && err == 0) ? 0 : -1;
 }
 static inline int m_input_live_sample(int ifd, struct msm_input_live_sample *out) {
 	int err = 0;

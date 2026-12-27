@@ -35,7 +35,7 @@ EXTRA_CFLAGS=(
   -mno-implicit-float -Xclang -target-feature -Xclang -neon
   -I"${IOS_DIR}/extra"
 )
-for app in msh springui; do
+for app in msh springui arm64run; do
   clang "${EXTRA_CFLAGS[@]}" -c "${IOS_DIR}/extra/${app}.c" -o "${STAGE_DIR}/${app}.o"
   ld -arch armv7k -platform_version ios 10.0 10.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
     -o "${EXTRA_STAGE}/${app}" "${STAGE_DIR}/${app}.o" 2>/dev/null
@@ -43,6 +43,14 @@ for app in msh springui; do
   check_no_blx "${app}" "${EXTRA_STAGE}/${app}"
   echo "  /extra/${app}: $(wc -c < "${EXTRA_STAGE}/${app}") bytes (0-blx)"
 done
+# Genuine 64-bit ARM64 iOS 18.0 executable (MH_MAGIC_64 + CPU_TYPE_ARM64 + LC_BUILD_VERSION iOS 18.0)
+clang -target arm64-apple-ios18.0 -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_hello64.c" -o "${STAGE_DIR}/ios18_hello64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
+  -o "${EXTRA_STAGE}/ios18_hello64" "${STAGE_DIR}/ios18_hello64.o" 2>/dev/null
+python3 "${IOS_DIR}/tools/stamp_lc_build_version.py" "${EXTRA_STAGE}/ios18_hello64"
+chmod 0755 "${EXTRA_STAGE}/ios18_hello64"
+echo "  /extra/ios18_hello64: $(wc -c < "${EXTRA_STAGE}/ios18_hello64") bytes (arm64 MH_MAGIC_64 iOS 18.0)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

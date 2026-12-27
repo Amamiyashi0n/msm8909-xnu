@@ -1108,3 +1108,10 @@
   - Verified on `dacbce4` (`0` manual resets): `M521_FAST` (`16.6s`) and `M521_RUN1..3` (`181.5s`/`176.5s`/`182.5s`, `con_total=0x2b4c`), archived as `xnu-boot-521-verified.img` (`ebbd2530...`).
   - Honest constraints: `clang 24.0.0git` caps 32-bit `armv7k` at `ios 10.0`; `pie_suites_total = 90u` is retained for historical `#480..#519` suite assertions (`71u..90u`).
   - Permanently upholds `尽量不要我进行手动重启操作` and `不要东西乱放`.
+
+- **Milestone `#522` (32-on-64 Forced iOS 18 / Darwin 24 Compatibility Layer, `exec_arm64_compat_imgact`, `/extra/arm64run`, Real `arm64-apple-ios18.0` Guest & Live `ZPRINT 32..34`, 2026-12-27)**:
+  - `bsd/kern/kern_exec.c`: `exec_mach_imgact()` yields `MH_MAGIC_64 && CPU_TYPE_ARM64 && MH_EXECUTE` (before writing `ip_origcputype`) to `exec_arm64_compat_imgact()`, which redirects `execve()`/`posix_spawn()` to `/extra/arm64run <path> [args...]` via `IMGPF_INTERPRET` / `return -3`.
+  - `bsd/kern/kern_sysctl.c`: `osproductversion[48]` and `iossupportversion_string[48]` default to `"18.0"` (keeping `RC_DARWIN_KERNEL_VERSION=23.5.0` intact for `#424`/`#466`).
+  - `osfmk/kern/zalloc.c` + `bsd/sys/kern_memorystatus.h` + `bsd/kern/kern_memorystatus.c`: live `zone_array`-backed `MEMORYSTATUS_CMD_GET_JETSAM_ZPRINT_{NAMES=32 (64 B), INFO=33 (48 B), MEMINFO=34 (96 B)}` (`msm_zprint_get_count/fill_names/fill_info`, `get_zone_map_size`, `get_largest_zone_info`).
+  - `ios/extra/{arm64run_vm.h,arm64run.c}` (`25,560 B`, `0-blx`) + `ios/extra/ios18_hello64.c` (`4,344 B`, `clang -target arm64-apple-ios18.0` + `ios/tools/stamp_lc_build_version.py` `LC_BUILD_VERSION(IOS=2, minos=18.0, sdk=18.0)`): translates Darwin 64-bit `svc #0x80` (`x16`/`x0..x7`/`NZCV.C`) to 32-bit XNU BSD syscalls, verified `731` instructions / `14` syscalls on host and `3/3` cold boots on `dacbce4` (`M522_FAST` `17.5s`, `M522_RUN1..3` `177.5s`/`174.4s`/`173.4s`, `con_total=0x2c42`, archived `xnu-boot-522-verified.img` `4cb9ed08...`, both `EXIT:0x18`).
+  - Permanently upholds `尽量不要我进行手动重启操作` and `不要东西乱放`.

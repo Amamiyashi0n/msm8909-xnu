@@ -231,6 +231,39 @@ __attribute__((naked)) static void c_smp_tramp(void) {
 
 
 static void run_extra_msh_smoke(void) {
+	/* Verify Darwin 24 / iOS 18 live ZPRINT (cmd 32..34) before running /extra shell */
+	{
+		struct { uint64_t wired, cap, cnt, largest; char name[64]; } zmi;
+		for (uint32_t i = 0u; i < sizeof(zmi); i++) ((uint8_t *)&zmi)[i] = 0u;
+		int r34 = sys5(440, 34u, 0u, 0u, (uint32_t)&zmi, sizeof(zmi));
+		int r32_sz = sys5(440, 32u, 0u, 0u, 0u, 0u);
+		int r33_sz = sys5(440, 33u, 0u, 0u, 0u, 0u);
+		if (r34 == (int)sizeof(zmi) && zmi.wired > 0ull && zmi.cnt >= 10ull && zmi.name[0] != '\0' &&
+		    r32_sz >= 640 && (r32_sz % 64) == 0 && r33_sz >= 480 && (r33_sz % 48) == 0) {
+			static char zname64[64];
+			static uint64_t zinfo6[6];
+			int rn = sys5(440, 32u, 0u, 0u, (uint32_t)zname64, sizeof(zname64));
+			int ri = sys5(440, 33u, 0u, 0u, (uint32_t)zinfo6, sizeof(zinfo6));
+			if (rn == 64 && zname64[0] != '\0' && ri == 48 && zinfo6[3] > 0ull) {
+				con_puts("D24_ZPRINT_CMD32_34_OK!");
+			}
+		}
+	}
+	/* Transparent kernel execve() of genuine 64-bit ARM64 iOS 18.0 binary -> /extra/arm64run */
+	{
+		int32_t ic64 = 0;
+		int p64 = sys_fork_pair(&ic64);
+		if (ic64) {
+			char *av64[2] = { "/extra/ios18_hello64", (char *)0 };
+			char *ev64[1] = { (char *)0 };
+			sys3(59, (uint32_t)"/extra/ios18_hello64", (uint32_t)av64, (uint32_t)ev64);
+			sys1(1, 0xd8);
+		} else if (p64 > 0) {
+			int st64 = 0;
+			sys4(7, (uint32_t)p64, (uint32_t)&st64, 0, 0);
+			if (((st64 >> 8) & 0xff) == 0x18) con_puts("ARM64_IOS18_KERNEL_EXEC_OK!");
+		}
+	}
 	int32_t icm = 0;
 	int mpid = sys_fork_pair(&icm);
 	if (icm) {

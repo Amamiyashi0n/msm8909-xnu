@@ -158,7 +158,7 @@ static int dispatch_line(int out_fd, char *line, int *want_quit) {
 	}
 
 	if (m_streq(line, "help")) {
-		static const char msg[] = "help uname id ls cat sysctl bootargs ps d24 kills input fb0 ui quit\n";
+		static const char msg[] = "help uname id ls cat sysctl bootargs ps d24 kills zprint run64 input fb0 ui quit\n";
 		m_write_all(out_fd, msg, sizeof(msg) - 1u);
 		return 0;
 	}
@@ -215,6 +215,38 @@ static int dispatch_line(int out_fd, char *line, int *want_quit) {
 	if (m_streq(line, "ps")) return cmd_ps(out_fd);
 	if (m_streq(line, "d24")) return cmd_d24(out_fd);
 	if (m_streq(line, "kills")) return cmd_kills(out_fd);
+	if (m_streq(line, "zprint")) {
+		struct jetsam_zprint_meminfo zmi;
+		if (m_memstat_zprint_meminfo(&zmi) != 0) {
+			m_write_all(out_fd, "ERR zprint\n", 11u);
+			return -1;
+		}
+		char *p = g_out, *end = g_out + sizeof(g_out) - 2u;
+		p = m_put_str(p, end, "ZPRINT zones="); p = m_put_u32(p, end, (uint32_t)zmi.zone_count);
+		p = m_put_str(p, end, " wired="); p = m_put_u32(p, end, (uint32_t)(zmi.wired_bytes / 1024ull));
+		p = m_put_str(p, end, "K top="); p = m_put_str(p, end, zmi.largest_name);
+		*p++ = '\n';
+		m_write_all(out_fd, g_out, (size_t)(p - g_out));
+		return 0;
+	}
+	if (m_streq(line, "run64")) {
+		const char *target = arg ? arg : "/extra/ios18_hello64";
+		int32_t ic64 = 0;
+		int p64 = sys_fork_pair(&ic64);
+		if (ic64) {
+			char *av64[2] = { (char *)(uint32_t)target, (char *)0 };
+			char *ev64[1] = { (char *)0 };
+			sys3(59, (uint32_t)target, (uint32_t)av64, (uint32_t)ev64);
+			sys1(1, 0xfe);
+		}
+		int st64 = 0;
+		if (p64 > 0) sys4(7, (uint32_t)p64, (uint32_t)&st64, 0u, 0u);
+		uint32_t code = (uint32_t)((st64 >> 8) & 0xff);
+		char *p = g_out, *end = g_out + sizeof(g_out) - 2u;
+		p = m_put_str(p, end, "RUN64_RC="); p = m_put_hex_tail(p, end, code, 2); *p++ = '\n';
+		m_write_all(out_fd, g_out, (size_t)(p - g_out));
+		return (code == 0x18u) ? 0 : -1;
+	}
 	if (m_streq(line, "input")) {
 		int err = 0;
 		int ifd = sys3_cf(5, (uint32_t)"/dev/input0", O_RDONLY, 0u, &err);
@@ -453,6 +485,8 @@ static int run_smoke(void) {
 		ok &= ipc_expect_cmd(cfd, "ps\n", "pid=");
 		ok &= ipc_expect_cmd(cfd, "d24\n", "MTIME=OK");
 		ok &= ipc_expect_cmd(cfd, "kills\n", "CMD37=OK");
+		ok &= ipc_expect_cmd(cfd, "zprint\n", "ZPRINT zones=");
+		ok &= ipc_expect_cmd(cfd, "run64 /extra/ios18_hello64\n", "RUN64_RC=18");
 		ok &= ipc_expect_cmd(cfd, "input\n", "pon=");
 		ok &= ipc_expect_cmd(cfd, "fb0\n", "240x320");
 		ok &= ipc_expect_cmd(cfd, "ui\n", "UI_OK=78");
