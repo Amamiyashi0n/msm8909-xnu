@@ -100,17 +100,42 @@ static int cmd_ps(int out_fd) {
 
 static int cmd_d24(int out_fd) {
 	int cnt = m_memstat_list_v2(g_procs, 16u);
+	int mt_ok = 0;
+	for (int i = 0; i < cnt; i++) {
+		if (g_procs[i].priority_start_mtime != 0ull) { mt_ok = 1; break; }
+	}
+	uint32_t kc[18];
+	int k37_ok = (m_memstat_kill_counts(0, kc, 0u) == 0 && m_memstat_kill_counts(100, kc, 0u) == 0);
 	uint32_t dram_mb = 0u, cores = 0u;
 	(void)m_sysctl_u32("hw.msm8909.dram_hlos_mb", &dram_mb);
 	(void)m_sysctl_u32("hw.msm8909.apcs4_cores_healthy", &cores);
 	char *p = g_out, *end = g_out + sizeof(g_out) - 2u;
 	p = m_put_str(p, end, (cnt >= 1) ? "CMD35=OK" : "CMD35=ERR");
-	p = m_put_str(p, end, " entry=128 procs="); p = m_put_i32(p, end, cnt);
+	p = m_put_str(p, end, mt_ok ? " MTIME=OK" : " MTIME=ZERO");
+	p = m_put_str(p, end, k37_ok ? " CMD37=OK" : " CMD37=ERR");
+	p = m_put_str(p, end, " procs="); p = m_put_i32(p, end, cnt);
 	p = m_put_str(p, end, " dram="); p = m_put_u32(p, end, dram_mb);
 	p = m_put_str(p, end, "M cpus="); p = m_put_u32(p, end, cores);
 	*p++ = '\n';
 	m_write_all(out_fd, g_out, (size_t)(p - g_out));
-	return (cnt >= 1) ? 0 : -1;
+	return (cnt >= 1 && mt_ok && k37_ok) ? 0 : -1;
+}
+
+static int cmd_kills(int out_fd) {
+	uint32_t kc0[18], kc100[18];
+	if (m_memstat_kill_counts(0, kc0, 0u) != 0 || m_memstat_kill_counts(100, kc100, 0u) != 0) {
+		m_write_all(out_fd, "ERR kills\n", 10u);
+		return -1;
+	}
+	uint32_t sum0 = 0u, sum100 = 0u;
+	for (uint32_t i = 0u; i < 18u; i++) { sum0 += kc0[i]; sum100 += kc100[i]; }
+	char *p = g_out, *end = g_out + sizeof(g_out) - 2u;
+	p = m_put_str(p, end, "CMD37=OK p0="); p = m_put_u32(p, end, sum0);
+	p = m_put_str(p, end, " p100="); p = m_put_u32(p, end, sum100);
+	p = m_put_str(p, end, " idle="); p = m_put_u32(p, end, kc0[9]);
+	*p++ = '\n';
+	m_write_all(out_fd, g_out, (size_t)(p - g_out));
+	return 0;
 }
 
 static int dispatch_line(int out_fd, char *line, int *want_quit) {
@@ -133,7 +158,7 @@ static int dispatch_line(int out_fd, char *line, int *want_quit) {
 	}
 
 	if (m_streq(line, "help")) {
-		static const char msg[] = "help uname id ls cat sysctl bootargs ps d24 input fb0 ui quit\n";
+		static const char msg[] = "help uname id ls cat sysctl bootargs ps d24 kills input fb0 ui quit\n";
 		m_write_all(out_fd, msg, sizeof(msg) - 1u);
 		return 0;
 	}
@@ -189,19 +214,21 @@ static int dispatch_line(int out_fd, char *line, int *want_quit) {
 	}
 	if (m_streq(line, "ps")) return cmd_ps(out_fd);
 	if (m_streq(line, "d24")) return cmd_d24(out_fd);
+	if (m_streq(line, "kills")) return cmd_kills(out_fd);
 	if (m_streq(line, "input")) {
 		int err = 0;
 		int ifd = sys3_cf(5, (uint32_t)"/dev/input0", O_RDONLY, 0u, &err);
-		uint32_t pkt[4] = { 0u, 0u, 0u, 0u };
-		if (ifd < 0 || sys3_cf(3, (uint32_t)ifd, (uint32_t)pkt, 16u, &err) != 16 || err != 0) {
+		struct msm_input_live_sample il;
+		if (ifd < 0 || m_input_live_sample(ifd, &il) != 0) {
 			if (ifd >= 0) sys1(6, (uint32_t)ifd);
 			m_write_all(out_fd, "ERR input0\n", 11u); return -1;
 		}
 		sys1(6, (uint32_t)ifd);
 		char *p = g_out, *end = g_out + sizeof(g_out) - 2u;
-		p = m_put_str(p, end, "KINP keys=0x"); p = m_put_hex32(p, end, pkt[1]);
-		p = m_put_str(p, end, " pmic=0x"); p = m_put_hex32(p, end, pkt[2]);
-		p = m_put_str(p, end, " cnt=0x"); p = m_put_hex32(p, end, pkt[3]);
+		p = m_put_str(p, end, "KINP keys=0x"); p = m_put_hex32(p, end, il.gpio_keys_bitmap);
+		p = m_put_str(p, end, " pon=0x"); p = m_put_hex_tail(p, end, il.pon_rt_sts, 2);
+		p = m_put_str(p, end, " ["); p = m_fmt_active_keys(p, end, il.gpio_keys_bitmap, il.pon_rt_sts);
+		p = m_put_str(p, end, "] cnt=0x"); p = m_put_hex32(p, end, il.cntpct_lo);
 		*p++ = '\n';
 		m_write_all(out_fd, g_out, (size_t)(p - g_out));
 		return 0;
@@ -424,8 +451,9 @@ static int run_smoke(void) {
 		ok &= ipc_expect_cmd(cfd, "ls /extra\n", "springui");
 		ok &= ipc_expect_cmd(cfd, "sysctl hw.msm8909.dram_hlos_mb\n", "375");
 		ok &= ipc_expect_cmd(cfd, "ps\n", "pid=");
-		ok &= ipc_expect_cmd(cfd, "d24\n", "CMD35=OK");
-		ok &= ipc_expect_cmd(cfd, "input\n", "KINP");
+		ok &= ipc_expect_cmd(cfd, "d24\n", "MTIME=OK");
+		ok &= ipc_expect_cmd(cfd, "kills\n", "CMD37=OK");
+		ok &= ipc_expect_cmd(cfd, "input\n", "pon=");
 		ok &= ipc_expect_cmd(cfd, "fb0\n", "240x320");
 		ok &= ipc_expect_cmd(cfd, "ui\n", "UI_OK=78");
 		ok &= ipc_expect_cmd(cfd, "quit\n", "BYE");

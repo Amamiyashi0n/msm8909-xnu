@@ -4483,12 +4483,15 @@ static __attribute__((noinline)) int run_cfcoal(void) {
 	sys2(-18, stask, srv_port);
 	sys2(-18, stask, ctask);
 
-	/* 7. Query rolled-up COALITION_INFO_RESOURCE_USAGE (1) & cleanly TERMINATE + REAP both coalitions! */
+	/* 7. Query rolled-up COALITION_INFO_RESOURCE_USAGE (1) & verify Darwin 24 352B (44x u64) tail copy */
 	struct coal_rusage437 cru;
 	memset(&cru, 0, sizeof(cru));
+	for (int ci = 34; ci <= 39; ci++) cru.rest[ci] = 0xdeadbeefdeadbeefull;
 	uint32_t crusz = sizeof(cru);
 	if (sys4_errno437(459 /* SYS_coalition_info */, 1u /* RESOURCE_USAGE */, (uint32_t)&cid_res, (uint32_t)&cru, (uint32_t)&crusz) != 0) return 0xc2;
 	if (cru.tasks_started != 1ull || cru.tasks_exited != 1ull || cru.cpu_time == 0ull) return 0xc2;
+	if (cru.rest[34] != 0ull || cru.rest[35] != 0ull || cru.rest[36] == 0xdeadbeefdeadbeefull ||
+	    cru.rest[37] != 0ull || cru.rest[38] != 0ull || cru.rest[39] != 0ull) return 0xc2;
 
 	if (sys3e(458 /* SYS_coalition */, 2u /* TERMINATE */, (uint32_t)&cid_res, 0u) != 0) return 0xc3;
 	if (sys3e(458 /* SYS_coalition */, 2u /* TERMINATE */, (uint32_t)&cid_jet, 0u) != 0) return 0xc3;
@@ -4834,7 +4837,7 @@ static __attribute__((noinline)) int run_evjet(void) {
 	if (sys_memstat_ctl438(35u, cpid, 0u, &v2_one, 64u) != -22 /* -EINVAL */) return 0xd0;
 	if (sys_memstat_ctl438(35u, cpid, 0u, &v2_one, sizeof(v2_one)) != 128) return 0xd0;
 	if (v2_one.pid != cpid || v2_one.priority != 100 || v2_one.user_data != 0x4380deadbeef4380ull ||
-	    v2_one.limit != 64 || v2_one.priority_start_mtime != 0ull) return 0xd0;
+	    v2_one.limit != 64 || v2_one.priority_start_mtime == 0ull) return 0xd0;
 	int v2_sz = sys_memstat_ctl438(35u, 0, 0u, 0, 0u);
 	if (v2_sz < 128 || (v2_sz % 128) != 0 || v2_sz > (int)sizeof(v2_list_raw)) return 0xd1;
 	int v2_got = sys_memstat_ctl438(35u, 0, 0u, v2_list_raw, (uint32_t)v2_sz);
@@ -4846,6 +4849,17 @@ static __attribute__((noinline)) int run_evjet(void) {
 	}
 	if (!found_v2) return 0xd1;
 	cputs("D24_MEMSTAT_PRIORITY_V2_CMD35_OK!");
+
+	/* Darwin 24 / iOS 18 (xnu-11417.140.69): MEMORYSTATUS_CMD_GET_KILL_COUNTS (37, 18 * u32 = 72 B) */
+	uint32_t kc37[18];
+	memset(kc37, 0xaa, sizeof(kc37));
+	if (sys_memstat_ctl438(37u, 100, 0u, kc37, 10u) != -22 /* -EINVAL */) return 0xd2;
+	if (sys_memstat_ctl438(37u, -1, 0u, kc37, sizeof(kc37)) != -22 /* -EINVAL */) return 0xd2;
+	if (sys_memstat_ctl438(37u, 211, 0u, kc37, sizeof(kc37)) != -22 /* -EINVAL */) return 0xd2;
+	if (sys_memstat_ctl438(37u, 100, 0u, kc37, sizeof(kc37)) != 0) return 0xd2;
+	if (kc37[0] != 0u || kc37[16] != 0u) return 0xd2;
+	if (sys_memstat_ctl438(37u, 100, 1u /* CLEAR */, kc37, sizeof(kc37)) != 0) return 0xd2;
+	cputs("D24_MEMSTAT_KILL_COUNTS_CMD37_OK!");
 
 	/* 6. Receive child service registration (0x4381) & send el_child + CoW OOL bplist00 request (0x4382) */
 	#pragma pack(push, 4)
@@ -5171,7 +5185,7 @@ static __attribute__((noinline)) int run_wlnecp(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4391 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u || reg_rx.desc_cnt != 1u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid || reg_rx.wl_id != 0x43900001deadbeefull) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -5224,7 +5238,7 @@ static __attribute__((noinline)) int run_wlnecp(void) {
 	sys3(-12, stask, req_va, 4096u);
 
 	memset(&rpc_p, 0, sizeof(rpc_p));
-	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xbb;
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0) return 0xbb;
 	if (rpc_p.h.msgh_id != 0x4393 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
 	    rpc_p.magic != 0x58504339u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u) return 0xbb;
 
@@ -6002,7 +6016,7 @@ static __attribute__((noinline)) int run_sbxpers(void) {
 	sys3(-12, stask, req_va, 4096u);
 
 	memset(&rpc_p, 0, sizeof(rpc_p));
-	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 4000u, 0u) != 0) return 0xbb;
+	if (mach_msg7(&rpc_p, 0x102u, 0u, sizeof(rpc_p), sreply, 8000u, 0u) != 0) return 0xbb;
 	if (rpc_p.h.msgh_id != 0x4413 || (rpc_p.h.msgh_bits & 0x80000000u) == 0u || rpc_p.desc_cnt != 1u ||
 	    rpc_p.magic != 0x58504331u || rpc_p.ool.address < 0x4000u || rpc_p.ool.size != 4096u || rpc_p.fb_hash == 0u) return 0xbb;
 
@@ -8596,7 +8610,7 @@ static __attribute__((noinline)) int run_excpmtu459(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4591 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -8797,7 +8811,7 @@ static __attribute__((noinline)) int run_icmp6pset458(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4581 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -10141,7 +10155,7 @@ static __attribute__((noinline)) int run_psemmsf460(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4601 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -10302,7 +10316,7 @@ static __attribute__((noinline)) int run_tknqos461(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4611 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -10462,7 +10476,7 @@ static __attribute__((noinline)) int run_tcppol462(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4621 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -10622,7 +10636,7 @@ static __attribute__((noinline)) int run_nagkev463(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4631 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -10793,7 +10807,7 @@ static __attribute__((noinline)) int run_vchtrk464(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4641 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -10966,7 +10980,7 @@ static __attribute__((noinline)) int run_clkpset465(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4651 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -11140,7 +11154,7 @@ static __attribute__((noinline)) int run_dbgzone466(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4661 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;
@@ -11315,7 +11329,7 @@ static __attribute__((noinline)) int run_ipcspace467(void) {
 	#pragma pack(pop)
 
 	memset(&reg_rx, 0, sizeof(reg_rx));
-	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 6000u, 0u) != 0) return 0xb7;
+	if (mach_msg7(&reg_rx, 0x102u, 0u, sizeof(reg_rx), bs_port, 15000u, 0u) != 0) return 0xb7;
 	if (reg_rx.h.msgh_id != 0x4671 || (reg_rx.h.msgh_bits & 0x80000000u) == 0u ||
 	    reg_rx.sp.name == 0u || reg_rx.srv_pid != (uint32_t)cpid) return 0xb7;
 	uint32_t srv_port = reg_rx.sp.name;

@@ -39,6 +39,12 @@ typedef unsigned int size_t;
 
 #define SYS_memorystatus_control              440
 #define MEMORYSTATUS_CMD_GET_PRIORITY_LIST_V2 35u
+#define MEMORYSTATUS_CMD_GET_KILL_COUNTS      37u
+#define MEMORYSTATUS_GET_KILL_COUNTS_CLEAR    0x1u
+#define JETSAM_REASON_MEMORYSTATUS_MAX        17u
+
+#define MSM_INPUT_LIVE_MAGIC   0x4c504e49u /* "INPL" */
+#define MSM_IOC_INPUT_LIVE     0x40304d72ul
 
 #define MSM_FB0_ROW_MAGIC      0x57524246u /* "FBRW" */
 #define MSM_FB0_TEXT_MAGIC     0x58544246u /* "FBTX" */
@@ -89,6 +95,21 @@ struct sockaddr_un32 {
 	char    sun_path[104];
 };
 
+struct msm_input_live_sample {
+	uint32_t magic;
+	uint32_t gpio_keys_bitmap;
+	uint32_t pon_rt_sts;
+	uint32_t pon_reason1;
+	uint32_t pmic_rtc_sec;
+	uint32_t cntpct_lo;
+	uint32_t cntpct_hi;
+	uint32_t cntfrq_hz;
+	uint32_t sample_seq;
+	uint32_t evring_seq;
+	uint32_t keypad_dtb_nodes;
+	uint32_t mpm_32k_ticks;
+};
+
 struct sockaddr_in6_32 {
 	uint8_t  sin6_len;
 	uint8_t  sin6_family;
@@ -101,6 +122,7 @@ struct sockaddr_in6_32 {
 _Static_assert(sizeof(struct msm_fb0_user_row) == 512, "msm_fb0_user_row layout");
 _Static_assert(sizeof(struct msm_fb0_draw_text) == 64, "msm_fb0_draw_text layout");
 _Static_assert(sizeof(struct memstat_prio_v2) == 128, "memstat_prio_v2 layout");
+_Static_assert(sizeof(struct msm_input_live_sample) == 48, "msm_input_live_sample layout");
 _Static_assert(sizeof(struct sockaddr_in6_32) == 28, "sockaddr_in6_32 layout");
 
 static inline int32_t sys0(int32_t num) {
@@ -361,6 +383,31 @@ static inline int m_memstat_list_v2(struct memstat_prio_v2 *out, uint32_t max_en
 		return -1;
 	}
 	return got / (int)sizeof(struct memstat_prio_v2);
+}
+static inline int m_memstat_kill_counts(int32_t priority, uint32_t out18[18], uint32_t flags) {
+	int err = 0;
+	int rc = sys5_cf(SYS_memorystatus_control, MEMORYSTATUS_CMD_GET_KILL_COUNTS,
+	    (uint32_t)priority, flags, (uint32_t)out18, 18u * 4u, &err);
+	return (rc == 0 && err == 0) ? 0 : -1;
+}
+static inline int m_input_live_sample(int ifd, struct msm_input_live_sample *out) {
+	int err = 0;
+	m_zero(out, sizeof(*out));
+	int rc = sys3_cf(54, (uint32_t)ifd, (uint32_t)MSM_IOC_INPUT_LIVE, (uint32_t)out, &err);
+	return (rc == 0 && err == 0 && out->magic == MSM_INPUT_LIVE_MAGIC) ? 0 : -1;
+}
+/* Decode active-low DTB-verified MSM8909 buttons into compact label string */
+static inline char *m_fmt_active_keys(char *p, char *end, uint32_t gpio_bmp, uint32_t pon_rt) {
+	int any = 0;
+	if (pon_rt & 0x1u) { p = m_put_str(p, end, "PWR "); any = 1; }
+	if (pon_rt & 0x2u) { p = m_put_str(p, end, "RES "); any = 1; }
+	if ((gpio_bmp & (1u << 0)) == 0u)  { p = m_put_str(p, end, "VU ");  any = 1; }
+	if ((gpio_bmp & (1u << 6)) == 0u)  { p = m_put_str(p, end, "VD ");  any = 1; }
+	if ((gpio_bmp & (1u << 7)) == 0u)  { p = m_put_str(p, end, "CM ");  any = 1; }
+	if ((gpio_bmp & (1u << 8)) == 0u)  { p = m_put_str(p, end, "HS ");  any = 1; }
+	if ((gpio_bmp & (1u << 29)) == 0u) { p = m_put_str(p, end, "TCH");  any = 1; }
+	if (!any) p = m_put_str(p, end, "IDLE");
+	return p;
 }
 static inline int m_attach_in6_lo0(void) {
 	int err = 0;

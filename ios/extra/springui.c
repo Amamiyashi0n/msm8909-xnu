@@ -126,7 +126,7 @@ static int count_dir_entries(const char *dir) {
 	return cnt;
 }
 
-static int render_page_soc(int fb, const uint32_t inp[4]) {
+static int render_page_soc(int fb, const struct msm_input_live_sample *il) {
 	uint32_t dram_mb = 0u, cores = 0u, mhz = 0u, mpm = 0u;
 	uint32_t dtb_n = 0u, cdevs = 0u, fams = 0u, tsens = 0u;
 	(void)m_sysctl_u32("hw.msm8909.dram_hlos_mb", &dram_mb);
@@ -164,12 +164,12 @@ static int render_page_soc(int fb, const uint32_t inp[4]) {
 	p = m_put_str(p, end, "  TSENS "); p = m_put_u32(p, end, tsens);
 	pad20(line, p); if (fb_text(fb, 102u, c_white, c_card, line) != 0) return -1;
 
-	p = m_put_str(line, end, "KEY "); p = m_put_hex32(p, end, inp[1]);
-	p = m_put_str(p, end, " T"); p = m_put_hex_tail(p, end, inp[3], 6);
+	p = m_put_str(line, end, "K:"); p = m_fmt_active_keys(p, end, il->gpio_keys_bitmap, il->pon_rt_sts);
+	p = m_put_str(line, end, " "); p = m_put_hex_tail(p, end, il->gpio_keys_bitmap, 8);
 	pad20(line, p); if (fb_text(fb, 122u, c_amber, c_card, line) != 0) return -1;
 
-	p = m_put_str(line, end, "PMIC "); p = m_put_hex_tail(p, end, inp[2], 4);
-	p = m_put_str(p, end, " MPM "); p = m_put_hex_tail(p, end, mpm, 5);
+	p = m_put_str(line, end, "PON "); p = m_put_hex_tail(p, end, il->pon_rt_sts, 2);
+	p = m_put_str(line, end, " MPM "); p = m_put_hex_tail(p, end, il->mpm_32k_ticks ? il->mpm_32k_ticks : mpm, 5);
 	pad20(line, p); if (fb_text(fb, 142u, c_white, c_card, line) != 0) return -1;
 
 	if (fb_text(fb, 162u, c_mint, c_card, "MSH UNIX+TCP6 LIVE  ") != 0) return -1;
@@ -204,8 +204,18 @@ static int render_page_d24(int fb) {
 		pad20(line, p);
 		if (fb_text(fb, 62u + (uint32_t)(i * 20), (i == 0) ? c_mag : c_white, c_card, line) != 0) return -1;
 	}
+	int mt_ok = 0;
+	for (int i = 0; i < cnt; i++) {
+		if (g_procs[i].priority_start_mtime != 0ull) mt_ok = 1;
+	}
+	uint32_t kc[18];
+	m_zero(kc, sizeof(kc));
+	int k37_ok = (m_memstat_kill_counts(100, kc, 0u) == 0);
+	p = m_put_str(line, end, "D24 MT="); p = m_put_str(p, end, mt_ok ? "OK" : "NO");
+	p = m_put_str(line, end, " K37="); p = m_put_str(p, end, k37_ok ? "OK" : "NO");
+	pad20(line, p); if (fb_text(fb, 182u, (mt_ok && k37_ok) ? c_mint : c_mag, c_card, line) != 0) return -1;
 	if (fb_text(fb, 240u, c_white, c_foot, "SPRINGUI P1 D24 OK  ") != 0) return -1;
-	return 0;
+	return (mt_ok && k37_ok) ? 0 : -1;
 }
 
 static int render_page_vfs(int fb) {
@@ -262,19 +272,13 @@ static int render_page_vfs(int fb) {
 	return 0;
 }
 
-static int render_page(int fb, uint32_t page, const uint32_t inp[4], int verify_shadow) {
+static int render_page(int fb, uint32_t page, const struct msm_input_live_sample *il, int verify_shadow) {
 	int rc;
-	if (page == 0u) rc = render_page_soc(fb, inp);
+	if (page == 0u) rc = render_page_soc(fb, il);
 	else if (page == 1u) rc = render_page_d24(fb);
 	else rc = render_page_vfs(fb);
 	if (rc != 0) return -1;
 	return verify_shadow ? verify_shadow_strip(fb) : 0;
-}
-
-static int sample_input(int ifd, uint32_t out[4]) {
-	int err = 0;
-	int n = sys3_cf(3, (uint32_t)ifd, (uint32_t)out, 16u, &err);
-	return (err == 0 && n == 16 && out[0] == MSM_INPUT_MAGIC) ? 0 : -1;
 }
 
 int c_main(int argc, char **argv) {
@@ -291,31 +295,39 @@ int c_main(int argc, char **argv) {
 	int fn = sys3_cf(3, (uint32_t)fb, (uint32_t)fbinfo, sizeof(fbinfo) - 1u, &err);
 	if (err != 0 || fn < 20 || !m_contains(fbinfo, (uint32_t)fn, "240x320")) { rc = 0x7a; goto done; }
 
-	uint32_t p0[4] = { 0u, 0u, 0u, 0u }, p1[4] = { 0u, 0u, 0u, 0u };
-	if (sample_input(ifd, p0) != 0 || sample_input(ifd, p1) != 0 || p0[3] == p1[3]) { rc = 0x7b; goto done; }
+	struct msm_input_live_sample s0, s1;
+	if (m_input_live_sample(ifd, &s0) != 0 || m_input_live_sample(ifd, &s1) != 0 ||
+	    (s0.cntpct_lo == s1.cntpct_lo && s0.sample_seq == s1.sample_seq)) {
+		rc = 0x7b;
+		goto done;
+	}
 
 	if (argc >= 2 && m_streq(argv[1], "--watch")) {
-		uint32_t page = 0u, last_keys = p1[1];
-		if (render_page(fb, page, p1, 0) != 0) { rc = 0x7c; goto done; }
+		uint32_t page = 0u;
+		uint32_t last_sig = s1.gpio_keys_bitmap ^ (s1.pon_rt_sts << 10);
+		if (render_page(fb, page, &s1, 0) != 0) { rc = 0x7c; goto done; }
 		for (uint32_t iter = 0u; iter < 60u; iter++) {
-			uint32_t pk[4];
-			if (sample_input(ifd, pk) == 0 && pk[1] != last_keys) {
-				last_keys = pk[1];
-				page = (page + 1u) % 3u;
-				(void)render_page(fb, page, pk, 0);
+			struct msm_input_live_sample sk;
+			if (m_input_live_sample(ifd, &sk) == 0) {
+				uint32_t sig = sk.gpio_keys_bitmap ^ (sk.pon_rt_sts << 10);
+				if (sig != last_sig) {
+					last_sig = sig;
+					page = (page + 1u) % 3u;
+					(void)render_page(fb, page, &sk, 0);
+				}
 			}
 		}
 		con_puts("SPRINGUI_WATCH_OK!");
 	} else if (argc >= 3 && m_streq(argv[1], "--page")) {
 		uint32_t page = m_parse_u32(argv[2], 0u) % 3u;
-		if (render_page(fb, page, p1, 1) != 0) { rc = 0x7d; goto done; }
+		if (render_page(fb, page, &s1, 1) != 0) { rc = 0x7d; goto done; }
 		con_puts("SPRINGUI_FB0_OK!");
 	} else {
 		/* --demo: render & shadow-verify all 3 pages (0 -> 1 -> 2 -> 0) */
-		if (render_page(fb, 0u, p1, 1) != 0 ||
-		    render_page(fb, 1u, p1, 1) != 0 ||
-		    render_page(fb, 2u, p1, 1) != 0 ||
-		    render_page(fb, 0u, p1, 1) != 0) {
+		if (render_page(fb, 0u, &s1, 1) != 0 ||
+		    render_page(fb, 1u, &s1, 1) != 0 ||
+		    render_page(fb, 2u, &s1, 1) != 0 ||
+		    render_page(fb, 0u, &s1, 1) != 0) {
 			rc = 0x7d;
 			goto done;
 		}

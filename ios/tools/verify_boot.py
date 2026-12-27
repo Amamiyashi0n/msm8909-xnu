@@ -131,6 +131,7 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:CFRUNLOOP_COALITION_LEDGER_OK!' in txt
     assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
     assert 'CON:D24_MEMSTAT_PRIORITY_V2_CMD35_OK!' in txt
+    assert 'CON:D24_MEMSTAT_KILL_COUNTS_CMD37_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -155,6 +156,7 @@ assert 'CON:SIGNPOST_RT_CF_OK!' in txt
 assert 'CON:CFRUNLOOP_COALITION_LEDGER_OK!' in txt
 assert 'CON:D24_COALITION_POLICY_556_557_OK!' in txt
 assert 'CON:D24_MEMSTAT_PRIORITY_V2_CMD35_OK!' in txt
+assert 'CON:D24_MEMSTAT_KILL_COUNTS_CMD37_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
