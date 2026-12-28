@@ -246,4 +246,75 @@ static inline uint64_t a64_fp_expand_imm(uint32_t imm8, int is64) {
 	return (uint64_t)(((uint32_t)s << 31) | (exp << 23) | ((uint32_t)(b5_0 & 0xfu) << 19));
 }
 
+static inline uint64_t a64_f64_sqrt(uint64_t a) {
+	uint64_t s, m; int32_t e;
+	int t = a64_f64_unpack(a, &s, &e, &m);
+	if (t == 2) return 0x7ff8000000000000ull;
+	if (t == -1) return s << 63; /* sqrt(-0.0) = -0.0 */
+	if (s) return 0x7ff8000000000000ull;
+	if (t == 1) return a;
+	while (m < (1ull << 52)) { m <<= 1; e--; }
+	if (e & 1) { m <<= 1; e--; }
+	int32_t er = e / 2;
+	uint64_t q = 0ull, r = 0ull;
+	for (int step = 0; step < 54; step++) {
+		int shift = 52 - 2 * step;
+		uint64_t two = (shift >= 0) ? ((m >> shift) & 3ull) : 0ull;
+		r = (r << 2) | two;
+		uint64_t trial = (q << 2) | 1ull;
+		if (r >= trial) {
+			r -= trial;
+			q = (q << 1) | 1ull;
+		} else {
+			q <<= 1;
+		}
+	}
+	uint64_t rnd = q & 1ull;
+	q >>= 1;
+	if (rnd && ((q & 1ull) || r != 0ull)) q++;
+	return a64_f64_pack(0ull, er, q);
+}
+
+static inline uint64_t a64_f64_minmax(uint64_t a, uint64_t b, int is_max, int is_nm) {
+	uint64_t sa, sb, ma, mb; int32_t ea, eb;
+	int ta = a64_f64_unpack(a, &sa, &ea, &ma);
+	int tb = a64_f64_unpack(b, &sb, &eb, &mb);
+	if (ta == 2 && tb == 2) return 0x7ff8000000000000ull;
+	if (ta == 2) return is_nm ? b : 0x7ff8000000000000ull;
+	if (tb == 2) return is_nm ? a : 0x7ff8000000000000ull;
+	if (ta == -1 && tb == -1) return is_max ? (a & b) : (a | b);
+	uint32_t nz = a64_f64_cmp_nzcv(a, b);
+	int a_lt_b = (nz & A64_NZCV_N) != 0u;
+	return is_max ? (a_lt_b ? b : a) : (a_lt_b ? a : b);
+}
+
+/* mode: 0=N(even), 1=P(+inf), 2=M(-inf), 3=Z(trunc), 4=A(away) */
+static inline uint64_t a64_f64_rint(uint64_t a, int mode) {
+	uint64_t s, m; int32_t e;
+	int t = a64_f64_unpack(a, &s, &e, &m);
+	if (t != 0 || e >= 52) return a;
+	if (e < 0) {
+		if (mode == 3) return s << 63;
+		if (mode == 1) return s ? (1ull << 63) : 0x3ff0000000000000ull;
+		if (mode == 2) return s ? 0xbff0000000000000ull : 0ull;
+		uint64_t mag = a & 0x7fffffffffffffffull;
+		if (mode == 4) return (mag >= 0x3fe0000000000000ull) ? ((s << 63) | 0x3ff0000000000000ull) : (s << 63);
+		return (mag > 0x3fe0000000000000ull) ? ((s << 63) | 0x3ff0000000000000ull) : (s << 63);
+	}
+	int sh = 52 - e;
+	uint64_t mask = (1ull << sh) - 1ull;
+	uint64_t frac = m & mask;
+	uint64_t whole = m & ~mask;
+	if (frac != 0ull) {
+		int inc = 0;
+		uint64_t half = 1ull << (sh - 1);
+		if (mode == 1 && !s) inc = 1;
+		else if (mode == 2 && s) inc = 1;
+		else if (mode == 4 && frac >= half) inc = 1;
+		else if (mode == 0 && (frac > half || (frac == half && ((whole >> sh) & 1ull)))) inc = 1;
+		if (inc) whole += (1ull << sh);
+	}
+	return a64_f64_pack(s, e, whole);
+}
+
 #endif /* ARM64RUN_FP_H */

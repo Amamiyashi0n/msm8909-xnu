@@ -151,6 +151,22 @@ static inline int32_t sys0(int32_t num) {
 	__asm__ volatile("svc #0x80" : "+r"(r0) : "r"(r12) : "r1", "memory", "cc");
 	return r0;
 }
+static inline int32_t sys0_pair_cf(int32_t num, int32_t *out_r1, int *out_err) {
+	register uint32_t r0 __asm__("r0") = 0u;
+	register uint32_t r1 __asm__("r1") = 0u;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %2, #0\n\t"
+		"movcs %2, #1\n\t"
+		: "+r"(r0), "+r"(r1), "=r"(cf)
+		: "r"(r12)
+		: "memory", "cc");
+	if (out_r1) *out_r1 = (int32_t)r1;
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
 static inline int32_t sys1(int32_t num, uint32_t a0) {
 	register uint32_t r0 __asm__("r0") = a0;
 	register int32_t r12 __asm__("r12") = num;
@@ -269,6 +285,26 @@ static inline int32_t sys6_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2
 		"movcs %1, #1\n\t"
 		: "+r"(r0), "=r"(cf), "+r"(r1)
 		: "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r12)
+		: "memory", "cc");
+	if (out_err) *out_err = cf ? (int)r0 : 0;
+	return cf ? -1 : (int32_t)r0;
+}
+static inline int32_t sys7_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6, int *out_err) {
+	register uint32_t r0 __asm__("r0") = a0;
+	register uint32_t r1 __asm__("r1") = a1;
+	register uint32_t r2 __asm__("r2") = a2;
+	register uint32_t r3 __asm__("r3") = a3;
+	register uint32_t r4 __asm__("r4") = a4;
+	register uint32_t r5 __asm__("r5") = a5;
+	register uint32_t r6 __asm__("r6") = a6;
+	register int32_t r12 __asm__("r12") = num;
+	uint32_t cf = 0u;
+	__asm__ volatile(
+		"svc #0x80\n\t"
+		"mov %1, #0\n\t"
+		"movcs %1, #1\n\t"
+		: "+r"(r0), "=r"(cf), "+r"(r1)
+		: "r"(r2), "r"(r3), "r"(r4), "r"(r5), "r"(r6), "r"(r12)
 		: "memory", "cc");
 	if (out_err) *out_err = cf ? (int)r0 : 0;
 	return cf ? -1 : (int32_t)r0;

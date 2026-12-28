@@ -88,6 +88,65 @@ ld -arch arm64e -platform_version ios 18.0 18.0 -static -e __start -segalign 0x1
 python3 "${IOS_DIR}/tools/stamp_lc_build_version.py" "${EXTRA_STAGE}/ios18_arm64e"
 chmod 0755 "${EXTRA_STAGE}/ios18_arm64e"
 echo "  /extra/ios18_arm64e: $(wc -c < "${EXTRA_STAGE}/ios18_arm64e") bytes (arm64e MH_MAGIC_64 iOS 18.0)"
+
+# Genuine Universal FAT_MAGIC (arm64 + arm64e slices) iOS 18.0 executable
+lipo -create -output "${EXTRA_STAGE}/ios18_univ" "${EXTRA_STAGE}/ios18_hello64" "${EXTRA_STAGE}/ios18_arm64e"
+chmod 0755 "${EXTRA_STAGE}/ios18_univ"
+echo "  /extra/ios18_univ: $(wc -c < "${EXTRA_STAGE}/ios18_univ") bytes (FAT universal arm64+arm64e)"
+
+# Genuine 64-bit ARM64 iOS 18.0 Objective-C runtime (/usr/lib/libobjc.A.dylib)
+clang -target arm64-apple-ios18.0 -fPIC -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/libobjc64.c" -o "${STAGE_DIR}/libobjc64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
+  -install_name /usr/lib/libobjc.A.dylib \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/libobjc64.dylib" "${STAGE_DIR}/libobjc64.o" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/libobjc64.dylib"
+echo "  /extra/libobjc64.dylib: $(wc -c < "${EXTRA_STAGE}/libobjc64.dylib") bytes (arm64 ObjC runtime iOS 18.0)"
+
+# Genuine 64-bit ARM64 iOS 18.0 Foundation.framework
+clang -target arm64-apple-ios18.0 -fPIC -Oz -fno-objc-arc -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -Wno-objc-root-class -c "${IOS_DIR}/extra/Foundation64.m" -o "${STAGE_DIR}/Foundation64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
+  -install_name /System/Library/Frameworks/Foundation.framework/Foundation \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/Foundation64.dylib" "${STAGE_DIR}/Foundation64.o" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/Foundation64.dylib"
+echo "  /extra/Foundation64.dylib: $(wc -c < "${EXTRA_STAGE}/Foundation64.dylib") bytes (arm64 Foundation iOS 18.0)"
+
+# Genuine 64-bit ARM64 iOS 18.0 UIKit.framework (4-layer transitive DAG)
+clang -target arm64-apple-ios18.0 -fPIC -Oz -fno-objc-arc -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/UIKit64.m" -o "${STAGE_DIR}/UIKit64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
+  -install_name /System/Library/Frameworks/UIKit.framework/UIKit \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/UIKit64.dylib" "${STAGE_DIR}/UIKit64.o" \
+  "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/UIKit64.dylib"
+echo "  /extra/UIKit64.dylib: $(wc -c < "${EXTRA_STAGE}/UIKit64.dylib") bytes (arm64 UIKit iOS 18.0)"
+
+# Runtime dlopen()'d Objective-C plugin (@rpath/ios18_plug64.dylib)
+clang -target arm64-apple-ios18.0 -fPIC -Oz -fno-objc-arc -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -Wno-objc-root-class -c "${IOS_DIR}/extra/ios18_plug64.m" -o "${STAGE_DIR}/ios18_plug64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
+  -install_name @rpath/ios18_plug64.dylib \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_plug64.dylib" "${STAGE_DIR}/ios18_plug64.o" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_plug64.dylib"
+echo "  /extra/ios18_plug64.dylib: $(wc -c < "${EXTRA_STAGE}/ios18_plug64.dylib") bytes (arm64 dlopen ObjC plugin)"
+
+# Genuine Objective-C iOS 18.0 PIE app linking UIKit -> Foundation -> libobjc -> libSystem
+clang -target arm64-apple-ios18.0 -fPIC -Oz -fno-objc-arc -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_app.m" -o "${STAGE_DIR}/ios18_app.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_app" "${STAGE_DIR}/ios18_app.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_app"
+echo "  /extra/ios18_app: $(wc -c < "${EXTRA_STAGE}/ios18_app") bytes (arm64 ObjC UIKit PIE app)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

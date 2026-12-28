@@ -22,11 +22,15 @@ typedef unsigned int size_t;
 #endif
 
 #define A64_MH_MAGIC_64         0xfeedfacfu
+#define A64_FAT_MAGIC           0xcafebabeu
 #define A64_CPU_TYPE_ARM64      0x0100000cu
 #define A64_CPU_SUBTYPE_ARM64E  2u
 #define A64_MH_EXECUTE          2u
 #define A64_MH_DYLIB            6u
 #define A64_LC_LOAD_DYLIB       0x0cu
+#define A64_LC_LOAD_WEAK_DYLIB  0x80000018u
+#define A64_LC_RPATH            0x8000001cu
+#define A64_LC_REEXPORT_DYLIB   0x8000001fu
 #define A64_LC_SEGMENT_64       0x19u
 #define A64_LC_UNIXTHREAD       0x05u
 #define A64_LC_BUILD_VERSION    0x32u
@@ -36,8 +40,9 @@ typedef unsigned int size_t;
 #define A64_PLATFORM_IOS        2u
 #define A64_ARM_THREAD_STATE64  6u
 
-#define A64_MAX_SEGS            24u
-#define A64_MAX_DYLIBS          4u
+#define A64_MAX_SEGS            64u
+#define A64_MAX_DYLIBS          12u
+#define A64_MAX_MMAPS           32u
 #define A64_STACK_BASE          0x0000007000000000ull
 #define A64_STACK_SIZE          0x00010000u /* 64 KB */
 #define A64_MMAP_BASE           0x0000006000000000ull
@@ -69,6 +74,13 @@ struct arm64_host_ops {
 	int (*load_dylib)(const char *install_name, uint8_t *out_buf, uint32_t cap, uint32_t *out_sz);
 };
 
+struct a64_mmap_blk {
+	uint32_t off;
+	uint32_t size;
+	uint32_t used;
+	uint32_t seg_idx;
+};
+
 struct arm64_vm {
 	uint64_t x[31];
 	uint8_t  v[32][16];
@@ -79,11 +91,14 @@ struct arm64_vm {
 	uint32_t excl_valid;
 	uint64_t excl_addr;
 	uint32_t is_arm64e;
+	uint32_t is_fat_univ;
 	struct arm64_seg segs[A64_MAX_SEGS];
 	uint32_t nsegs;
 	uint8_t *mmap_pool;
 	uint32_t mmap_cap;
 	uint32_t mmap_used;
+	struct a64_mmap_blk mmap_blks[A64_MAX_MMAPS];
+	uint32_t nmmap_blks;
 	uint32_t has_build_ver;
 	uint32_t bv_platform;
 	uint32_t bv_minos;
@@ -170,17 +185,91 @@ static inline uint8_t *a64_g2h(struct arm64_vm *vm, uint64_t gva, uint64_t len, 
 
 static inline uint64_t a64_guest_mmap(struct arm64_vm *vm, uint64_t len) {
 	uint64_t alen = (len + 4095ull) & ~4095ull;
-	if (!vm->mmap_pool || alen == 0ull || alen > (uint64_t)(vm->mmap_cap - vm->mmap_used)) {
+	if (!vm->mmap_pool || alen == 0ull || alen > (uint64_t)vm->mmap_cap) return (uint64_t)-1;
+	uint32_t need = (uint32_t)alen;
+	/* Reuse best-fit freed block from munmap() free-list */
+	int best = -1;
+	for (uint32_t i = 0u; i < vm->nmmap_blks; i++) {
+		struct a64_mmap_blk *b = &vm->mmap_blks[i];
+		if (!b->used && b->size >= need) {
+			if (best < 0 || b->size < vm->mmap_blks[best].size) best = (int)i;
+		}
+	}
+	if (best >= 0) {
+		struct a64_mmap_blk *b = &vm->mmap_blks[best];
+		uint32_t orig_sz = b->size;
+		uint64_t base = A64_MMAP_BASE + (uint64_t)b->off;
+		uint8_t *host = vm->mmap_pool + b->off;
+		a64_zero(host, need);
+		if (orig_sz > need && vm->nmmap_blks < A64_MAX_MMAPS && vm->nsegs < A64_MAX_SEGS) {
+			struct a64_mmap_blk *rem = &vm->mmap_blks[vm->nmmap_blks++];
+			rem->off = b->off + need;
+			rem->size = orig_sz - need;
+			rem->used = 0u;
+			rem->seg_idx = 0xffffffffu;
+			b->size = need;
+		}
+		b->used = 1u;
+		if (b->seg_idx < vm->nsegs) {
+			vm->segs[b->seg_idx].vmaddr = base;
+			vm->segs[b->seg_idx].vmsize = b->size;
+			vm->segs[b->seg_idx].prot = 3u;
+			vm->segs[b->seg_idx].host = host;
+		} else if (vm->nsegs < A64_MAX_SEGS) {
+			b->seg_idx = vm->nsegs++;
+			vm->segs[b->seg_idx].vmaddr = base;
+			vm->segs[b->seg_idx].vmsize = b->size;
+			vm->segs[b->seg_idx].prot = 3u;
+			vm->segs[b->seg_idx].host = host;
+		} else {
+			return (uint64_t)-1;
+		}
+		return base;
+	}
+	if (need > (vm->mmap_cap - vm->mmap_used) || vm->nsegs >= A64_MAX_SEGS || vm->nmmap_blks >= A64_MAX_MMAPS) {
 		return (uint64_t)-1;
 	}
-	if (vm->nsegs >= A64_MAX_SEGS) return (uint64_t)-1;
-	uint64_t base = A64_MMAP_BASE + (uint64_t)vm->mmap_used;
-	uint8_t *host = vm->mmap_pool + vm->mmap_used;
-	a64_zero(host, (size_t)alen);
-	vm->mmap_used += (uint32_t)alen;
-	struct arm64_seg *s = &vm->segs[vm->nsegs++];
-	s->vmaddr = base; s->vmsize = alen; s->prot = 3u; s->host = host;
+	uint32_t off = vm->mmap_used;
+	uint64_t base = A64_MMAP_BASE + (uint64_t)off;
+	uint8_t *host = vm->mmap_pool + off;
+	a64_zero(host, need);
+	vm->mmap_used += need;
+	uint32_t si = vm->nsegs++;
+	vm->segs[si].vmaddr = base;
+	vm->segs[si].vmsize = need;
+	vm->segs[si].prot = 3u;
+	vm->segs[si].host = host;
+	struct a64_mmap_blk *b = &vm->mmap_blks[vm->nmmap_blks++];
+	b->off = off; b->size = need; b->used = 1u; b->seg_idx = si;
 	return base;
+}
+
+static inline int a64_guest_munmap(struct arm64_vm *vm, uint64_t gva, uint64_t len) {
+	(void)len;
+	if (gva < A64_MMAP_BASE) return 0;
+	uint64_t rel = gva - A64_MMAP_BASE;
+	for (uint32_t i = 0u; i < vm->nmmap_blks; i++) {
+		struct a64_mmap_blk *b = &vm->mmap_blks[i];
+		if (b->used && (uint64_t)b->off == rel) {
+			b->used = 0u;
+			if (b->seg_idx < vm->nsegs) vm->segs[b->seg_idx].prot = 0u;
+			return 0;
+		}
+	}
+	return 0;
+}
+
+static inline int a64_guest_mprotect(struct arm64_vm *vm, uint64_t gva, uint64_t len, uint32_t prot) {
+	if (len == 0ull) return 0;
+	gva = a64_strip_pac(vm, gva);
+	for (uint32_t i = 0u; i < vm->nsegs; i++) {
+		struct arm64_seg *s = &vm->segs[i];
+		if (gva >= s->vmaddr && gva - s->vmaddr <= s->vmsize) {
+			s->prot = prot & 7u;
+			return 0;
+		}
+	}
+	return -1;
 }
 
 static inline uint64_t a64_get_x(const struct arm64_vm *vm, uint32_t r) { return (r == 31u) ? 0ull : vm->x[r]; }
@@ -334,6 +423,29 @@ static inline void a64_vset_d(struct arm64_vm *vm, uint32_t r, uint64_t v) {
 static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t next_pc) {
 	uint32_t rd = insn & 31u, rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u;
 
+	if ((insn & 0x5f200000u) == 0x1e000000u && ((insn >> 24) & 0x1fu) == 0x1eu && ((insn >> 10) & 0x3fu) != 0x00u) {
+		/* Conversion between floating-point and fixed-point (FCVTZS/FCVTZU/SCVTF/UCVTF #fbits) */
+		int sf = (insn >> 31) != 0u;
+		uint32_t ftype = (insn >> 22) & 3u, rmode = (insn >> 19) & 3u, opcode = (insn >> 16) & 7u;
+		uint32_t fbits = 64u - ((insn >> 10) & 0x3fu);
+		if (rmode == 3u && (opcode == 0u || opcode == 1u)) {
+			uint64_t df = (ftype == 1u) ? a64_vget_u64(vm, rn, 0u) : a64_f32_to_f64(a64_vget_u32(vm, rn, 0u));
+			uint64_t s, m; int32_t e;
+			int t = a64_f64_unpack(df, &s, &e, &m);
+			if (t == 0) df = a64_f64_pack(s, e + (int32_t)fbits, m);
+			a64_set_x(vm, rd, (opcode == 0u) ? (uint64_t)a64_f64_to_i64(df) : a64_f64_to_u64(df), sf);
+			vm->pc = next_pc; return 0;
+		}
+		if (rmode == 0u && (opcode == 2u || opcode == 3u)) {
+			uint64_t gx = sf ? a64_get_x(vm, rn) : ((opcode == 2u) ? a64_sext((uint32_t)a64_get_x(vm, rn), 32u) : (uint64_t)(uint32_t)a64_get_x(vm, rn));
+			uint64_t df = (opcode == 2u) ? a64_i64_to_f64((int64_t)gx) : a64_u64_to_f64(gx);
+			uint64_t s, m; int32_t e;
+			int t = a64_f64_unpack(df, &s, &e, &m);
+			if (t == 0) df = a64_f64_pack(s, e - (int32_t)fbits, m);
+			if (ftype == 1u) a64_vset_d(vm, rd, df); else a64_vset_s(vm, rd, a64_f64_to_f32(df));
+			vm->pc = next_pc; return 0;
+		}
+	}
 	if ((insn & 0x5f200000u) == 0x1e200000u && ((insn >> 24) & 0x1fu) == 0x1eu && ((insn >> 10) & 0x3fu) == 0x00u) {
 		int sf = (insn >> 31) != 0u;
 		uint32_t ftype = (insn >> 22) & 3u, rmode = (insn >> 19) & 3u, opcode = (insn >> 16) & 7u;
@@ -370,8 +482,14 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		if (opc == 0u) { if (ftype == 1u) a64_vset_d(vm, rd, a64_vget_u64(vm, rn, 0u)); else a64_vset_s(vm, rd, a64_vget_u32(vm, rn, 0u)); }
 		else if (opc == 1u) { if (ftype == 1u) a64_vset_d(vm, rd, a64_vget_u64(vm, rn, 0u) & 0x7fffffffffffffffull); else a64_vset_s(vm, rd, a64_vget_u32(vm, rn, 0u) & 0x7fffffffu); }
 		else if (opc == 2u) { if (ftype == 1u) a64_vset_d(vm, rd, a64_vget_u64(vm, rn, 0u) ^ (1ull << 63)); else a64_vset_s(vm, rd, a64_vget_u32(vm, rn, 0u) ^ 0x80000000u); }
+		else if (opc == 3u) { uint64_t dr = a64_f64_sqrt(df); if (ftype == 1u) a64_vset_d(vm, rd, dr); else a64_vset_s(vm, rd, a64_f64_to_f32(dr)); }
 		else if (opc == 4u) a64_vset_s(vm, rd, a64_f64_to_f32(df));
 		else if (opc == 5u) a64_vset_d(vm, rd, df);
+		else if (opc >= 8u && opc <= 15u && opc != 13u) {
+			int rmode = (opc == 8u || opc == 14u || opc == 15u) ? 0 : (opc == 9u) ? 1 : (opc == 10u) ? 2 : (opc == 11u) ? 3 : 4;
+			uint64_t dr = a64_f64_rint(df, rmode);
+			if (ftype == 1u) a64_vset_d(vm, rd, dr); else a64_vset_s(vm, rd, a64_f64_to_f32(dr));
+		}
 		else return a64_fault(vm, -62, vm->pc, insn);
 		vm->pc = next_pc; return 0;
 	}
@@ -408,6 +526,11 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		else if (op == 1u) dr = a64_f64_div(da, db);
 		else if (op == 2u) dr = a64_f64_add_raw(da, db, 0);
 		else if (op == 3u) dr = a64_f64_add_raw(da, db, 1);
+		else if (op == 4u) dr = a64_f64_minmax(da, db, 1, 0);
+		else if (op == 5u) dr = a64_f64_minmax(da, db, 0, 0);
+		else if (op == 6u) dr = a64_f64_minmax(da, db, 1, 1);
+		else if (op == 7u) dr = a64_f64_minmax(da, db, 0, 1);
+		else if (op == 8u) dr = a64_f64_mul(da, db) ^ (1ull << 63);
 		else return a64_fault(vm, -63, vm->pc, insn);
 		if (ftype == 1u) a64_vset_d(vm, rd, dr); else a64_vset_s(vm, rd, a64_f64_to_f32(dr));
 		vm->pc = next_pc; return 0;
@@ -499,6 +622,32 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		else if (size == 1u) { for (uint32_t i = 0u; i < bytes; i += 2u) a64_st16(tmp + i, u ? (uint16_t)(a64_ld16(vm->v[rn]+i) - a64_ld16(vm->v[rm]+i)) : (uint16_t)(a64_ld16(vm->v[rn]+i) + a64_ld16(vm->v[rm]+i))); }
 		else if (size == 2u) { for (uint32_t i = 0u; i < bytes; i += 4u) a64_st32(tmp + i, u ? (a64_ld32(vm->v[rn]+i) - a64_ld32(vm->v[rm]+i)) : (a64_ld32(vm->v[rn]+i) + a64_ld32(vm->v[rm]+i))); }
 		else { for (uint32_t i = 0u; i < bytes; i += 8u) a64_st64(tmp + i, u ? (a64_ld64(vm->v[rn]+i) - a64_ld64(vm->v[rm]+i)) : (a64_ld64(vm->v[rn]+i) + a64_ld64(vm->v[rm]+i))); }
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xbfe08400u) == 0x2e000000u) { /* AdvSIMD EXT */
+		uint32_t q = (insn >> 30) & 1u, imm4 = (insn >> 11) & 0xfu, bytes = q ? 16u : 8u;
+		uint8_t cat[32], tmp[16]; a64_zero(tmp, 16u);
+		a64_copy(cat, vm->v[rn], bytes);
+		a64_copy(cat + bytes, vm->v[rm], bytes);
+		a64_copy(tmp, cat + (imm4 & (bytes - 1u)), bytes);
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9f800400u) == 0x0f000400u && (((insn >> 11) & 0x1fu) == 0x0au || ((insn >> 11) & 0x1fu) == 0x00u)) {
+		/* AdvSIMD SHL (u=0, op=0x0a) / USHR (u=1, op=0x00) / SSHR (u=0, op=0x00) */
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, immh = (insn >> 19) & 0xfu, immb = (insn >> 16) & 7u;
+		uint32_t op5 = (insn >> 11) & 0x1fu, bytes = q ? 16u : 8u;
+		uint32_t sh_raw = (immh << 3) | immb;
+		uint32_t esz = (immh >= 8u) ? 8u : (immh >= 4u) ? 4u : (immh >= 2u) ? 2u : 1u;
+		uint32_t amt = (op5 == 0x0au) ? (sh_raw - esz * 8u) : (esz * 16u - sh_raw);
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t val = (esz == 1u) ? vm->v[rn][off] : (esz == 2u) ? a64_ld16(vm->v[rn]+off) : (esz == 4u) ? a64_ld32(vm->v[rn]+off) : a64_ld64(vm->v[rn]+off);
+			uint64_t out = (op5 == 0x0au) ? (val << (amt & 63u)) : (u ? (val >> (amt & 63u)) : (uint64_t)(((int64_t)a64_sext(val, esz * 8u)) >> (amt & 63u)));
+			if (esz == 1u) tmp[off] = (uint8_t)out; else if (esz == 2u) a64_st16(tmp+off, (uint16_t)out);
+			else if (esz == 4u) a64_st32(tmp+off, (uint32_t)out); else a64_st64(tmp+off, out);
+		}
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
