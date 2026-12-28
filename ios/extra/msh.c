@@ -222,9 +222,9 @@ static int dispatch_line(int out_fd, char *line, int *want_quit) {
 			return -1;
 		}
 		char *p = g_out, *end = g_out + sizeof(g_out) - 2u;
-		p = m_put_str(p, end, "ZPRINT zones="); p = m_put_u32(p, end, (uint32_t)zmi.zone_count);
-		p = m_put_str(p, end, " wired="); p = m_put_u32(p, end, (uint32_t)(zmi.wired_bytes / 1024ull));
-		p = m_put_str(p, end, "K top="); p = m_put_str(p, end, zmi.largest_name);
+		p = m_put_str(p, end, "ZPRINT zones="); p = m_put_u32(p, end, (uint32_t)zmi.zone);
+		p = m_put_str(p, end, " wired="); p = m_put_u32(p, end, (uint32_t)(zmi.size / 1024ull));
+		p = m_put_str(p, end, "K top="); p = m_put_str(p, end, zmi.name);
 		*p++ = '\n';
 		m_write_all(out_fd, g_out, (size_t)(p - g_out));
 		return 0;
@@ -487,6 +487,7 @@ static int run_smoke(void) {
 		ok &= ipc_expect_cmd(cfd, "kills\n", "CMD37=OK");
 		ok &= ipc_expect_cmd(cfd, "zprint\n", "ZPRINT zones=");
 		ok &= ipc_expect_cmd(cfd, "run64 /extra/ios18_hello64\n", "RUN64_RC=18");
+		ok &= ipc_expect_cmd(cfd, "run64 /extra/ios18_dyn64\n", "RUN64_RC=18");
 		ok &= ipc_expect_cmd(cfd, "input\n", "pon=");
 		ok &= ipc_expect_cmd(cfd, "fb0\n", "240x320");
 		ok &= ipc_expect_cmd(cfd, "ui\n", "UI_OK=78");

@@ -43,14 +43,51 @@ for app in msh springui arm64run; do
   check_no_blx "${app}" "${EXTRA_STAGE}/${app}"
   echo "  /extra/${app}: $(wc -c < "${EXTRA_STAGE}/${app}") bytes (0-blx)"
 done
-# Genuine 64-bit ARM64 iOS 18.0 executable (MH_MAGIC_64 + CPU_TYPE_ARM64 + LC_BUILD_VERSION iOS 18.0)
+# Genuine 64-bit ARM64 iOS 18.0 static executable (LC_UNIXTHREAD + stamped LC_BUILD_VERSION iOS 18.0)
 clang -target arm64-apple-ios18.0 -Oz -ffreestanding -fno-stack-protector -fno-builtin \
   -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_hello64.c" -o "${STAGE_DIR}/ios18_hello64.o"
 ld -arch arm64 -platform_version ios 18.0 18.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
   -o "${EXTRA_STAGE}/ios18_hello64" "${STAGE_DIR}/ios18_hello64.o" 2>/dev/null
 python3 "${IOS_DIR}/tools/stamp_lc_build_version.py" "${EXTRA_STAGE}/ios18_hello64"
 chmod 0755 "${EXTRA_STAGE}/ios18_hello64"
-echo "  /extra/ios18_hello64: $(wc -c < "${EXTRA_STAGE}/ios18_hello64") bytes (arm64 MH_MAGIC_64 iOS 18.0)"
+echo "  /extra/ios18_hello64: $(wc -c < "${EXTRA_STAGE}/ios18_hello64") bytes (arm64 static iOS 18.0)"
+
+# Genuine 64-bit ARM64 iOS 18.0 dynamic library (MH_DYLIB, LC_BUILD_VERSION iOS 18.0, EXPORTS_TRIE)
+clang -target arm64-apple-ios18.0 -fPIC -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/libSystem64.c" -o "${STAGE_DIR}/libSystem64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
+  -install_name /usr/lib/system/libsystem_kernel.dylib \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/libSystem64.dylib" "${STAGE_DIR}/libSystem64.o" 2>/dev/null
+python3 -c '
+import sys
+p = sys.argv[1]
+b = bytearray(open(p, "rb").read())
+old = b"/usr/lib/system/libsystem_kernel.dylib"
+ns = b"/usr/lib/libSystem.B.dylib"
+assert old in b, "install_name marker not found"
+open(p, "wb").write(b.replace(old, ns + b"\x00" * (len(old) - len(ns)), 1))
+' "${EXTRA_STAGE}/libSystem64.dylib"
+chmod 0755 "${EXTRA_STAGE}/libSystem64.dylib"
+echo "  /extra/libSystem64.dylib: $(wc -c < "${EXTRA_STAGE}/libSystem64.dylib") bytes (arm64 MH_DYLIB iOS 18.0)"
+
+# Genuine dynamically-linked PIE ARM64 iOS 18.0 executable (LC_BUILD_VERSION + LC_DYLD_CHAINED_FIXUPS)
+clang -target arm64-apple-ios18.0 -fPIC -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_dyn64.c" -o "${STAGE_DIR}/ios18_dyn64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_dyn64" "${STAGE_DIR}/ios18_dyn64.o" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_dyn64"
+echo "  /extra/ios18_dyn64: $(wc -c < "${EXTRA_STAGE}/ios18_dyn64") bytes (arm64 PIE dynamic iOS 18.0)"
+
+# Genuine ARM64e iOS 18.0 executable (CPU_SUBTYPE_ARM64E + PAC/BTI compat)
+clang -target arm64e-apple-ios18.0 -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_arm64e.c" -o "${STAGE_DIR}/ios18_arm64e.o"
+ld -arch arm64e -platform_version ios 18.0 18.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
+  -o "${EXTRA_STAGE}/ios18_arm64e" "${STAGE_DIR}/ios18_arm64e.o" 2>/dev/null
+python3 "${IOS_DIR}/tools/stamp_lc_build_version.py" "${EXTRA_STAGE}/ios18_arm64e"
+chmod 0755 "${EXTRA_STAGE}/ios18_arm64e"
+echo "  /extra/ios18_arm64e: $(wc -c < "${EXTRA_STAGE}/ios18_arm64e") bytes (arm64e MH_MAGIC_64 iOS 18.0)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

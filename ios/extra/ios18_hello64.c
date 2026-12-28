@@ -76,11 +76,10 @@ struct g_memstat_v2 {
 };
 
 struct g_zprint_meminfo {
-	uint64_t wired_bytes;
-	uint64_t capacity_bytes;
-	uint64_t zone_count;
-	uint64_t largest_bytes;
-	char     largest_name[64];
+	uint64_t flags, site, size, free, largest, collectable_bytes, mapped, peak;
+	unsigned short tag, zone, _resvA[2];
+	uint64_t _resv[3];
+	char     name[80];
 };
 
 __attribute__((used)) int g_main(void) {
@@ -123,7 +122,8 @@ __attribute__((used)) int g_main(void) {
 
 	struct g_zprint_meminfo zmi;
 	long r34 = a64_sys6(440, 34, 0, 0, (long)&zmi, sizeof(zmi), 0, &err);
-	if (err != 0 || r34 != (long)sizeof(zmi) || zmi.wired_bytes == 0ull || zmi.zone_count < 10ull || zmi.largest_name[0] == '\0') {
+	if (err != 0 || sizeof(zmi) != 176u || r34 != (long)sizeof(zmi) ||
+	    zmi.size == 0ull || zmi.zone < 10u || zmi.name[0] == '\0') {
 		a64_sys6(6, cfd, 0, 0, 0, 0, 0, &err);
 		return 0x46;
 	}

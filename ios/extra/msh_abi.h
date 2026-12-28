@@ -47,11 +47,19 @@ typedef unsigned int size_t;
 #define JETSAM_REASON_MEMORYSTATUS_MAX             17u
 
 struct jetsam_zprint_meminfo {
-	uint64_t wired_bytes;
-	uint64_t capacity_bytes;
-	uint64_t zone_count;
-	uint64_t largest_bytes;
-	char     largest_name[64];
+	uint64_t flags;
+	uint64_t site;
+	uint64_t size;
+	uint64_t free;
+	uint64_t largest;
+	uint64_t collectable_bytes;
+	uint64_t mapped;
+	uint64_t peak;
+	uint16_t tag;
+	uint16_t zone;
+	uint16_t _resvA[2];
+	uint64_t _resv[3];
+	char     name[80];
 };
 
 #define MSM_INPUT_LIVE_MAGIC   0x4c504e49u /* "INPL" */
@@ -135,7 +143,7 @@ _Static_assert(sizeof(struct msm_fb0_draw_text) == 64, "msm_fb0_draw_text layout
 _Static_assert(sizeof(struct memstat_prio_v2) == 128, "memstat_prio_v2 layout");
 _Static_assert(sizeof(struct msm_input_live_sample) == 48, "msm_input_live_sample layout");
 _Static_assert(sizeof(struct sockaddr_in6_32) == 28, "sockaddr_in6_32 layout");
-_Static_assert(sizeof(struct jetsam_zprint_meminfo) == 96, "jetsam_zprint_meminfo layout");
+_Static_assert(sizeof(struct jetsam_zprint_meminfo) == 176, "jetsam_zprint_meminfo layout");
 
 static inline int32_t sys0(int32_t num) {
 	register int32_t r0 __asm__("r0") = 0;

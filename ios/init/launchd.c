@@ -231,37 +231,47 @@ __attribute__((naked)) static void c_smp_tramp(void) {
 
 
 static void run_extra_msh_smoke(void) {
-	/* Verify Darwin 24 / iOS 18 live ZPRINT (cmd 32..34) before running /extra shell */
+	/* Verify Darwin 24 / iOS 18 upstream-aligned live ZPRINT (80 / 64 / 176 B) */
 	{
-		struct { uint64_t wired, cap, cnt, largest; char name[64]; } zmi;
+		struct {
+			uint64_t flags, site, size, free, largest, coll, mapped, peak;
+			uint16_t tag, zone, _resvA[2];
+			uint64_t _resv[3];
+			char     name[80];
+		} zmi;
 		for (uint32_t i = 0u; i < sizeof(zmi); i++) ((uint8_t *)&zmi)[i] = 0u;
 		int r34 = sys5(440, 34u, 0u, 0u, (uint32_t)&zmi, sizeof(zmi));
 		int r32_sz = sys5(440, 32u, 0u, 0u, 0u, 0u);
 		int r33_sz = sys5(440, 33u, 0u, 0u, 0u, 0u);
-		if (r34 == (int)sizeof(zmi) && zmi.wired > 0ull && zmi.cnt >= 10ull && zmi.name[0] != '\0' &&
-		    r32_sz >= 640 && (r32_sz % 64) == 0 && r33_sz >= 480 && (r33_sz % 48) == 0) {
-			static char zname64[64];
-			static uint64_t zinfo6[6];
-			int rn = sys5(440, 32u, 0u, 0u, (uint32_t)zname64, sizeof(zname64));
-			int ri = sys5(440, 33u, 0u, 0u, (uint32_t)zinfo6, sizeof(zinfo6));
-			if (rn == 64 && zname64[0] != '\0' && ri == 48 && zinfo6[3] > 0ull) {
+		if (sizeof(zmi) == 176u && r34 == 176 && zmi.size > 0ull && zmi.zone >= 10u && zmi.name[0] != '\0' &&
+		    r32_sz >= 800 && (r32_sz % 80) == 0 && r33_sz >= 640 && (r33_sz % 64) == 0) {
+			static char zname80[80];
+			static uint64_t zinfo8[8];
+			int rn = sys5(440, 32u, 0u, 0u, (uint32_t)zname80, sizeof(zname80));
+			int ri = sys5(440, 33u, 0u, 0u, (uint32_t)zinfo8, sizeof(zinfo8));
+			if (rn == 80 && zname80[0] != '\0' && ri == 64 && zinfo8[3] > 0ull) {
 				con_puts("D24_ZPRINT_CMD32_34_OK!");
 			}
 		}
 	}
-	/* Transparent kernel execve() of genuine 64-bit ARM64 iOS 18.0 binary -> /extra/arm64run */
-	{
+	/* Transparent kernel execve() of static ARM64, dynamic PIE ARM64, and ARM64e iOS 18.0 binaries */
+	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[3] = {
+		{ "/extra/ios18_hello64", "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
+		{ "/extra/ios18_dyn64",   "IOS18_DYN64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_arm64e",  "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
+	};
+	for (uint32_t i = 0u; i < 3u; i++) {
 		int32_t ic64 = 0;
 		int p64 = sys_fork_pair(&ic64);
 		if (ic64) {
-			char *av64[2] = { "/extra/ios18_hello64", (char *)0 };
+			char *av64[2] = { (char *)(uint32_t)k_arm64[i].path, (char *)0 };
 			char *ev64[1] = { (char *)0 };
-			sys3(59, (uint32_t)"/extra/ios18_hello64", (uint32_t)av64, (uint32_t)ev64);
+			sys3(59, (uint32_t)k_arm64[i].path, (uint32_t)av64, (uint32_t)ev64);
 			sys1(1, 0xd8);
 		} else if (p64 > 0) {
 			int st64 = 0;
 			sys4(7, (uint32_t)p64, (uint32_t)&st64, 0, 0);
-			if (((st64 >> 8) & 0xff) == 0x18) con_puts("ARM64_IOS18_KERNEL_EXEC_OK!");
+			if (((st64 >> 8) & 0xffu) == (uint32_t)k_arm64[i].rc) con_puts(k_arm64[i].banner);
 		}
 	}
 	int32_t icm = 0;
