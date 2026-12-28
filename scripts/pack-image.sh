@@ -53,7 +53,7 @@ chmod 0755 "${EXTRA_STAGE}/ios18_hello64"
 echo "  /extra/ios18_hello64: $(wc -c < "${EXTRA_STAGE}/ios18_hello64") bytes (arm64 static iOS 18.0)"
 
 # Genuine 64-bit ARM64 iOS 18.0 dynamic library (MH_DYLIB, LC_BUILD_VERSION iOS 18.0, EXPORTS_TRIE)
-clang -target arm64-apple-ios18.0 -fPIC -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+clang -target arm64-apple-ios18.0 -fPIC -Oz -fblocks -ffreestanding -fno-stack-protector -fno-builtin \
   -mno-outline-atomics -c "${IOS_DIR}/extra/libSystem64.c" -o "${STAGE_DIR}/libSystem64.o"
 ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
   -install_name /usr/lib/system/libsystem_kernel.dylib \
@@ -147,6 +147,28 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_app"
 echo "  /extra/ios18_app: $(wc -c < "${EXTRA_STAGE}/ios18_app") bytes (arm64 ObjC UIKit PIE app)"
+
+# Classic LC_DYLD_INFO_ONLY (-no_fixup_chains) ARM64 PIE binary
+clang -target arm64-apple-ios14.0 -fPIC -O2 -ffreestanding -fno-stack-protector -fno-builtin -mno-outline-atomics \
+  -c "${IOS_DIR}/extra/ios18_classic64.c" -o "${STAGE_DIR}/ios18_classic64.o"
+ld -arch arm64 -platform_version ios 14.0 14.0 -no_fixup_chains -undefined dynamic_lookup -execute -pie -e _main \
+  -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_classic64" "${STAGE_DIR}/ios18_classic64.o" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_classic64"
+echo "  /extra/ios18_classic64: $(wc -c < "${EXTRA_STAGE}/ios18_classic64") bytes (arm64 LC_DYLD_INFO_ONLY PIE)"
+
+# Genuine Objective-C++20 -O2 -fobjc-arc -fblocks iOS 18.0 modern app
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -ffreestanding -fno-stack-protector -fno-builtin -fno-exceptions -fno-rtti \
+  -mno-outline-atomics -Wno-objc-root-class \
+  -c "${IOS_DIR}/extra/ios18_modern.mm" -o "${STAGE_DIR}/ios18_modern.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_modern" "${STAGE_DIR}/ios18_modern.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_modern"
+echo "  /extra/ios18_modern: $(wc -c < "${EXTRA_STAGE}/ios18_modern") bytes (arm64 ObjC++20 O2 ARC Blocks MT)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

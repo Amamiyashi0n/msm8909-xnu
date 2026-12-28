@@ -1,29 +1,49 @@
 /*
  * Genuine 64-bit ARM64 iOS 18.0 /usr/lib/libSystem.B.dylib (MH_DYLIB,
  * LC_BUILD_VERSION ios 18.0, LC_DYLD_EXPORTS_TRIE) loaded by /extra/arm64run.
- * Provides free-list heap allocation, string/snprintf helpers, full Darwin BSD
- * filesystem/process/socket/kqueue/kevent64/Darwin-24 APIs, and dyld/dlopen
- * image discovery with Objective-C load notification hook.
+ * Provides:
+ *   - Thread-safe free-list heap allocator (malloc/calloc/realloc/free)
+ *   - os_unfair_lock (ldaxr/stlxr + Darwin ulock_wait/ulock_wake)
+ *   - Real multi-core pthreads (TPIDR_EL0 TCB, TLS keys, mutex, cond, once)
+ *   - _tlv_bootstrap runtime supporting genuine C/C++20 thread_local variables
+ *   - libdispatch subset (dispatch_once, async, sync, queues, dispatch_group)
+ *   - Objective-C Blocks runtime (_Block_copy/release/assign/dispose)
+ *   - C++20 ABI essentials (__cxa_atexit, __cxa_guard_*, new/delete, pure_virtual)
+ *   - Full Darwin BSD/POSIX/at-dir/vector-IO/socket/kqueue/kevent64/dladdr/statfs bridge
  */
 #include <stdarg.h>
 
 typedef unsigned int uint32_t;
 typedef int int32_t;
 typedef unsigned short uint16_t;
+typedef short int16_t;
 typedef unsigned char uint8_t;
 typedef unsigned long long uint64_t;
 typedef long long int64_t;
 typedef unsigned long size_t;
 typedef long ssize_t;
 
-#define A64_HC_DLOPEN       0x180001l
-#define A64_HC_DLSYM        0x180002l
-#define A64_HC_DLCLOSE      0x180003l
-#define A64_HC_IMAGE_COUNT  0x180004l
-#define A64_HC_IMAGE_HEADER 0x180005l
+#define A64_HC_DLOPEN        0x180001l
+#define A64_HC_DLSYM         0x180002l
+#define A64_HC_DLCLOSE       0x180003l
+#define A64_HC_IMAGE_COUNT   0x180004l
+#define A64_HC_IMAGE_HEADER  0x180005l
+#define A64_HC_DLADDR        0x180006l
+#define A64_HC_THREAD_CREATE 0x180007l
+#define A64_HC_THREAD_JOIN   0x180008l
+#define A64_HC_YIELD         0x180009l
+#define A64_HC_TLV_TEMPLATE  0x18000al
+
+typedef struct { uint32_t _os_unfair_lock_opaque; } os_unfair_lock;
+typedef struct { uint64_t tid; void *keys[32]; void *tlv[16]; } a64_tcb_t;
+typedef struct { void *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } Dl_info;
 
 static volatile uint32_t g_dylib_ctor_ran = 0u;
 static void (*g_objc_notify_fn)(const void *mh) = (void (*)(const void *))0;
+static void *(*g_objc_retain_hook)(void *obj) = (void *(*)(void *))0;
+static void (*g_objc_release_hook)(void *obj) = (void (*)(void *))0;
+static os_unfair_lock g_alloc_lock = { 0u };
+static a64_tcb_t g_main_tcb = { 1ull, { 0 }, { 0 } };
 
 struct alloc_hdr {
 	size_t size;
@@ -31,7 +51,7 @@ struct alloc_hdr {
 	uint32_t magic;
 	struct alloc_hdr *next;
 	uint64_t _pad16;
-}; /* 32 B: keeps every returned pointer 16-byte aligned for ARM64 */
+};
 static struct alloc_hdr *g_alloc_head = (struct alloc_hdr *)0;
 
 static inline long sc6(long num, long a0, long a1, long a2, long a3, long a4, long a5, int *out_err) {
@@ -52,7 +72,6 @@ static inline long sc6(long num, long a0, long a1, long a2, long a3, long a4, lo
 	if (out_err) *out_err = cf ? (int)x0 : 0;
 	return cf ? -1 : x0;
 }
-
 static inline long sc7(long num, long a0, long a1, long a2, long a3, long a4, long a5, long a6, int *out_err) {
 	register long x0 __asm__("x0") = a0;
 	register long x1 __asm__("x1") = a1;
@@ -72,7 +91,6 @@ static inline long sc7(long num, long a0, long a1, long a2, long a3, long a4, lo
 	if (out_err) *out_err = cf ? (int)x0 : 0;
 	return cf ? -1 : x0;
 }
-
 static inline long sc0_pair(long num, long *out_x1, int *out_err) {
 	register long x0 __asm__("x0") = 0;
 	register long x1 __asm__("x1") = 0;
@@ -89,25 +107,62 @@ static inline long sc0_pair(long num, long *out_x1, int *out_err) {
 	return cf ? -1 : x0;
 }
 
+static inline uint64_t get_tpidr(void) {
+	uint64_t v = 0ull;
+	__asm__ volatile("mrs %0, tpidr_el0" : "=r"(v));
+	return v;
+}
+static inline void set_tpidr(uint64_t v) {
+	__asm__ volatile("msr tpidr_el0, %0" :: "r"(v));
+}
+static a64_tcb_t *cur_tcb(void) {
+	uint64_t tp = get_tpidr();
+	if (!tp) { set_tpidr((uint64_t)(size_t)&g_main_tcb); return &g_main_tcb; }
+	return (a64_tcb_t *)(size_t)tp;
+}
+
+static inline uint32_t cas32_acq(volatile uint32_t *p, uint32_t exp, uint32_t des) {
+	return __atomic_compare_exchange_n(p, &exp, des, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) ? exp : exp;
+}
+
+void os_unfair_lock_lock(os_unfair_lock *lk) {
+	uint32_t tid = (uint32_t)cur_tcb()->tid;
+	if (!tid) tid = 1u;
+	uint32_t token = (tid << 2) | 1u;
+	for (;;) {
+		uint32_t exp = 0u;
+		if (__atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &exp, token, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+		int err = 0;
+		(void)sc6(515, 1, (long)&lk->_os_unfair_lock_opaque, (long)exp, 5000, 0, 0, &err);
+	}
+}
+int os_unfair_lock_trylock(os_unfair_lock *lk) {
+	uint32_t tid = (uint32_t)cur_tcb()->tid;
+	if (!tid) tid = 1u;
+	uint32_t exp = 0u;
+	return __atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &exp, (tid << 2) | 1u, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) ? 1 : 0;
+}
+void os_unfair_lock_unlock(os_unfair_lock *lk) {
+	__atomic_store_n(&lk->_os_unfair_lock_opaque, 0u, __ATOMIC_RELEASE);
+	int err = 0;
+	(void)sc6(516, 0x0101, (long)&lk->_os_unfair_lock_opaque, 0, 0, 0, 0, &err);
+}
+
 __attribute__((constructor)) static void libsys64_init(void) {
-	g_dylib_ctor_ran = 0x1818u;
+	g_dylib_ctor_ran = 0x1819u;
+	set_tpidr((uint64_t)(size_t)&g_main_tcb);
 }
-
 uint32_t ios18_lib_version(void) {
-	return (g_dylib_ctor_ran == 0x1818u) ? 0x00120000u : 0u;
+	return (g_dylib_ctor_ran == 0x1819u) ? 0x00120000u : 0u;
 }
 
-size_t ios18_strlen(const char *s) {
-	size_t n = 0; if (!s) return 0; while (s[n]) n++; return n;
-}
+size_t ios18_strlen(const char *s) { size_t n = 0; if (!s) return 0; while (s[n]) n++; return n; }
 int ios18_strcmp(const char *a, const char *b) {
 	while (*a && *a == *b) { a++; b++; }
 	return (int)(uint8_t)*a - (int)(uint8_t)*b;
 }
 int ios18_strncmp(const char *a, const char *b, size_t n) {
-	for (size_t i = 0; i < n; i++) {
-		if (a[i] != b[i] || !a[i]) return (int)(uint8_t)a[i] - (int)(uint8_t)b[i];
-	}
+	for (size_t i = 0; i < n; i++) if (a[i] != b[i] || !a[i]) return (int)(uint8_t)a[i] - (int)(uint8_t)b[i];
 	return 0;
 }
 size_t ios18_strlcpy(char *dst, const char *src, size_t cap) {
@@ -119,20 +174,27 @@ size_t ios18_strlcpy(char *dst, const char *src, size_t cap) {
 	}
 	return sl;
 }
+char *ios18_strchr(const char *s, int c) {
+	if (!s) return (char *)0;
+	for (; *s; s++) if (*s == (char)c) return (char *)s;
+	return (c == 0) ? (char *)s : (char *)0;
+}
+char *ios18_strstr(const char *hay, const char *needle) {
+	if (!hay || !needle) return (char *)0;
+	size_t nl = ios18_strlen(needle);
+	if (nl == 0) return (char *)hay;
+	for (; *hay; hay++) if (ios18_strncmp(hay, needle, nl) == 0) return (char *)hay;
+	return (char *)0;
+}
 void *ios18_memset(void *dst, int c, size_t n) {
-	uint8_t *d = (uint8_t *)dst;
-	for (size_t i = 0; i < n; i++) d[i] = (uint8_t)c;
-	return dst;
+	uint8_t *d = (uint8_t *)dst; for (size_t i = 0; i < n; i++) d[i] = (uint8_t)c; return dst;
 }
 void *ios18_memcpy(void *dst, const void *src, size_t n) {
-	uint8_t *d = (uint8_t *)dst;
-	const uint8_t *s = (const uint8_t *)src;
-	for (size_t i = 0; i < n; i++) d[i] = s[i];
-	return dst;
+	uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src;
+	for (size_t i = 0; i < n; i++) d[i] = s[i]; return dst;
 }
 void *ios18_memmove(void *dst, const void *src, size_t n) {
-	uint8_t *d = (uint8_t *)dst;
-	const uint8_t *s = (const uint8_t *)src;
+	uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src;
 	if (d < s) { for (size_t i = 0; i < n; i++) d[i] = s[i]; }
 	else if (d > s) { for (size_t i = n; i > 0; i--) d[i - 1] = s[i - 1]; }
 	return dst;
@@ -148,177 +210,139 @@ uint32_t ios18_fnv1a(const uint8_t *buf, uint32_t len) {
 	return h ? h : 1u;
 }
 
-static void sn_emit(char *out, size_t cap, size_t *pos, char c) {
-	if (*pos + 1 < cap) out[*pos] = c;
-	(*pos)++;
-}
+static void sn_emit(char *out, size_t cap, size_t *pos, char c) { if (*pos + 1 < cap) out[*pos] = c; (*pos)++; }
 static void sn_u64(char *out, size_t cap, size_t *pos, uint64_t v, unsigned base, int width, char pad) {
-	char tmp[24];
-	int n = 0;
-	static const char hex[] = "0123456789abcdef";
+	char tmp[24]; int n = 0; static const char hex[] = "0123456789abcdef";
 	if (v == 0) tmp[n++] = '0';
 	while (v > 0 && n < 24) { tmp[n++] = hex[v % base]; v /= base; }
 	while (n < width) { sn_emit(out, cap, pos, pad); width--; }
 	while (n > 0) sn_emit(out, cap, pos, tmp[--n]);
 }
 int ios18_snprintf(char *out, size_t cap, const char *fmt, ...) {
-	va_list ap;
-	va_start(ap, fmt);
-	size_t pos = 0;
+	va_list ap; va_start(ap, fmt); size_t pos = 0;
 	for (const char *p = fmt; *p; p++) {
 		if (*p != '%') { sn_emit(out, cap, &pos, *p); continue; }
-		p++;
-		char pad = ' ';
-		int width = 0, is_long = 0;
+		p++; char pad = ' '; int width = 0, is_long = 0;
 		if (*p == '0') { pad = '0'; p++; }
 		while (*p >= '0' && *p <= '9') { width = width * 10 + (*p - '0'); p++; }
 		while (*p == 'l') { is_long++; p++; }
-		if (*p == 's') {
-			const char *s = va_arg(ap, const char *);
-			if (!s) s = "(null)";
-			while (*s) sn_emit(out, cap, &pos, *s++);
-		} else if (*p == 'd' || *p == 'i') {
+		if (*p == 's') { const char *s = va_arg(ap, const char *); if (!s) s = "(null)"; while (*s) sn_emit(out, cap, &pos, *s++); }
+		else if (*p == 'd' || *p == 'i') {
 			int64_t v = is_long ? va_arg(ap, int64_t) : (int64_t)va_arg(ap, int);
 			if (v < 0) { sn_emit(out, cap, &pos, '-'); v = -v; }
 			sn_u64(out, cap, &pos, (uint64_t)v, 10u, width, pad);
-		} else if (*p == 'u') {
-			uint64_t v = is_long ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int);
-			sn_u64(out, cap, &pos, v, 10u, width, pad);
-		} else if (*p == 'x' || *p == 'X') {
-			uint64_t v = is_long ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int);
-			sn_u64(out, cap, &pos, v, 16u, width, pad);
-		} else if (*p == 'c') {
-			sn_emit(out, cap, &pos, (char)va_arg(ap, int));
-		} else if (*p == '%') {
-			sn_emit(out, cap, &pos, '%');
-		}
+		} else if (*p == 'u') sn_u64(out, cap, &pos, is_long ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int), 10u, width, pad);
+		else if (*p == 'x' || *p == 'X') sn_u64(out, cap, &pos, is_long ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int), 16u, width, pad);
+		else if (*p == 'c') sn_emit(out, cap, &pos, (char)va_arg(ap, int));
+		else if (*p == '%') sn_emit(out, cap, &pos, '%');
 	}
 	if (cap > 0) out[(pos < cap) ? pos : (cap - 1)] = '\0';
-	va_end(ap);
-	return (int)pos;
+	va_end(ap); return (int)pos;
 }
 
-/* dyld & dlopen bridge */
-uint32_t ios18_dyld_image_count(void) {
-	int err = 0; return (uint32_t)sc6(A64_HC_IMAGE_COUNT, 0, 0, 0, 0, 0, 0, &err);
+/* dyld & dlopen/dladdr bridge */
+uint32_t ios18_dyld_image_count(void) { int e = 0; return (uint32_t)sc6(A64_HC_IMAGE_COUNT, 0, 0, 0, 0, 0, 0, &e); }
+const void *ios18_dyld_get_image_header(uint32_t idx) { int e = 0; return (const void *)sc6(A64_HC_IMAGE_HEADER, (long)idx, 0, 0, 0, 0, 0, &e); }
+void ios18_objc_register_image_notifier(void (*fn)(const void *mh)) { g_objc_notify_fn = fn; }
+void ios18_register_objc_retain_release(void *(*ret_fn)(void *), void (*rel_fn)(void *)) {
+	g_objc_retain_hook = ret_fn; g_objc_release_hook = rel_fn;
 }
-const void *ios18_dyld_get_image_header(uint32_t idx) {
-	int err = 0; return (const void *)sc6(A64_HC_IMAGE_HEADER, (long)idx, 0, 0, 0, 0, 0, &err);
-}
-void ios18_objc_register_image_notifier(void (*fn)(const void *mh)) {
-	g_objc_notify_fn = fn;
-}
+void dyld_stub_binder(void) {}
 void *ios18_dlopen(const char *path, int mode) {
 	int err = 0;
 	uint32_t before = ios18_dyld_image_count();
 	long h = sc6(A64_HC_DLOPEN, (long)path, (long)mode, 0, 0, 0, 0, &err);
 	if (h > 0 && g_objc_notify_fn) {
 		uint32_t after = ios18_dyld_image_count();
-		for (uint32_t i = before; i < after; i++) {
-			g_objc_notify_fn(ios18_dyld_get_image_header(i));
-		}
+		for (uint32_t i = before; i < after; i++) g_objc_notify_fn(ios18_dyld_get_image_header(i));
 	}
 	return (void *)h;
 }
-void *ios18_dlsym(void *handle, const char *sym) {
-	int err = 0; return (void *)sc6(A64_HC_DLSYM, (long)handle, (long)sym, 0, 0, 0, 0, &err);
-}
-int ios18_dlclose(void *handle) {
-	int err = 0; return (int)sc6(A64_HC_DLCLOSE, (long)handle, 0, 0, 0, 0, 0, &err);
-}
+void *ios18_dlsym(void *handle, const char *sym) { int e = 0; return (void *)sc6(A64_HC_DLSYM, (long)handle, (long)sym, 0, 0, 0, 0, &e); }
+int ios18_dlclose(void *handle) { int e = 0; return (int)sc6(A64_HC_DLCLOSE, (long)handle, 0, 0, 0, 0, 0, &e); }
+int ios18_dladdr(const void *addr, Dl_info *info) { int e = 0; return (int)sc6(A64_HC_DLADDR, (long)addr, (long)info, 0, 0, 0, 0, &e); }
 
-/* BSD / POSIX syscalls */
-int sys_open(const char *path, int flags, int mode) {
-	int err = 0; return (int)sc6(5, (long)path, flags, mode, 0, 0, 0, &err);
+/* BSD / POSIX / *at / vector-IO syscalls */
+int sys_open(const char *p, int f, int m) { int e = 0; return (int)sc6(5, (long)p, f, m, 0, 0, 0, &e); }
+long sys_read(int fd, void *b, size_t n) { int e = 0; return sc6(3, fd, (long)b, (long)n, 0, 0, 0, &e); }
+long sys_write(int fd, const void *b, size_t n) { int e = 0; return sc6(4, fd, (long)b, (long)n, 0, 0, 0, &e); }
+int sys_close(int fd) { int e = 0; return (int)sc6(6, fd, 0, 0, 0, 0, 0, &e); }
+void sys_exit(int c) { int e = 0; (void)sc6(1, c, 0, 0, 0, 0, 0, &e); for (;;) {} }
+int sys_fork(void) { int e = 0; long ic = 0; long r = sc0_pair(2, &ic, &e); return e ? -1 : (ic ? 0 : (int)r); }
+int sys_wait4(int pid, int *st, int o) { int e = 0; return (int)sc6(7, pid, (long)st, o, 0, 0, 0, &e); }
+int sys_pipe(int fds[2]) { int e = 0; long w = -1; long r = sc0_pair(42, &w, &e); if (e) return -1; fds[0] = (int)r; fds[1] = (int)w; return 0; }
+int sys_dup(int fd) { int e = 0; return (int)sc6(41, fd, 0, 0, 0, 0, 0, &e); }
+int sys_dup2(int a, int b) { int e = 0; return (int)sc6(90, a, b, 0, 0, 0, 0, &e); }
+int sys_unlink(const char *p) { int e = 0; return (int)sc6(10, (long)p, 0, 0, 0, 0, 0, &e); }
+int sys_mkdir(const char *p, int m) { int e = 0; return (int)sc6(136, (long)p, m, 0, 0, 0, 0, &e); }
+int sys_rmdir(const char *p) { int e = 0; return (int)sc6(137, (long)p, 0, 0, 0, 0, 0, &e); }
+int sys_symlink(const char *t, const char *l) { int e = 0; return (int)sc6(57, (long)t, (long)l, 0, 0, 0, 0, &e); }
+long sys_readlink(const char *p, char *b, size_t n) { int e = 0; return sc6(58, (long)p, (long)b, (long)n, 0, 0, 0, &e); }
+int sys_ftruncate(int fd, int64_t len) { int e = 0; return (int)sc6(201, fd, (long)len, 0, 0, 0, 0, &e); }
+long sys_pread(int fd, void *b, size_t n, int64_t o) { int e = 0; return sc6(153, fd, (long)b, (long)n, (long)o, 0, 0, &e); }
+long sys_pwrite(int fd, const void *b, size_t n, int64_t o) { int e = 0; return sc6(154, fd, (long)b, (long)n, (long)o, 0, 0, &e); }
+long sys_readv(int fd, const void *iv, int cnt) { int e = 0; return sc6(120, fd, (long)iv, cnt, 0, 0, 0, &e); }
+long sys_writev(int fd, const void *iv, int cnt) { int e = 0; return sc6(121, fd, (long)iv, cnt, 0, 0, 0, &e); }
+long sys_getdirentries64(int fd, void *b, size_t n, int64_t *p) { int e = 0; return sc6(344, fd, (long)b, (long)n, (long)p, 0, 0, &e); }
+int sys_openat(int d, const char *p, int f, int m) { int e = 0; return (int)sc6(463, d, (long)p, f, m, 0, 0, &e); }
+int sys_renameat(int d1, const char *p1, int d2, const char *p2) { int e = 0; return (int)sc6(465, d1, (long)p1, d2, (long)p2, 0, 0, &e); }
+int sys_fstatat(int d, const char *p, void *st144, int fl) { int e = 0; return (int)sc6(470, d, (long)p, (long)st144, fl, 0, 0, &e); }
+int sys_unlinkat(int d, const char *p, int fl) { int e = 0; return (int)sc6(472, d, (long)p, fl, 0, 0, 0, &e); }
+long sys_readlinkat(int d, const char *p, char *b, size_t n) { int e = 0; return sc6(473, d, (long)p, (long)b, (long)n, 0, 0, &e); }
+int sys_symlinkat(const char *t, int d, const char *l) { int e = 0; return (int)sc6(474, (long)t, d, (long)l, 0, 0, 0, &e); }
+int sys_mkdirat(int d, const char *p, int m) { int e = 0; return (int)sc6(475, d, (long)p, m, 0, 0, 0, &e); }
+int sys_getrlimit(int res, void *rl16) { int e = 0; return (int)sc6(194, res, (long)rl16, 0, 0, 0, 0, &e); }
+int sys_statfs(const char *p, void *sf) { int e = 0; return (int)sc6(345, (long)p, (long)sf, 0, 0, 0, 0, &e); }
+int sys_getpid(void) { int e = 0; return (int)sc6(20, 0, 0, 0, 0, 0, 0, &e); }
+int sys_ioctl(int fd, unsigned long req, void *arg) { int e = 0; return (int)sc6(54, fd, (long)req, (long)arg, 0, 0, 0, &e); }
+int sys_fstat(int fd, void *st144) { int e = 0; return (int)sc6(339, fd, (long)st144, 0, 0, 0, 0, &e); }
+int sys_fcntl(int fd, int cmd, long arg) { int e = 0; return (int)sc6(92, fd, cmd, arg, 0, 0, 0, &e); }
+int sys_socket(int d, int t, int p) { int e = 0; return (int)sc6(97, d, t, p, 0, 0, 0, &e); }
+int sys_bind(int s, const void *a, uint32_t l) { int e = 0; return (int)sc6(104, s, (long)a, l, 0, 0, 0, &e); }
+int sys_listen(int s, int b) { int e = 0; return (int)sc6(106, s, b, 0, 0, 0, 0, &e); }
+int sys_accept(int s, void *a, uint32_t *l) { int e = 0; return (int)sc6(30, s, (long)a, (long)l, 0, 0, 0, &e); }
+int sys_connect(int s, const void *a, uint32_t l) { int e = 0; return (int)sc6(98, s, (long)a, l, 0, 0, 0, &e); }
+long sys_sendto(int s, const void *b, size_t n, int f, const void *to, uint32_t tl) { int e = 0; return sc6(133, s, (long)b, (long)n, f, (long)to, tl, &e); }
+long sys_recvfrom(int s, void *b, size_t n, int f, void *fr, uint32_t *fl) { int e = 0; return sc6(29, s, (long)b, (long)n, f, (long)fr, (long)fl, &e); }
+int sys_setsockopt(int s, int lv, int nm, const void *v, uint32_t vl) { int e = 0; return (int)sc6(105, s, lv, nm, (long)v, vl, 0, &e); }
+int sys_kqueue(void) { int e = 0; return (int)sc6(362, 0, 0, 0, 0, 0, 0, &e); }
+int sys_kevent(int kq, const void *cl, int nch, void *el, int nev, const void *ts) { int e = 0; return (int)sc6(363, kq, (long)cl, nch, (long)el, nev, (long)ts, &e); }
+int sys_kevent64(int kq, const void *cl, int nch, void *el, int nev, uint32_t flags, const void *ts) { int e = 0; return (int)sc7(369, kq, (long)cl, nch, (long)el, nev, flags, (long)ts, &e); }
+int sys_poll(void *fds, uint32_t nfds, int to) { int e = 0; return (int)sc6(230, (long)fds, nfds, to, 0, 0, 0, &e); }
+void *sys_mmap(void *addr, size_t len, int prot, int flags, int fd, long off) {
+	int e = 0; long r = sc6(197, (long)addr, (long)len, prot, flags, fd, off, &e);
+	return (e || r == -1) ? (void *)0 : (void *)r;
 }
-long sys_read(int fd, void *buf, size_t len) {
-	int err = 0; return sc6(3, fd, (long)buf, (long)len, 0, 0, 0, &err);
+int sys_munmap(void *addr, size_t len) { int e = 0; return (int)sc6(73, (long)addr, (long)len, 0, 0, 0, 0, &e); }
+int sys_mprotect(void *addr, size_t len, int prot) { int e = 0; return (int)sc6(74, (long)addr, (long)len, prot, 0, 0, 0, &e); }
+int sys_getentropy(void *buf, size_t len) { int e = 0; return (int)sc6(500, (long)buf, (long)len, 0, 0, 0, 0, &e); }
+long sys_memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, void *buf, size_t sz) {
+	int e = 0; long r = sc6(440, cmd, pid, flags, (long)buf, (long)sz, 0, &e);
+	return e ? -e : r;
 }
-long sys_write(int fd, const void *buf, size_t len) {
-	int err = 0; return sc6(4, fd, (long)buf, (long)len, 0, 0, 0, &err);
+int sys_coalition_policy_get(uint64_t cid, uint32_t flavor, int *out_err) { return (int)sc6(557, (long)cid, flavor, 0, 0, 0, 0, out_err); }
+int sys_sysctlbyname(const char *name, void *oldp, size_t *oldlenp) {
+	int e = 0; return (int)sc6(274, (long)name, ios18_strlen(name), (long)oldp, (long)oldlenp, 0, 0, &e);
 }
-int sys_close(int fd) {
-	int err = 0; return (int)sc6(6, fd, 0, 0, 0, 0, 0, &err);
-}
-void sys_exit(int code) {
-	int err = 0; (void)sc6(1, code, 0, 0, 0, 0, 0, &err); for (;;) {}
-}
-int sys_fork(void) {
-	int err = 0; long is_child = 0;
-	long r = sc0_pair(2, &is_child, &err);
-	if (err != 0) return -1;
-	return is_child ? 0 : (int)r;
-}
-int sys_wait4(int pid, int *status, int opts) {
-	int err = 0; return (int)sc6(7, pid, (long)status, opts, 0, 0, 0, &err);
-}
-int sys_pipe(int fds[2]) {
-	int err = 0; long wfd = -1;
-	long rfd = sc0_pair(42, &wfd, &err);
-	if (err != 0) return -1;
-	fds[0] = (int)rfd; fds[1] = (int)wfd;
+int sys_gettimeofday(int64_t tv[2]) { int e = 0; return (int)sc6(116, (long)tv, 0, 0, 0, 0, 0, &e); }
+int sys_clock_gettime(int clk_id, int64_t ts[2]) {
+	(void)clk_id;
+	int64_t tv[2] = { 0, 0 };
+	if (sys_gettimeofday(tv) != 0) return -1;
+	ts[0] = tv[0]; ts[1] = tv[1] * 1000;
 	return 0;
 }
-int sys_dup(int fd) { int err = 0; return (int)sc6(41, fd, 0, 0, 0, 0, 0, &err); }
-int sys_dup2(int a, int b) { int err = 0; return (int)sc6(90, a, b, 0, 0, 0, 0, &err); }
-int sys_unlink(const char *p) { int err = 0; return (int)sc6(10, (long)p, 0, 0, 0, 0, 0, &err); }
-int sys_mkdir(const char *p, int m) { int err = 0; return (int)sc6(136, (long)p, m, 0, 0, 0, 0, &err); }
-int sys_rmdir(const char *p) { int err = 0; return (int)sc6(137, (long)p, 0, 0, 0, 0, 0, &err); }
-int sys_symlink(const char *t, const char *l) { int err = 0; return (int)sc6(57, (long)t, (long)l, 0, 0, 0, 0, &err); }
-long sys_readlink(const char *p, char *b, size_t n) { int err = 0; return sc6(58, (long)p, (long)b, (long)n, 0, 0, 0, &err); }
-int sys_ftruncate(int fd, int64_t len) { int err = 0; return (int)sc6(201, fd, (long)len, 0, 0, 0, 0, &err); }
-long sys_pread(int fd, void *buf, size_t n, int64_t off) { int err = 0; return sc6(153, fd, (long)buf, (long)n, (long)off, 0, 0, &err); }
-long sys_pwrite(int fd, const void *buf, size_t n, int64_t off) { int err = 0; return sc6(154, fd, (long)buf, (long)n, (long)off, 0, 0, &err); }
-long sys_getdirentries64(int fd, void *buf, size_t n, int64_t *pos) { int err = 0; return sc6(344, fd, (long)buf, (long)n, (long)pos, 0, 0, &err); }
-int sys_getpid(void) { int err = 0; return (int)sc6(20, 0, 0, 0, 0, 0, 0, &err); }
-int sys_ioctl(int fd, unsigned long req, void *arg) { int err = 0; return (int)sc6(54, fd, (long)req, (long)arg, 0, 0, 0, &err); }
-int sys_fstat(int fd, void *st144) { int err = 0; return (int)sc6(339, fd, (long)st144, 0, 0, 0, 0, &err); }
-int sys_fcntl(int fd, int cmd, long arg) { int err = 0; return (int)sc6(92, fd, cmd, arg, 0, 0, 0, &err); }
-int sys_socket(int d, int t, int p) { int err = 0; return (int)sc6(97, d, t, p, 0, 0, 0, &err); }
-int sys_bind(int s, const void *a, uint32_t l) { int err = 0; return (int)sc6(104, s, (long)a, l, 0, 0, 0, &err); }
-int sys_listen(int s, int b) { int err = 0; return (int)sc6(106, s, b, 0, 0, 0, 0, &err); }
-int sys_accept(int s, void *a, uint32_t *l) { int err = 0; return (int)sc6(30, s, (long)a, (long)l, 0, 0, 0, &err); }
-int sys_connect(int s, const void *a, uint32_t l) { int err = 0; return (int)sc6(98, s, (long)a, l, 0, 0, 0, &err); }
-long sys_sendto(int s, const void *b, size_t n, int f, const void *to, uint32_t tl) { int err = 0; return sc6(133, s, (long)b, (long)n, f, (long)to, tl, &err); }
-long sys_recvfrom(int s, void *b, size_t n, int f, void *fr, uint32_t *fl) { int err = 0; return sc6(29, s, (long)b, (long)n, f, (long)fr, (long)fl, &err); }
-int sys_setsockopt(int s, int lv, int nm, const void *v, uint32_t vl) { int err = 0; return (int)sc6(105, s, lv, nm, (long)v, vl, 0, &err); }
-int sys_kqueue(void) { int err = 0; return (int)sc6(362, 0, 0, 0, 0, 0, 0, &err); }
-int sys_kevent(int kq, const void *cl, int nch, void *el, int nev, const void *ts) { int err = 0; return (int)sc6(363, kq, (long)cl, nch, (long)el, nev, (long)ts, &err); }
-int sys_kevent64(int kq, const void *cl, int nch, void *el, int nev, uint32_t flags, const void *ts) { int err = 0; return (int)sc7(369, kq, (long)cl, nch, (long)el, nev, flags, (long)ts, &err); }
-int sys_poll(void *fds, uint32_t nfds, int to) { int err = 0; return (int)sc6(230, (long)fds, nfds, to, 0, 0, 0, &err); }
-void *sys_mmap(void *addr, size_t len, int prot, int flags, int fd, long off) {
-	int err = 0;
-	long r = sc6(197, (long)addr, (long)len, prot, flags, fd, off, &err);
-	return (err != 0 || r == -1) ? (void *)0 : (void *)r;
-}
-int sys_munmap(void *addr, size_t len) { int err = 0; return (int)sc6(73, (long)addr, (long)len, 0, 0, 0, 0, &err); }
-int sys_mprotect(void *addr, size_t len, int prot) { int err = 0; return (int)sc6(74, (long)addr, (long)len, prot, 0, 0, 0, &err); }
-int sys_getentropy(void *buf, size_t len) { int err = 0; return (int)sc6(500, (long)buf, (long)len, 0, 0, 0, 0, &err); }
-long sys_memorystatus_control(uint32_t cmd, int32_t pid, uint32_t flags, void *buf, size_t sz) {
-	int err = 0;
-	long r = sc6(440, cmd, pid, flags, (long)buf, (long)sz, 0, &err);
-	return err ? -err : r;
-}
-int sys_coalition_policy_get(uint64_t cid, uint32_t flavor, int *out_err) {
-	return (int)sc6(557, (long)cid, flavor, 0, 0, 0, 0, out_err);
-}
-int sys_sysctlbyname(const char *name, void *oldp, size_t *oldlenp) {
-	int nm[2] = { 0, 3 };
-	int mib[8];
-	size_t mlen = sizeof(mib);
-	int err = 0;
-	if (sc6(202, (long)nm, 2, (long)mib, (long)&mlen, (long)name, (long)ios18_strlen(name), &err) != 0 || err != 0) return -1;
-	if (sc6(202, (long)mib, (long)(mlen / 4u), (long)oldp, (long)oldlenp, 0, 0, &err) != 0 || err != 0) return -1;
+int ios18_mach_timebase_info(uint32_t out[2]) {
+	out[0] = 125u; out[1] = 24u; /* 19.2 MHz MSM8909 Arch Timer */
 	return 0;
 }
 uint64_t ios18_mach_absolute_time(void) {
-	uint64_t v = 0ull;
-	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(v));
-	return v;
+	uint64_t v = 0ull; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v;
 }
+int ios18_sched_yield(void) { int e = 0; return (int)sc6(A64_HC_YIELD, 0, 0, 0, 0, 0, 0, &e); }
 
-/* Real free-list allocator with block splitting & 16-byte aligned reuse */
-void *ios18_malloc(size_t n) {
+/* Thread-safe free-list allocator with block splitting & 16-byte alignment */
+static void *malloc_locked(size_t n) {
 	if (n == 0) n = 16;
 	size_t an = (n + 15ul) & ~15ul;
 	for (struct alloc_hdr *h = g_alloc_head; h; h = h->next) {
@@ -326,12 +350,8 @@ void *ios18_malloc(size_t n) {
 			if (h->size >= an + sizeof(struct alloc_hdr) + 16ul) {
 				struct alloc_hdr *tail = (struct alloc_hdr *)((uint8_t *)(h + 1) + an);
 				tail->size = h->size - an - sizeof(struct alloc_hdr);
-				tail->used = 0u;
-				tail->magic = 0x414c3138u;
-				tail->_pad16 = 0ull;
-				tail->next = h->next;
-				h->size = an;
-				h->next = tail;
+				tail->used = 0u; tail->magic = 0x414c3138u; tail->_pad16 = 0ull;
+				tail->next = h->next; h->size = an; h->next = tail;
 			}
 			h->used = 1u;
 			return (void *)(h + 1);
@@ -342,23 +362,21 @@ void *ios18_malloc(size_t n) {
 	uint8_t *raw = (uint8_t *)sys_mmap((void *)0, chunk, 3, 0x1002, -1, 0);
 	if (!raw) return (void *)0;
 	struct alloc_hdr *h = (struct alloc_hdr *)raw;
-	h->size = an;
-	h->used = 1u;
-	h->magic = 0x414c3138u;
-	h->_pad16 = 0ull;
+	h->size = an; h->used = 1u; h->magic = 0x414c3138u; h->_pad16 = 0ull;
 	if (chunk - total >= sizeof(struct alloc_hdr) + 16ul) {
 		struct alloc_hdr *tail = (struct alloc_hdr *)(raw + total);
 		tail->size = chunk - total - sizeof(struct alloc_hdr);
-		tail->used = 0u;
-		tail->magic = 0x414c3138u;
-		tail->_pad16 = 0ull;
-		tail->next = g_alloc_head;
-		h->next = tail;
-	} else {
-		h->next = g_alloc_head;
-	}
+		tail->used = 0u; tail->magic = 0x414c3138u; tail->_pad16 = 0ull;
+		tail->next = g_alloc_head; h->next = tail;
+	} else h->next = g_alloc_head;
 	g_alloc_head = h;
 	return (void *)(h + 1);
+}
+void *ios18_malloc(size_t n) {
+	os_unfair_lock_lock(&g_alloc_lock);
+	void *p = malloc_locked(n);
+	os_unfair_lock_unlock(&g_alloc_lock);
+	return p;
 }
 void *ios18_calloc(size_t cnt, size_t sz) {
 	size_t total = cnt * sz;
@@ -366,8 +384,361 @@ void *ios18_calloc(size_t cnt, size_t sz) {
 	if (p) ios18_memset(p, 0, total);
 	return p;
 }
+void *ios18_realloc(void *ptr, size_t n) {
+	if (!ptr) return ios18_malloc(n);
+	os_unfair_lock_lock(&g_alloc_lock);
+	struct alloc_hdr *h = ((struct alloc_hdr *)ptr) - 1;
+	if (h->magic != 0x414c3138u) { os_unfair_lock_unlock(&g_alloc_lock); return (void *)0; }
+	size_t old_sz = h->size;
+	if (old_sz >= n) { os_unfair_lock_unlock(&g_alloc_lock); return ptr; }
+	void *np = malloc_locked(n);
+	if (np) { ios18_memcpy(np, ptr, old_sz); h->used = 0u; }
+	os_unfair_lock_unlock(&g_alloc_lock);
+	return np;
+}
 void ios18_free(void *p) {
 	if (!p) return;
+	os_unfair_lock_lock(&g_alloc_lock);
 	struct alloc_hdr *h = ((struct alloc_hdr *)p) - 1;
 	if (h->magic == 0x414c3138u) h->used = 0u;
+	os_unfair_lock_unlock(&g_alloc_lock);
 }
+
+/* Real multi-core pthreads + TLS + TLV bootstrap */
+static uint32_t g_next_key = 1u;
+int ios18_pthread_create(uint64_t *out_tid, const void *attr, void *(*fn)(void *), void *arg) {
+	(void)attr;
+	a64_tcb_t *tcb = (a64_tcb_t *)ios18_calloc(1, sizeof(a64_tcb_t));
+	if (!tcb) return 12;
+	int err = 0;
+	long tid = sc6(A64_HC_THREAD_CREATE, (long)fn, (long)arg, (long)tcb, 0, 0, 0, &err);
+	if (err != 0 || tid <= 0) { ios18_free(tcb); return err ? err : 11; }
+	tcb->tid = (uint64_t)tid;
+	if (out_tid) *out_tid = (uint64_t)tid;
+	return 0;
+}
+int ios18_pthread_join(uint64_t tid, void **out_ret) {
+	int err = 0;
+	return (int)sc6(A64_HC_THREAD_JOIN, (long)tid, (long)out_ret, 0, 0, 0, 0, &err);
+}
+uint64_t ios18_pthread_self(void) { return cur_tcb()->tid; }
+int ios18_pthread_key_create(uint32_t *out_key, void (*dtor)(void *)) {
+	(void)dtor;
+	uint32_t k = __atomic_fetch_add(&g_next_key, 1u, __ATOMIC_RELAXED);
+	if (k >= 32u) return 11;
+	if (out_key) *out_key = k;
+	return 0;
+}
+int ios18_pthread_setspecific(uint32_t key, const void *val) {
+	if (key == 0u || key >= 32u) return 22;
+	cur_tcb()->keys[key] = (void *)val;
+	return 0;
+}
+void *ios18_pthread_getspecific(uint32_t key) {
+	if (key == 0u || key >= 32u) return (void *)0;
+	return cur_tcb()->keys[key];
+}
+
+typedef struct { os_unfair_lock lk; } ios18_mutex_t;
+typedef struct { volatile uint32_t seq; } ios18_cond_t;
+int ios18_pthread_mutex_init(ios18_mutex_t *m, const void *a) { (void)a; m->lk._os_unfair_lock_opaque = 0u; return 0; }
+int ios18_pthread_mutex_lock(ios18_mutex_t *m) { os_unfair_lock_lock(&m->lk); return 0; }
+int ios18_pthread_mutex_trylock(ios18_mutex_t *m) { return os_unfair_lock_trylock(&m->lk) ? 0 : 16; }
+int ios18_pthread_mutex_unlock(ios18_mutex_t *m) { os_unfair_lock_unlock(&m->lk); return 0; }
+int ios18_pthread_cond_init(ios18_cond_t *c, const void *a) { (void)a; c->seq = 0u; return 0; }
+int ios18_pthread_cond_wait(ios18_cond_t *c, ios18_mutex_t *m) {
+	uint32_t s = __atomic_load_n(&c->seq, __ATOMIC_ACQUIRE);
+	os_unfair_lock_unlock(&m->lk);
+	int err = 0;
+	(void)sc6(515, 1, (long)&c->seq, (long)s, 100000, 0, 0, &err);
+	os_unfair_lock_lock(&m->lk);
+	return 0;
+}
+int ios18_pthread_cond_signal(ios18_cond_t *c) {
+	__atomic_fetch_add(&c->seq, 1u, __ATOMIC_RELEASE);
+	int err = 0; (void)sc6(516, 1, (long)&c->seq, 0, 0, 0, 0, &err); return 0;
+}
+int ios18_pthread_cond_broadcast(ios18_cond_t *c) {
+	__atomic_fetch_add(&c->seq, 1u, __ATOMIC_RELEASE);
+	int err = 0; (void)sc6(516, 0x0101, (long)&c->seq, 0, 0, 0, 0, &err); return 0;
+}
+int ios18_pthread_once(volatile uint32_t *pred, void (*fn)(void)) {
+	if (__atomic_load_n(pred, __ATOMIC_ACQUIRE) == 2u) return 0;
+	uint32_t exp = 0u;
+	if (__atomic_compare_exchange_n(pred, &exp, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+		if (fn) fn();
+		__atomic_store_n(pred, 2u, __ATOMIC_RELEASE);
+		int e = 0; (void)sc6(516, 0x0101, (long)pred, 0, 0, 0, 0, &e);
+		return 0;
+	}
+	while (__atomic_load_n(pred, __ATOMIC_ACQUIRE) != 2u) {
+		int e = 0; (void)sc6(515, 1, (long)pred, 1, 10000, 0, 0, &e);
+	}
+	return 0;
+}
+
+/* Genuine Mach-O TLV bootstrap (called with x0 = struct tlv_descriptor *) */
+struct tlv_desc { void *thunk; uint64_t key; uint64_t offset; };
+void *_tlv_get_addr_c(struct tlv_desc *d) {
+	a64_tcb_t *tcb = cur_tcb();
+	if (!d || d->key == 0ull || d->key > 16ull) return (void *)0;
+	uint64_t idx = d->key - 1ull;
+	if (!tcb->tlv[idx]) {
+		uint64_t tmpl[3] = { 0, 0, 0 };
+		int err = 0;
+		if (sc6(A64_HC_TLV_TEMPLATE, (long)d->key, (long)tmpl, 0, 0, 0, 0, &err) != 0 || err != 0) return (void *)0;
+		uint64_t tsz = tmpl[2] ? tmpl[2] : 64ull;
+		uint8_t *buf = (uint8_t *)ios18_calloc(1, (size_t)tsz);
+		if (!buf) return (void *)0;
+		if (tmpl[0] && tmpl[1] && tmpl[1] <= tsz) ios18_memcpy(buf, (const void *)(size_t)tmpl[0], (size_t)tmpl[1]);
+		tcb->tlv[idx] = buf;
+	}
+	return (uint8_t *)tcb->tlv[idx] + d->offset;
+}
+__asm__(
+	".text\n"
+	".align 4\n"
+	".globl __tlv_bootstrap\n"
+	"__tlv_bootstrap:\n"
+	"    sub sp, sp, #304\n"
+	"    stp x1, x2, [sp, #0]\n"
+	"    stp x3, x4, [sp, #16]\n"
+	"    stp x5, x6, [sp, #32]\n"
+	"    stp x7, x8, [sp, #48]\n"
+	"    stp x9, x10, [sp, #64]\n"
+	"    stp x11, x12, [sp, #80]\n"
+	"    stp x13, x14, [sp, #96]\n"
+	"    stp x15, x16, [sp, #112]\n"
+	"    stp x17, x18, [sp, #128]\n"
+	"    stp x29, x30, [sp, #144]\n"
+	"    stp q0, q1, [sp, #160]\n"
+	"    stp q2, q3, [sp, #192]\n"
+	"    stp q4, q5, [sp, #224]\n"
+	"    stp q6, q7, [sp, #256]\n"
+	"    mrs x9, nzcv\n"
+	"    stp x9, xzr, [sp, #288]\n"
+	"    bl __tlv_get_addr_c\n"
+	"    ldp x9, xzr, [sp, #288]\n"
+	"    msr nzcv, x9\n"
+	"    ldp q6, q7, [sp, #256]\n"
+	"    ldp q4, q5, [sp, #224]\n"
+	"    ldp q2, q3, [sp, #192]\n"
+	"    ldp q0, q1, [sp, #160]\n"
+	"    ldp x29, x30, [sp, #144]\n"
+	"    ldp x17, x18, [sp, #128]\n"
+	"    ldp x15, x16, [sp, #112]\n"
+	"    ldp x13, x14, [sp, #96]\n"
+	"    ldp x11, x12, [sp, #80]\n"
+	"    ldp x9, x10, [sp, #64]\n"
+	"    ldp x7, x8, [sp, #48]\n"
+	"    ldp x5, x6, [sp, #32]\n"
+	"    ldp x3, x4, [sp, #16]\n"
+	"    ldp x1, x2, [sp, #0]\n"
+	"    add sp, sp, #304\n"
+	"    ret\n"
+);
+
+/* Objective-C Blocks runtime */
+struct block_desc {
+	unsigned long reserved;
+	unsigned long size;
+	void (*copy)(void *, const void *);
+	void (*dispose)(const void *);
+};
+struct block_layout {
+	void *isa;
+	volatile int32_t flags;
+	int32_t reserved;
+	void (*invoke)(void *);
+	struct block_desc *descriptor;
+};
+struct block_byref {
+	void *isa;
+	struct block_byref *forwarding;
+	volatile int32_t flags;
+	uint32_t size;
+	void (*byref_keep)(void *, void *);
+	void (*byref_destroy)(void *);
+};
+
+void *_NSConcreteStackBlock[32] = { 0 };
+void *_NSConcreteGlobalBlock[32] = { 0 };
+void *_NSConcreteMallocBlock[32] = { 0 };
+
+void *_Block_copy(const void *arg) {
+	struct block_layout *src = (struct block_layout *)arg;
+	if (!src) return (void *)0;
+	if (src->flags & (1 << 28)) return src; /* BLOCK_IS_GLOBAL */
+	if (src->flags & (1 << 24)) { /* BLOCK_NEEDS_FREE */
+		__atomic_fetch_add(&src->flags, 2, __ATOMIC_RELAXED);
+		return src;
+	}
+	size_t sz = src->descriptor ? src->descriptor->size : sizeof(*src);
+	struct block_layout *dst = (struct block_layout *)ios18_malloc(sz);
+	if (!dst) return (void *)0;
+	ios18_memcpy(dst, src, sz);
+	dst->isa = _NSConcreteMallocBlock;
+	dst->flags = (src->flags & ~0xffff) | (1 << 24) | 2;
+	if ((src->flags & (1 << 25)) && src->descriptor && src->descriptor->copy) {
+		src->descriptor->copy(dst, src);
+	}
+	return dst;
+}
+void _Block_release(const void *arg) {
+	struct block_layout *b = (struct block_layout *)arg;
+	if (!b || (b->flags & (1 << 28)) || !(b->flags & (1 << 24))) return;
+	int32_t oldf = __atomic_fetch_sub(&b->flags, 2, __ATOMIC_ACQ_REL);
+	if ((oldf & 0xfffe) <= 2) {
+		if ((b->flags & (1 << 25)) && b->descriptor && b->descriptor->dispose) b->descriptor->dispose(b);
+		ios18_free(b);
+	}
+}
+void _Block_object_assign(void *dstp, const void *src, int flags) {
+	void **dst = (void **)dstp;
+	int t = flags & 0x1f;
+	if (t == 3) { /* BLOCK_FIELD_IS_OBJECT */
+		*dst = (g_objc_retain_hook && src) ? g_objc_retain_hook((void *)src) : (void *)src;
+	} else if (t == 7) { /* BLOCK_FIELD_IS_BLOCK */
+		*dst = _Block_copy(src);
+	} else if (t == 8) { /* BLOCK_FIELD_IS_BYREF */
+		struct block_byref *sref = (struct block_byref *)src;
+		if (!sref) { *dst = (void *)0; return; }
+		if (sref->forwarding != sref) { *dst = sref->forwarding; __atomic_fetch_add(&sref->forwarding->flags, 2, __ATOMIC_RELAXED); return; }
+		struct block_byref *cpy = (struct block_byref *)ios18_malloc(sref->size);
+		if (!cpy) { *dst = sref; return; }
+		ios18_memcpy(cpy, sref, sref->size);
+		cpy->flags = (sref->flags & ~0xffff) | (1 << 24) | 2;
+		cpy->forwarding = cpy;
+		sref->forwarding = cpy;
+		if ((sref->flags & (1 << 25)) && sref->byref_keep) sref->byref_keep(cpy, sref);
+		*dst = cpy;
+	} else {
+		*dst = (void *)src;
+	}
+}
+void _Block_object_dispose(const void *obj, int flags) {
+	int t = flags & 0x1f;
+	if (t == 3) {
+		if (g_objc_release_hook && obj) g_objc_release_hook((void *)obj);
+	} else if (t == 7) {
+		_Block_release(obj);
+	} else if (t == 8) {
+		struct block_byref *r = (struct block_byref *)obj;
+		if (!r || !(r->flags & (1 << 24))) return;
+		int32_t oldf = __atomic_fetch_sub(&r->flags, 2, __ATOMIC_ACQ_REL);
+		if ((oldf & 0xfffe) <= 2) {
+			if ((r->flags & (1 << 25)) && r->byref_destroy) r->byref_destroy(r);
+			ios18_free(r);
+		}
+	}
+}
+
+/* libdispatch subset backed by real multi-core guest pthreads */
+struct dispatch_queue_s { uint32_t concurrent; };
+struct dispatch_group_s { volatile int32_t count; os_unfair_lock lk; uint64_t tids[4]; uint32_t ntids; };
+static struct dispatch_queue_s g_main_q = { 0u };
+static struct dispatch_queue_s g_global_q = { 1u };
+
+void *dispatch_get_main_queue(void) { return &g_main_q; }
+void *dispatch_get_global_queue(long id, unsigned long fl) { (void)id; (void)fl; return &g_global_q; }
+void *dispatch_queue_create(const char *label, void *attr) {
+	(void)label;
+	struct dispatch_queue_s *q = (struct dispatch_queue_s *)ios18_calloc(1, sizeof(*q));
+	if (q) q->concurrent = (attr != (void *)0) ? 1u : 0u;
+	return q;
+}
+void dispatch_once(volatile uint32_t *pred, void (^block)(void)) {
+	if (__atomic_load_n(pred, __ATOMIC_ACQUIRE) == 2u) return;
+	uint32_t exp = 0u;
+	if (__atomic_compare_exchange_n(pred, &exp, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+		if (block) block();
+		__atomic_store_n(pred, 2u, __ATOMIC_RELEASE);
+		int e = 0; (void)sc6(516, 0x0101, (long)pred, 0, 0, 0, 0, &e);
+		return;
+	}
+	while (__atomic_load_n(pred, __ATOMIC_ACQUIRE) != 2u) {
+		int e = 0; (void)sc6(515, 1, (long)pred, 1, 10000, 0, 0, &e);
+	}
+}
+void dispatch_sync(void *q, void (^block)(void)) { (void)q; if (block) block(); }
+struct gcd_ctx { void *blk; struct dispatch_group_s *grp; };
+static void *gcd_worker(void *arg) {
+	struct gcd_ctx *c = (struct gcd_ctx *)arg;
+	struct block_layout *b = (struct block_layout *)c->blk;
+	if (b && b->invoke) b->invoke(b);
+	if (b) _Block_release(b);
+	if (c->grp) {
+		int32_t left = __atomic_sub_fetch(&c->grp->count, 1, __ATOMIC_ACQ_REL);
+		if (left <= 0) { int e = 0; (void)sc6(516, 0x0101, (long)&c->grp->count, 0, 0, 0, 0, &e); }
+	}
+	ios18_free(c);
+	return (void *)0;
+}
+void dispatch_async(void *q, void (^block)(void)) {
+	(void)q;
+	if (!block) return;
+	struct gcd_ctx *c = (struct gcd_ctx *)ios18_malloc(sizeof(*c));
+	if (!c) { block(); return; }
+	c->blk = _Block_copy((const void *)block);
+	c->grp = (struct dispatch_group_s *)0;
+	uint64_t tid = 0ull;
+	if (ios18_pthread_create(&tid, (void *)0, gcd_worker, c) != 0) gcd_worker(c);
+}
+void *dispatch_group_create(void) { return ios18_calloc(1, sizeof(struct dispatch_group_s)); }
+void dispatch_group_async(void *grp, void *q, void (^block)(void)) {
+	(void)q;
+	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
+	if (!g || !block) return;
+	__atomic_fetch_add(&g->count, 1, __ATOMIC_ACQ_REL);
+	struct gcd_ctx *c = (struct gcd_ctx *)ios18_malloc(sizeof(*c));
+	if (!c) { block(); __atomic_sub_fetch(&g->count, 1, __ATOMIC_ACQ_REL); return; }
+	c->blk = _Block_copy((const void *)block);
+	c->grp = g;
+	uint64_t tid = 0ull;
+	if (ios18_pthread_create(&tid, (void *)0, gcd_worker, c) == 0) {
+		os_unfair_lock_lock(&g->lk);
+		if (g->ntids < 4u) g->tids[g->ntids++] = tid;
+		os_unfair_lock_unlock(&g->lk);
+	} else {
+		gcd_worker(c);
+	}
+}
+long dispatch_group_wait(void *grp, uint64_t timeout) {
+	(void)timeout;
+	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
+	if (!g) return 0;
+	for (uint32_t w = 0u; w < 500u; w++) {
+		int32_t c = __atomic_load_n(&g->count, __ATOMIC_ACQUIRE);
+		if (c <= 0) break;
+		int e = 0; (void)sc6(515, 1, (long)&g->count, (long)c, 20000, 0, 0, &e);
+	}
+	os_unfair_lock_lock(&g->lk);
+	for (uint32_t i = 0u; i < g->ntids; i++) {
+		if (g->tids[i]) { (void)ios18_pthread_join(g->tids[i], (void **)0); g->tids[i] = 0ull; }
+	}
+	g->ntids = 0u;
+	os_unfair_lock_unlock(&g->lk);
+	return (__atomic_load_n(&g->count, __ATOMIC_ACQUIRE) <= 0) ? 0 : -1;
+}
+
+/* C++20 runtime ABI essentials */
+int __cxa_atexit(void (*fn)(void *), void *arg, void *dso) { (void)fn; (void)arg; (void)dso; return 0; }
+int __cxa_guard_acquire(volatile uint64_t *guard) {
+	if ((__atomic_load_n(guard, __ATOMIC_ACQUIRE) & 0xffull) != 0ull) return 0;
+	uint64_t exp = 0ull;
+	if (__atomic_compare_exchange_n(guard, &exp, 0x100ull, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 1;
+	while ((__atomic_load_n(guard, __ATOMIC_ACQUIRE) & 0xffull) == 0ull) (void)ios18_sched_yield();
+	return 0;
+}
+void __cxa_guard_release(volatile uint64_t *guard) { __atomic_store_n(guard, 1ull, __ATOMIC_RELEASE); }
+void __cxa_guard_abort(volatile uint64_t *guard) { __atomic_store_n(guard, 0ull, __ATOMIC_RELEASE); }
+void __cxa_pure_virtual(void) { sys_exit(0xee); }
+int __gxx_personality_v0(void) { return 0; }
+int __objc_personality_v0(void) { return 0; }
+void _Unwind_Resume(void *exc) { (void)exc; sys_exit(0xef); }
+void *_Znwm(size_t n) { return ios18_malloc(n); }
+void *_Znam(size_t n) { return ios18_malloc(n); }
+void _ZdlPv(void *p) { ios18_free(p); }
+void _ZdaPv(void *p) { ios18_free(p); }
+void _ZdlPvm(void *p, size_t s) { (void)s; ios18_free(p); }
+void _ZdaPvm(void *p, size_t s) { (void)s; ios18_free(p); }

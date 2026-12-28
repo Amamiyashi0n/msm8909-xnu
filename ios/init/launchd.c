@@ -254,15 +254,17 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of static, dynamic, ARM64e, ObjC/UIKit, and FAT Universal iOS 18.0 binaries */
-	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[5] = {
-		{ "/extra/ios18_hello64", "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
-		{ "/extra/ios18_dyn64",   "IOS18_DYN64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_arm64e",  "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
-		{ "/extra/ios18_app",     "IOS18_OBJC_UIKIT_KERNEL_OK!", 0x18u },
-		{ "/extra/ios18_univ",    "IOS18_FAT_UNIV_OK!",          0x18u },
+	/* Transparent kernel execve() of static, dynamic, ARM64e, ObjC/UIKit, FAT Universal, classic dyld, and ObjC++20 ARC/MT iOS 18.0 binaries */
+	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[7] = {
+		{ "/extra/ios18_hello64",   "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
+		{ "/extra/ios18_dyn64",     "IOS18_DYN64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_arm64e",    "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
+		{ "/extra/ios18_app",       "IOS18_OBJC_UIKIT_KERNEL_OK!", 0x18u },
+		{ "/extra/ios18_univ",      "IOS18_FAT_UNIV_OK!",          0x18u },
+		{ "/extra/ios18_classic64", "IOS18_CLASSIC_KERNEL_OK!",    0x18u },
+		{ "/extra/ios18_modern",    "IOS18_MODERN_KERNEL_OK!",     0x18u },
 	};
-	for (uint32_t i = 0u; i < 5u; i++) {
+	for (uint32_t i = 0u; i < 7u; i++) {
 		int32_t ic64 = 0;
 		int p64 = sys_fork_pair(&ic64);
 		if (ic64) {

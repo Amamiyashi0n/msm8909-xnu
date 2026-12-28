@@ -148,6 +148,12 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_OBJC_UIKIT_OK!' in txt
     assert 'CON:IOS18_OBJC_UIKIT_KERNEL_OK!' in txt
     assert 'CON:IOS18_FAT_UNIV_OK!' in txt
+    assert 'CON:IOS18_CLASSIC_DYLD_OK!' in txt
+    assert 'CON:IOS18_CLASSIC_KERNEL_OK!' in txt
+    assert 'CON:IOS18_MT_GCD_OK!' in txt
+    assert 'CON:IOS18_ARC_BLOCKS_CPP_OK!' in txt
+    assert 'CON:IOS18_MODERN_UIKIT_OK!' in txt
+    assert 'CON:IOS18_MODERN_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -189,6 +195,12 @@ assert 'CON:IOS18_POSIX_NET_OK!' in txt
 assert 'CON:IOS18_OBJC_UIKIT_OK!' in txt
 assert 'CON:IOS18_OBJC_UIKIT_KERNEL_OK!' in txt
 assert 'CON:IOS18_FAT_UNIV_OK!' in txt
+assert 'CON:IOS18_CLASSIC_DYLD_OK!' in txt
+assert 'CON:IOS18_CLASSIC_KERNEL_OK!' in txt
+assert 'CON:IOS18_MT_GCD_OK!' in txt
+assert 'CON:IOS18_ARC_BLOCKS_CPP_OK!' in txt
+assert 'CON:IOS18_MODERN_UIKIT_OK!' in txt
+assert 'CON:IOS18_MODERN_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
