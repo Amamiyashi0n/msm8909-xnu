@@ -310,7 +310,7 @@ void host_syscall64(struct arm64_vm *vm) {
 		const char *sym = (const char *)a64_g2h(vm, vm->x[1], 1u, 0);
 		if (!sym) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
 		vm->nzcv &= ~A64_NZCV_C;
-		vm->x[0] = a64_dlsym_runtime(g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], sym);
+		vm->x[0] = a64_dlsym_runtime(&g_main_img, g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], sym);
 		return;
 	}
 	case A64_HC_DLCLOSE: {

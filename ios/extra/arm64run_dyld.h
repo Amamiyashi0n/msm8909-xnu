@@ -868,16 +868,21 @@ static inline uint64_t a64_dlopen_runtime(
 	return (uint64_t)(idx + 1);
 }
 
-static inline uint64_t a64_dlsym_runtime(const struct a64_loaded_img *dylibs, uint32_t ndylibs, uint64_t handle, const char *sym) {
+static inline uint64_t a64_dlsym_runtime(const struct a64_loaded_img *main_img, const struct a64_loaded_img *dylibs, uint32_t ndylibs, uint64_t handle, const char *sym) {
 	if (!sym || !sym[0]) return 0ull;
 	char ms[128];
 	if (sym[0] == '_') a64_strcpy_n(ms, sym, sizeof(ms));
 	else { ms[0] = '_'; a64_strcpy_n(ms + 1, sym, sizeof(ms) - 1u); }
 	uint64_t addr = 0ull;
+	if (handle == 0xfffffffffffffffbull /* RTLD_MAIN_ONLY */) {
+		if (main_img && main_img->loaded && a64_lookup_in_image(dylibs, ndylibs, main_img, ms, &addr) == 0) return addr;
+		return 0ull;
+	}
 	if (handle >= 1ull && handle <= (uint64_t)ndylibs) {
 		if (a64_lookup_in_image(dylibs, ndylibs, &dylibs[handle - 1ull], ms, &addr) == 0) return addr;
 		return 0ull;
 	}
+	if (main_img && main_img->loaded && a64_lookup_in_image(dylibs, ndylibs, main_img, ms, &addr) == 0) return addr;
 	for (uint32_t i = 0u; i < ndylibs; i++) {
 		if (dylibs[i].loaded && a64_lookup_in_image(dylibs, ndylibs, &dylibs[i], ms, &addr) == 0) return addr;
 	}

@@ -36,7 +36,17 @@ typedef long ssize_t;
 #define A64_HC_THREAD_DETACH 0x18000bl
 
 typedef struct { uint32_t _os_unfair_lock_opaque; } os_unfair_lock;
-typedef struct { uint64_t tid; void *keys[32]; void *tlv[16]; } a64_tcb_t;
+typedef struct {
+	uint64_t tid;
+	void *keys[32];
+	void *tlv[16];
+	int err;
+	int _pad;
+	void *(*start_fn)(void *);
+	void *start_arg;
+	volatile uint32_t in_use;
+	uint32_t _in_use_pad;
+} a64_tcb_t;
 typedef struct { void *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } Dl_info;
 
 static volatile uint32_t g_dylib_ctor_ran = 0u;
@@ -44,7 +54,8 @@ static void (*g_objc_notify_fn)(const void *mh) = (void (*)(const void *))0;
 static void *(*g_objc_retain_hook)(void *obj) = (void *(*)(void *))0;
 static void (*g_objc_release_hook)(void *obj) = (void (*)(void *))0;
 static os_unfair_lock g_alloc_lock = { 0u };
-static a64_tcb_t g_main_tcb = { 1ull, { 0 }, { 0 } };
+static a64_tcb_t g_main_tcb = { 1ull, { 0 }, { 0 }, 0, 0, (void *(*)(void *))0, (void *)0, 1u, 0u };
+static a64_tcb_t *cur_tcb(void);
 
 struct alloc_hdr {
 	size_t size;
@@ -71,6 +82,7 @@ static inline long sc6(long num, long a0, long a1, long a2, long a3, long a4, lo
 		: "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5), "r"(x16)
 		: "memory", "cc");
 	if (out_err) *out_err = cf ? (int)x0 : 0;
+	if (cf && num < 0x180000l && num != 515l && num != 516l) cur_tcb()->err = (int)x0;
 	return cf ? -1 : x0;
 }
 static inline long sc7(long num, long a0, long a1, long a2, long a3, long a4, long a5, long a6, int *out_err) {
@@ -90,6 +102,7 @@ static inline long sc7(long num, long a0, long a1, long a2, long a3, long a4, lo
 		: "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5), "r"(x6), "r"(x16)
 		: "memory", "cc");
 	if (out_err) *out_err = cf ? (int)x0 : 0;
+	if (cf && num < 0x180000l && num != 515l && num != 516l) cur_tcb()->err = (int)x0;
 	return cf ? -1 : x0;
 }
 static inline long sc0_pair(long num, long *out_x1, int *out_err) {
@@ -105,6 +118,7 @@ static inline long sc0_pair(long num, long *out_x1, int *out_err) {
 		: "memory", "cc");
 	if (out_x1) *out_x1 = x1;
 	if (out_err) *out_err = cf ? (int)x0 : 0;
+	if (cf && num < 0x180000l) cur_tcb()->err = (int)x0;
 	return cf ? -1 : x0;
 }
 
@@ -121,6 +135,7 @@ static a64_tcb_t *cur_tcb(void) {
 	if (!tp) { set_tpidr((uint64_t)(size_t)&g_main_tcb); return &g_main_tcb; }
 	return (a64_tcb_t *)(size_t)tp;
 }
+int *__error(void) { return &cur_tcb()->err; }
 
 static inline uint32_t cas32_acq(volatile uint32_t *p, uint32_t exp, uint32_t des) {
 	return __atomic_compare_exchange_n(p, &exp, des, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) ? exp : exp;
@@ -130,11 +145,20 @@ void os_unfair_lock_lock(os_unfair_lock *lk) {
 	uint32_t tid = (uint32_t)cur_tcb()->tid;
 	if (!tid) tid = 1u;
 	uint32_t token = (tid << 2) | 1u;
+	uint32_t exp = 0u;
+	if (__atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &exp, token, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
 	for (;;) {
-		uint32_t exp = 0u;
-		if (__atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &exp, token, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+		uint32_t cur = __atomic_load_n(&lk->_os_unfair_lock_opaque, __ATOMIC_RELAXED);
+		if (cur == 0u) {
+			if (__atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &cur, token | 2u, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return;
+			continue;
+		}
+		if (!(cur & 2u)) {
+			if (!__atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &cur, cur | 2u, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) continue;
+			cur |= 2u;
+		}
 		int err = 0;
-		(void)sc6(515, 1, (long)&lk->_os_unfair_lock_opaque, (long)exp, 5000, 0, 0, &err);
+		(void)sc6(515, 1, (long)&lk->_os_unfair_lock_opaque, (long)cur, 5000, 0, 0, &err);
 	}
 }
 int os_unfair_lock_trylock(os_unfair_lock *lk) {
@@ -144,9 +168,11 @@ int os_unfair_lock_trylock(os_unfair_lock *lk) {
 	return __atomic_compare_exchange_n(&lk->_os_unfair_lock_opaque, &exp, (tid << 2) | 1u, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED) ? 1 : 0;
 }
 void os_unfair_lock_unlock(os_unfair_lock *lk) {
-	__atomic_store_n(&lk->_os_unfair_lock_opaque, 0u, __ATOMIC_RELEASE);
-	int err = 0;
-	(void)sc6(516, 0x0101, (long)&lk->_os_unfair_lock_opaque, 0, 0, 0, 0, &err);
+	uint32_t old = __atomic_exchange_n(&lk->_os_unfair_lock_opaque, 0u, __ATOMIC_RELEASE);
+	if (old & 2u) {
+		int err = 0;
+		(void)sc6(516, 0x0101, (long)&lk->_os_unfair_lock_opaque, 0, 0, 0, 0, &err);
+	}
 }
 
 __attribute__((constructor)) static void libsys64_init(void) {
@@ -249,6 +275,96 @@ int snprintf(char *out, size_t cap, const char *fmt, ...) {
 	va_list ap; va_start(ap, fmt);
 	int r = ios18_vsnprintf(out, cap, fmt, ap);
 	va_end(ap); return r;
+}
+int sprintf(char *out, const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt);
+	int r = ios18_vsnprintf(out, 4096ul, fmt, ap);
+	va_end(ap); return r;
+}
+static int lower_ch(int c) { return (c >= 'A' && c <= 'Z') ? (c + 32) : c; }
+int strcasecmp(const char *a, const char *b) {
+	while (*a && lower_ch((uint8_t)*a) == lower_ch((uint8_t)*b)) { a++; b++; }
+	return lower_ch((uint8_t)*a) - lower_ch((uint8_t)*b);
+}
+int strncasecmp(const char *a, const char *b, size_t n) {
+	for (size_t i = 0; i < n; i++) {
+		int da = lower_ch((uint8_t)a[i]), db = lower_ch((uint8_t)b[i]);
+		if (da != db || !a[i]) return da - db;
+	}
+	return 0;
+}
+const char *strerror(int err) {
+	switch (err) {
+	case 0: return "Undefined error: 0";
+	case 1: return "Operation not permitted";
+	case 2: return "No such file or directory";
+	case 3: return "No such process";
+	case 9: return "Bad file descriptor";
+	case 12: return "Cannot allocate memory";
+	case 13: return "Permission denied";
+	case 14: return "Bad address";
+	case 17: return "File exists";
+	case 22: return "Invalid argument";
+	case 35: return "Resource temporarily unavailable";
+	case 60: return "Operation timed out";
+	case 78: return "Function not implemented";
+	default: return "Unknown error";
+	}
+}
+double strtod(const char *s, char **endp) {
+	while (*s == ' ' || *s == '\t' || *s == '\n') s++;
+	int neg = 0; if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;
+	double v = 0.0;
+	while (*s >= '0' && *s <= '9') { v = v * 10.0 + (double)(*s - '0'); s++; }
+	if (*s == '.') {
+		s++; double frac = 0.1;
+		while (*s >= '0' && *s <= '9') { v += (double)(*s - '0') * frac; frac *= 0.1; s++; }
+	}
+	if (*s == 'e' || *s == 'E') {
+		s++; int en = 0, ev = 0;
+		if (*s == '-') { en = 1; s++; } else if (*s == '+') s++;
+		while (*s >= '0' && *s <= '9') { ev = ev * 10 + (*s - '0'); s++; }
+		double p = 1.0; for (int i = 0; i < ev && i < 308; i++) p *= 10.0;
+		v = en ? (v / p) : (v * p);
+	}
+	if (endp) *endp = (char *)s;
+	return neg ? -v : v;
+}
+double atof(const char *s) { return strtod(s, (char **)0); }
+int sscanf(const char *str, const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt); int matched = 0;
+	const char *s = str, *f = fmt;
+	while (*f) {
+		if (*f == ' ' || *f == '\t' || *f == '\n') { while (*s == ' ' || *s == '\t' || *s == '\n') s++; f++; continue; }
+		if (*f != '%') { if (*s != *f) break; s++; f++; continue; }
+		f++;
+		if (*f == 'd' || *f == 'i') {
+			while (*s == ' ' || *s == '\t') s++;
+			int neg = 0; long v = 0; if (*s == '-') { neg = 1; s++; }
+			if (!(*s >= '0' && *s <= '9')) break;
+			while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; }
+			*va_arg(ap, int *) = neg ? -(int)v : (int)v; matched++; f++;
+		} else if (*f == 'u' || *f == 'x' || *f == 'X') {
+			int base = (*f == 'u') ? 10 : 16;
+			while (*s == ' ' || *s == '\t') s++;
+			if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+			unsigned int v = 0u; int got = 0;
+			for (; *s; s++) {
+				int d = (*s >= '0' && *s <= '9') ? (*s - '0') : (*s >= 'a' && *s <= 'f') ? (*s - 'a' + 10) : (*s >= 'A' && *s <= 'F') ? (*s - 'A' + 10) : 99;
+				if (d >= base) break;
+				v = v * (unsigned)base + (unsigned)d; got = 1;
+			}
+			if (!got) break;
+			*va_arg(ap, unsigned int *) = v; matched++; f++;
+		} else if (*f == 's') {
+			while (*s == ' ' || *s == '\t') s++;
+			char *out = va_arg(ap, char *); int got = 0;
+			while (*s && *s != ' ' && *s != '\t' && *s != '\n') { *out++ = *s++; got = 1; }
+			if (!got) break;
+			*out = '\0'; matched++; f++;
+		} else break;
+	}
+	va_end(ap); return matched;
 }
 
 /* Standard libc, fortified _chk, stack protector & env/sleep/sort essentials */
@@ -436,6 +552,20 @@ long sys_read(int fd, void *b, size_t n) { int e = 0; return sc6(3, fd, (long)b,
 long sys_write(int fd, const void *b, size_t n) { int e = 0; return sc6(4, fd, (long)b, (long)n, 0, 0, 0, &e); }
 int sys_close(int fd) { int e = 0; return (int)sc6(6, fd, 0, 0, 0, 0, 0, &e); }
 void sys_exit(int c) { int e = 0; (void)sc6(1, c, 0, 0, 0, 0, 0, &e); for (;;) {} }
+int sys_access(const char *p, int m) { int e = 0; return (int)sc6(33, (long)p, m, 0, 0, 0, 0, &e); }
+int sys_faccessat(int d, const char *p, int m, int fl) { int e = 0; return (int)sc6(466, d, (long)p, m, fl, 0, 0, &e); }
+long sys_lseek(int fd, int64_t off, int whence) { int e = 0; return sc6(199, fd, (long)off, whence, 0, 0, 0, &e); }
+int sys_chdir(const char *p) { int e = 0; return (int)sc6(12, (long)p, 0, 0, 0, 0, 0, &e); }
+int sys_chmod(const char *p, int m) { int e = 0; return (int)sc6(15, (long)p, m, 0, 0, 0, 0, &e); }
+int sys_umask(int m) { int e = 0; return (int)sc6(60, m, 0, 0, 0, 0, 0, &e); }
+int sys_sysctl(int *name, uint32_t namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+	int e = 0; return (int)sc6(202, (long)name, (long)namelen, (long)oldp, (long)oldlenp, (long)newp, (long)newlen, &e);
+}
+int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+	int e = 0; return (int)sc6(274, (long)name, (long)ios18_strlen(name), (long)oldp, (long)oldlenp, (long)newp, (long)newlen, &e);
+}
+int sys_getentropy(void *buf, size_t len);
+int getentropy(void *buf, size_t len) { return sys_getentropy(buf, len); }
 int sys_fork(void) { int e = 0; long ic = 0; long r = sc0_pair(2, &ic, &e); return e ? -1 : (ic ? 0 : (int)r); }
 int sys_wait4(int pid, int *st, int o) { int e = 0; return (int)sc6(7, pid, (long)st, o, 0, 0, 0, &e); }
 int sys_pipe(int fds[2]) { int e = 0; long w = -1; long r = sc0_pair(42, &w, &e); if (e) return -1; fds[0] = (int)r; fds[1] = (int)w; return 0; }
@@ -570,8 +700,10 @@ void *ios18_calloc(size_t cnt, size_t sz) {
 	if (p) ios18_memset(p, 0, total);
 	return p;
 }
+void ios18_free(void *p);
 void *ios18_realloc(void *ptr, size_t n) {
 	if (!ptr) return ios18_malloc(n);
+	if (n == 0ul) { ios18_free(ptr); return (void *)0; }
 	os_unfair_lock_lock(&g_alloc_lock);
 	struct alloc_hdr *h = ((struct alloc_hdr *)ptr) - 1;
 	if (h->magic != 0x414c3138u) { os_unfair_lock_unlock(&g_alloc_lock); return (void *)0; }
@@ -582,6 +714,19 @@ void *ios18_realloc(void *ptr, size_t n) {
 	os_unfair_lock_unlock(&g_alloc_lock);
 	return np;
 }
+int posix_memalign(void **memptr, size_t align, size_t size) {
+	if (!memptr || align < sizeof(void *) || (align & (align - 1ul)) != 0ul) return 22;
+	if (align <= 16ul) { void *p = ios18_malloc(size); if (!p) return 12; *memptr = p; return 0; }
+	size_t raw_sz = size + align + sizeof(void *);
+	uint8_t *raw = (uint8_t *)ios18_malloc(raw_sz);
+	if (!raw) return 12;
+	size_t addr = ((size_t)(raw + sizeof(void *)) + align - 1ul) & ~(align - 1ul);
+	((void **)addr)[-1] = raw;
+	*memptr = (void *)addr;
+	return 0;
+}
+void *valloc(size_t size) { void *p = (void *)0; return (posix_memalign(&p, 4096ul, size) == 0) ? p : (void *)0; }
+void *aligned_alloc(size_t align, size_t size) { void *p = (void *)0; return (posix_memalign(&p, align, size) == 0) ? p : (void *)0; }
 void ios18_free(void *p) {
 	if (!p) return;
 	os_unfair_lock_lock(&g_alloc_lock);
@@ -597,26 +742,60 @@ void ios18_free(void *p) {
 	os_unfair_lock_unlock(&g_alloc_lock);
 }
 
-/* Real multi-core pthreads + TLS + TLV bootstrap + detached TCB pool */
+/* Real multi-core pthreads + TLS destructors + TLV bootstrap + detached TCB pool */
 static uint32_t g_next_key = 1u;
-static a64_tcb_t g_det_tcbs[8];
+static void (*g_key_dtors[32])(void *);
+static a64_tcb_t g_det_tcbs[16];
 static uint32_t g_det_idx = 0u;
 static os_unfair_lock g_det_lk = { 0u };
+static void run_tsd_dtors(a64_tcb_t *tcb) {
+	if (!tcb) return;
+	for (int iter = 0; iter < 4; iter++) {
+		int ran = 0;
+		for (uint32_t k = 1u; k < 32u; k++) {
+			void *v = tcb->keys[k];
+			void (*dtor)(void *) = __atomic_load_n(&g_key_dtors[k], __ATOMIC_ACQUIRE);
+			if (v && dtor) { tcb->keys[k] = (void *)0; dtor(v); ran = 1; }
+		}
+		if (!ran) break;
+	}
+}
+static void *pthread_tramp_entry(void *arg) {
+	a64_tcb_t *tcb = cur_tcb();
+	void *ret = tcb->start_fn ? tcb->start_fn(arg) : (void *)0;
+	run_tsd_dtors(tcb);
+	__atomic_store_n(&tcb->in_use, 0u, __ATOMIC_RELEASE);
+	return ret;
+}
 static int pthread_create_flags(uint64_t *out_tid, void *(*fn)(void *), void *arg, int detached) {
 	a64_tcb_t *tcb;
 	if (detached) {
+		tcb = (a64_tcb_t *)0;
 		os_unfair_lock_lock(&g_det_lk);
-		tcb = &g_det_tcbs[g_det_idx & 7u];
-		g_det_idx++;
-		ios18_memset(tcb, 0, sizeof(*tcb));
+		for (uint32_t i = 0u; i < 16u; i++) {
+			uint32_t idx = (g_det_idx + i) & 15u;
+			if (__atomic_load_n(&g_det_tcbs[idx].in_use, __ATOMIC_ACQUIRE) == 0u) {
+				tcb = &g_det_tcbs[idx];
+				g_det_idx = (idx + 1u) & 15u;
+				ios18_memset(tcb, 0, sizeof(*tcb));
+				__atomic_store_n(&tcb->in_use, 1u, __ATOMIC_RELEASE);
+				break;
+			}
+		}
 		os_unfair_lock_unlock(&g_det_lk);
+		if (!tcb) return 11;
 	} else {
 		tcb = (a64_tcb_t *)ios18_calloc(1, sizeof(a64_tcb_t));
 		if (!tcb) return 12;
 	}
+	tcb->start_fn = fn; tcb->start_arg = arg;
 	int err = 0;
-	long tid = sc6(A64_HC_THREAD_CREATE, (long)fn, (long)arg, (long)tcb, detached ? 1l : 0l, 0, 0, &err);
-	if (err != 0 || tid <= 0) { if (!detached) ios18_free(tcb); return err ? err : 11; }
+	long tid = sc6(A64_HC_THREAD_CREATE, (long)pthread_tramp_entry, (long)arg, (long)tcb, detached ? 1l : 0l, 0, 0, &err);
+	if (err != 0 || tid <= 0) {
+		if (!detached) ios18_free(tcb);
+		else __atomic_store_n(&tcb->in_use, 0u, __ATOMIC_RELEASE);
+		return err ? err : 11;
+	}
 	tcb->tid = (uint64_t)tid;
 	if (out_tid) *out_tid = (uint64_t)tid;
 	return 0;
@@ -633,10 +812,15 @@ int ios18_pthread_join(uint64_t tid, void **out_ret) {
 }
 uint64_t ios18_pthread_self(void) { return cur_tcb()->tid; }
 int ios18_pthread_key_create(uint32_t *out_key, void (*dtor)(void *)) {
-	(void)dtor;
 	uint32_t k = __atomic_fetch_add(&g_next_key, 1u, __ATOMIC_RELAXED);
 	if (k >= 32u) return 11;
+	__atomic_store_n(&g_key_dtors[k], dtor, __ATOMIC_RELEASE);
 	if (out_key) *out_key = k;
+	return 0;
+}
+int ios18_pthread_key_delete(uint32_t key) {
+	if (key == 0u || key >= 32u) return 22;
+	__atomic_store_n(&g_key_dtors[key], (void (*)(void *))0, __ATOMIC_RELEASE);
 	return 0;
 }
 int ios18_pthread_setspecific(uint32_t key, const void *val) {
@@ -871,12 +1055,16 @@ void _Block_object_dispose(const void *obj, int flags) {
 	}
 }
 
-/* libdispatch subset backed by real multi-core guest pthreads (detached slot reuse) */
-struct dispatch_queue_s { uint32_t concurrent; };
+/* libdispatch subset backed by real multi-core guest pthreads (FIFO serial ticket lock + detached reuse) */
+struct dispatch_queue_s {
+	uint32_t concurrent;
+	volatile uint32_t next_ticket;
+	volatile uint32_t now_serving;
+};
 struct dispatch_group_s { volatile int32_t count; os_unfair_lock lk; uint64_t tids[8]; uint32_t ntids; };
 struct dispatch_sem_s { volatile int32_t count; };
-static struct dispatch_queue_s g_main_q = { 0u };
-static struct dispatch_queue_s g_global_q = { 1u };
+static struct dispatch_queue_s g_main_q = { 0u, 0u, 0u };
+static struct dispatch_queue_s g_global_q = { 1u, 0u, 0u };
 
 void *dispatch_get_main_queue(void) { return &g_main_q; }
 void *dispatch_get_global_queue(long id, unsigned long fl) { (void)id; (void)fl; return &g_global_q; }
@@ -899,13 +1087,27 @@ void dispatch_once(volatile uint32_t *pred, void (^block)(void)) {
 		int e = 0; (void)sc6(515, 1, (long)pred, 1, 10000, 0, 0, &e);
 	}
 }
-void dispatch_sync(void *q, void (^block)(void)) { (void)q; if (block) block(); }
-struct gcd_ctx { void *blk; struct dispatch_group_s *grp; };
+void dispatch_sync(void *q, void (^block)(void)) {
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	if (dq && !dq->concurrent) {
+		uint32_t t = __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED);
+		while (__atomic_load_n(&dq->now_serving, __ATOMIC_ACQUIRE) != t) (void)ios18_sched_yield();
+		if (block) block();
+		__atomic_add_fetch(&dq->now_serving, 1u, __ATOMIC_RELEASE);
+		return;
+	}
+	if (block) block();
+}
+struct gcd_ctx { void *blk; struct dispatch_group_s *grp; struct dispatch_queue_s *q; uint32_t ticket; uint32_t is_serial; };
 static void *gcd_worker(void *arg) {
 	struct gcd_ctx *c = (struct gcd_ctx *)arg;
+	if (c->is_serial && c->q) {
+		while (__atomic_load_n(&c->q->now_serving, __ATOMIC_ACQUIRE) != c->ticket) (void)ios18_sched_yield();
+	}
 	struct block_layout *b = (struct block_layout *)c->blk;
 	if (b && b->invoke) b->invoke(b);
 	if (b) _Block_release(b);
+	if (c->is_serial && c->q) __atomic_add_fetch(&c->q->now_serving, 1u, __ATOMIC_RELEASE);
 	if (c->grp) {
 		int32_t left = __atomic_sub_fetch(&c->grp->count, 1, __ATOMIC_ACQ_REL);
 		if (left <= 0) { int e = 0; (void)sc6(516, 0x0101, (long)&c->grp->count, 0, 0, 0, 0, &e); }
@@ -914,12 +1116,15 @@ static void *gcd_worker(void *arg) {
 	return (void *)0;
 }
 void dispatch_async(void *q, void (^block)(void)) {
-	(void)q;
 	if (!block) return;
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
 	struct gcd_ctx *c = (struct gcd_ctx *)ios18_malloc(sizeof(*c));
-	if (!c) { block(); return; }
+	if (!c) { dispatch_sync(q, block); return; }
 	c->blk = _Block_copy((const void *)block);
 	c->grp = (struct dispatch_group_s *)0;
+	c->q = dq;
+	c->is_serial = (dq && !dq->concurrent) ? 1u : 0u;
+	c->ticket = c->is_serial ? __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED) : 0u;
 	uint64_t tid = 0ull;
 	if (pthread_create_flags(&tid, gcd_worker, c, 1) != 0) gcd_worker(c);
 }
@@ -971,19 +1176,24 @@ void dispatch_group_leave(void *grp) {
 	}
 }
 void dispatch_group_async(void *grp, void *q, void (^block)(void)) {
-	(void)q;
 	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
 	if (!g || !block) return;
 	__atomic_fetch_add(&g->count, 1, __ATOMIC_ACQ_REL);
 	struct gcd_ctx *c = (struct gcd_ctx *)ios18_malloc(sizeof(*c));
-	if (!c) { block(); __atomic_sub_fetch(&g->count, 1, __ATOMIC_ACQ_REL); return; }
+	if (!c) { dispatch_sync(q, block); __atomic_sub_fetch(&g->count, 1, __ATOMIC_ACQ_REL); return; }
 	c->blk = _Block_copy((const void *)block);
 	c->grp = g;
+	c->q = dq;
+	c->is_serial = (dq && !dq->concurrent) ? 1u : 0u;
+	c->ticket = c->is_serial ? __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED) : 0u;
+	os_unfair_lock_lock(&g->lk);
+	int track = (g->ntids < 8u);
+	uint32_t slot = track ? g->ntids++ : 0u;
+	os_unfair_lock_unlock(&g->lk);
 	uint64_t tid = 0ull;
-	if (pthread_create_flags(&tid, gcd_worker, c, 0) == 0) {
-		os_unfair_lock_lock(&g->lk);
-		if (g->ntids < 8u) g->tids[g->ntids++] = tid;
-		os_unfair_lock_unlock(&g->lk);
+	if (pthread_create_flags(&tid, gcd_worker, c, track ? 0 : 1) == 0) {
+		if (track) { os_unfair_lock_lock(&g->lk); g->tids[slot] = tid; os_unfair_lock_unlock(&g->lk); }
 	} else {
 		gcd_worker(c);
 	}
@@ -1006,8 +1216,38 @@ long dispatch_group_wait(void *grp, uint64_t timeout) {
 	return (__atomic_load_n(&g->count, __ATOMIC_ACQUIRE) <= 0) ? 0 : -1;
 }
 
-/* C++20 runtime ABI essentials */
-int __cxa_atexit(void (*fn)(void *), void *arg, void *dso) { (void)fn; (void)arg; (void)dso; return 0; }
+/* C++20 runtime ABI + real LIFO atexit / __cxa_atexit */
+struct atexit_ent { void (*fn)(void *); void *arg; void *dso; int is_plain; };
+static struct atexit_ent g_atexit[64];
+static uint32_t g_natexit = 0u;
+static os_unfair_lock g_atexit_lk = { 0u };
+int __cxa_atexit(void (*fn)(void *), void *arg, void *dso) {
+	if (!fn) return -1;
+	os_unfair_lock_lock(&g_atexit_lk);
+	int ok = (g_natexit < 64u);
+	if (ok) { g_atexit[g_natexit].fn = fn; g_atexit[g_natexit].arg = arg; g_atexit[g_natexit].dso = dso; g_atexit[g_natexit].is_plain = 0; g_natexit++; }
+	os_unfair_lock_unlock(&g_atexit_lk);
+	return ok ? 0 : -1;
+}
+int atexit(void (*fn)(void)) {
+	if (!fn) return -1;
+	os_unfair_lock_lock(&g_atexit_lk);
+	int ok = (g_natexit < 64u);
+	if (ok) { g_atexit[g_natexit].fn = (void (*)(void *))fn; g_atexit[g_natexit].arg = (void *)0; g_atexit[g_natexit].dso = (void *)0; g_atexit[g_natexit].is_plain = 1; g_natexit++; }
+	os_unfair_lock_unlock(&g_atexit_lk);
+	return ok ? 0 : -1;
+}
+void exit(int status) {
+	for (;;) {
+		os_unfair_lock_lock(&g_atexit_lk);
+		if (g_natexit == 0u) { os_unfair_lock_unlock(&g_atexit_lk); break; }
+		struct atexit_ent e = g_atexit[--g_natexit];
+		os_unfair_lock_unlock(&g_atexit_lk);
+		if (e.is_plain) ((void (*)(void))e.fn)();
+		else e.fn(e.arg);
+	}
+	sys_exit(status);
+}
 int __cxa_guard_acquire(volatile uint64_t *guard) {
 	if ((__atomic_load_n(guard, __ATOMIC_ACQUIRE) & 0xffull) != 0ull) return 0;
 	uint64_t exp = 0ull;

@@ -24,7 +24,7 @@ extern uint32_t ios18_fnv1a(const uint8_t *buf, uint32_t len);
 extern int sys_open(const char *path, int flags, int mode);
 extern int sys_close(int fd);
 extern int sys_ioctl(int fd, unsigned long req, void *arg);
-extern id objc_msgSend(id self, SEL sel, ...);
+extern id objc_msgSend(id self, SEL sel);
 
 @interface NSObject { void *_isa; }
 + (id)alloc;
@@ -245,7 +245,7 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 }
 - (int)sendActionsForControlEvents:(uint32_t)events {
 	if (_target && _action && (_events & events)) {
-		(void)objc_msgSend(_target, _action, self);
+		(void)((id (*)(id, SEL, id))objc_msgSend)(_target, _action, self);
 		return 1;
 	}
 	return 0;

@@ -180,6 +180,17 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_std"
 echo "  /extra/ios18_std: $(wc -c < "${EXTRA_STAGE}/ios18_std") bytes (arm64 default-SSP/builtins ObjC++20)"
+
+# Runtime semantics & ISA closure ObjC++20 iOS 18.0 app (#527)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fstack-protector-strong -fno-exceptions -fno-rtti -mno-outline-atomics -Wno-objc-root-class \
+  -c "${IOS_DIR}/extra/ios18_rt64.mm" -o "${STAGE_DIR}/ios18_rt64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_rt64" "${STAGE_DIR}/ios18_rt64.o" \
+  "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_rt64"
+echo "  /extra/ios18_rt64: $(wc -c < "${EXTRA_STAGE}/ios18_rt64") bytes (arm64 RT64 semantics+ISA ObjC++20)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

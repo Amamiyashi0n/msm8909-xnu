@@ -34,6 +34,7 @@ extern void *_Block_copy(const void *b);
 extern int   ios18_pthread_key_create(uint32_t *out_key, void (*dtor)(void *));
 extern int   ios18_pthread_setspecific(uint32_t key, const void *val);
 extern void *ios18_pthread_getspecific(uint32_t key);
+extern uint64_t ios18_pthread_self(void);
 
 struct objc_class;
 typedef struct objc_class *Class;
@@ -103,7 +104,19 @@ struct assoc_ent { id obj; const void *key; id val; uint32_t policy; };
 static struct assoc_ent g_assoc[MAX_ASSOC_ENTS];
 static Class g_inited_cls[MAX_OBJC_CLASSES];
 static uint32_t g_ninited_cls = 0u;
-static os_unfair_lock g_sync_lock = { 0u };
+struct sync_stripe { os_unfair_lock guard; volatile uint64_t owner; volatile uint32_t depth; };
+static struct sync_stripe g_sync_stripes[16];
+
+void objc_release(id obj);
+static void free_pool_state(void *p) {
+	struct pool_state *ps = (struct pool_state *)p;
+	if (!ps || ps == &g_main_pool) return;
+	while (ps->top > 0u) {
+		id o = ps->items[--ps->top];
+		if (o) objc_release(o);
+	}
+	ios18_free(ps);
+}
 
 static struct pool_state *cur_pool(void) {
 	if (g_pool_key == 0u) return &g_main_pool;
@@ -323,6 +336,7 @@ id objc_retain(id obj) {
 void objc_release(id obj) {
 	if (!obj) return;
 	int do_dealloc = 0;
+	uint32_t rc_idx = 0u;
 	os_unfair_lock_lock(&g_objc_lock);
 	for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
 		if (g_rc[i].obj == obj) {
@@ -335,6 +349,7 @@ void objc_release(id obj) {
 						g_weak[w].loc = (id *)0; g_weak[w].target = (id)0;
 					}
 				}
+				rc_idx = i;
 				do_dealloc = 1;
 			}
 			break;
@@ -345,13 +360,13 @@ void objc_release(id obj) {
 		SEL dsel = sel_registerName("dealloc");
 		(void)objc_msgSend(obj, dsel);
 		os_unfair_lock_lock(&g_objc_lock);
-		for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
-			if (g_rc[i].obj == obj) { g_rc[i].obj = (id)0; g_rc[i].count = 0; g_rc[i].deallocating = 0u; break; }
-		}
+		if (g_rc[rc_idx].obj == obj) { g_rc[rc_idx].obj = (id)0; g_rc[rc_idx].count = 0; g_rc[rc_idx].deallocating = 0u; }
 		for (uint32_t a = 0u; a < MAX_ASSOC_ENTS; a++) {
 			if (g_assoc[a].obj == obj) { g_assoc[a].obj = (id)0; g_assoc[a].key = (const void *)0; g_assoc[a].val = (id)0; g_assoc[a].policy = 0u; }
 		}
 		os_unfair_lock_unlock(&g_objc_lock);
+		/* Free only after clearing side-table slots so another core cannot reuse obj mid-teardown. */
+		ios18_free(obj);
 	}
 }
 void *objc_autoreleasePoolPush(void) { return (void *)(size_t)cur_pool()->top; }
@@ -416,8 +431,28 @@ void objc_copyWeak(id *dst, id *src) {
 	objc_release(o);
 }
 void objc_moveWeak(id *dst, id *src) { (void)objc_initWeak(dst, *src); objc_destroyWeak(src); }
-int objc_sync_enter(id obj) { (void)obj; os_unfair_lock_lock(&g_sync_lock); return 0; }
-int objc_sync_exit(id obj) { (void)obj; os_unfair_lock_unlock(&g_sync_lock); return 0; }
+int objc_sync_enter(id obj) {
+	uint32_t s = (uint32_t)(((uint64_t)(size_t)obj >> 4) & 15u);
+	struct sync_stripe *st = &g_sync_stripes[s];
+	uint64_t tid = ios18_pthread_self(); if (!tid) tid = 1ull;
+	for (;;) {
+		os_unfair_lock_lock(&st->guard);
+		if (st->depth == 0u || st->owner == tid) {
+			st->owner = tid; st->depth++;
+			os_unfair_lock_unlock(&st->guard);
+			return 0;
+		}
+		os_unfair_lock_unlock(&st->guard);
+	}
+}
+int objc_sync_exit(id obj) {
+	uint32_t s = (uint32_t)(((uint64_t)(size_t)obj >> 4) & 15u);
+	struct sync_stripe *st = &g_sync_stripes[s];
+	os_unfair_lock_lock(&st->guard);
+	if (st->depth > 0u) { st->depth--; if (st->depth == 0u) st->owner = 0ull; }
+	os_unfair_lock_unlock(&st->guard);
+	return 0;
+}
 id objc_getProperty(id self, SEL cmd, long offset, signed char atomic) {
 	(void)cmd; (void)atomic;
 	id val = *(id *)((uint8_t *)self + offset);
@@ -440,7 +475,7 @@ static void *blk_ret_wrap(void *o) { return (void *)objc_retain((id)o); }
 static void  blk_rel_wrap(void *o) { objc_release((id)o); }
 
 __attribute__((constructor)) static void libobjc64_init(void) {
-	(void)ios18_pthread_key_create(&g_pool_key, (void (*)(void *))0);
+	(void)ios18_pthread_key_create(&g_pool_key, free_pool_state);
 	ios18_register_objc_retain_release(blk_ret_wrap, blk_rel_wrap);
 	ios18_objc_register_image_notifier(objc_scan_image_header);
 	objc_scan_all_images();
@@ -501,8 +536,9 @@ id objc_getAssociatedObject(id obj, const void *key) {
 void method_exchangeImplementations(Class cls, SEL s1, SEL s2) {
 	if (!cls || !s1 || !s2) return;
 	os_unfair_lock_lock(&g_objc_lock);
-	IMP i1 = lookup_method_exact_locked(cls, s1);
-	IMP i2 = lookup_method_exact_locked(cls, s2);
+	IMP i1 = (IMP)0, i2 = (IMP)0;
+	for (Class c = cls; c && !i1; c = c->superclass) i1 = lookup_method_exact_locked(c, s1);
+	for (Class c = cls; c && !i2; c = c->superclass) i2 = lookup_method_exact_locked(c, s2);
 	if (i1 && i2 && g_ndynmeth + 2u <= MAX_OBJC_DYNMETH) {
 		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(s1); g_dynmeth[g_ndynmeth].imp = i2; g_ndynmeth++;
 		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(s2); g_dynmeth[g_ndynmeth].imp = i1; g_ndynmeth++;
@@ -547,9 +583,12 @@ static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
 
 IMP objc_lookup_imp(id self, SEL sel) {
 	if (!self || !sel) return (IMP)0;
-	if (ios18_strcmp(sel, "alloc") == 0) maybe_call_initialize((Class)self);
+	struct objc_class_ro *iro = cls_ro(self->isa);
+	if (iro && (iro->flags & 1u) && ios18_strcmp(sel, "load") != 0 && ios18_strcmp(sel, "initialize") != 0)
+		maybe_call_initialize((Class)self);
 	return lookup_imp_on_class(self->isa, sel);
 }
+IMP class_getMethodImplementation(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel); }
 IMP objc_lookup_super_imp(struct objc_super *sup, SEL sel) {
 	return (sup && sup->super_class && sup->super_class->superclass && sel) ? lookup_imp_on_class(sup->super_class->superclass, sel) : (IMP)0;
 }
