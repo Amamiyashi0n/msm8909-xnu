@@ -234,6 +234,47 @@ static inline uint32_t a64_f64_to_f32(uint64_t bits) {
 	return (uint32_t)((s << 31) | ((uint32_t)(e + 127) << 23) | (m32 & 0x7fffffu));
 }
 
+static inline uint64_t a64_f16_to_f64(uint16_t h) {
+	uint64_t s = (uint64_t)(h >> 15);
+	uint32_t e = ((uint32_t)h >> 10) & 0x1fu;
+	uint32_t f = (uint32_t)h & 0x3ffu;
+	if (e == 0x1fu) return (s << 63) | 0x7ff0000000000000ull | ((uint64_t)f << 42);
+	if (e == 0u) {
+		if (f == 0u) return (s << 63);
+		int32_t exp = -14;
+		while ((f & 0x400u) == 0u) { f <<= 1; exp--; }
+		f &= 0x3ffu;
+		return (s << 63) | ((uint64_t)(exp + 1023) << 52) | ((uint64_t)f << 42);
+	}
+	return (s << 63) | ((uint64_t)(e + 1008u) << 52) | ((uint64_t)f << 42);
+}
+
+static inline uint16_t a64_f64_to_f16(uint64_t bits) {
+	uint64_t s, m; int32_t e;
+	int t = a64_f64_unpack(bits, &s, &e, &m);
+	if (t == 2) return (uint16_t)((s << 15) | 0x7e00u);
+	if (t == 1) return (uint16_t)((s << 15) | 0x7c00u);
+	if (t == -1) return (uint16_t)(s << 15);
+	if (e > 15) return (uint16_t)((s << 15) | 0x7c00u);
+	if (e >= -14) {
+		uint32_t m16 = (uint32_t)(m >> 42);
+		uint64_t rem = m & 0x3ffffffffffull;
+		if (rem > 0x20000000000ull || (rem == 0x20000000000ull && (m16 & 1u))) m16++;
+		if (m16 >= 2048u) { m16 >>= 1; e++; }
+		if (e > 15) return (uint16_t)((s << 15) | 0x7c00u);
+		return (uint16_t)((s << 15) | ((uint32_t)(e + 15) << 10) | (m16 & 0x3ffu));
+	}
+	int32_t sh = -14 - e;
+	if (sh > 11) return (uint16_t)(s << 15);
+	uint64_t full = m;
+	uint32_t rsh = (uint32_t)(42 + sh);
+	uint32_t sub = (uint32_t)(full >> rsh);
+	uint64_t half = 1ull << (rsh - 1u);
+	uint64_t rem = full & ((1ull << rsh) - 1ull);
+	if (rem > half || (rem == half && (sub & 1u))) sub++;
+	return (uint16_t)((s << 15) | sub);
+}
+
 static inline uint64_t a64_fp_expand_imm(uint32_t imm8, int is64) {
 	uint64_t s = (imm8 >> 7) & 1u;
 	uint64_t b6 = (imm8 >> 6) & 1u;

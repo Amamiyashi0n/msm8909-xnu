@@ -72,14 +72,14 @@ struct objc_category {
 
 void *_objc_empty_cache[2] = { (void *)0, (void *)0 };
 
-#define MAX_OBJC_CLASSES 96u
-#define MAX_OBJC_DYNMETH 128u
-#define MAX_OBJC_SELS    192u
-#define MAX_RC_ENTRIES   512u
-#define MAX_WEAK_ENTRIES 128u
+#define MAX_OBJC_CLASSES 128u
+#define MAX_OBJC_DYNMETH 256u
+#define MAX_OBJC_SELS    256u
+#define MAX_RC_ENTRIES   1024u
+#define MAX_WEAK_ENTRIES 256u
 #define MAX_POOL_ITEMS   128u
-#define MAX_ASSOC_ENTS   128u
-#define OBJC_CACHE_SIZE  128u
+#define MAX_ASSOC_ENTS   256u
+#define OBJC_CACHE_SIZE  256u
 
 static os_unfair_lock g_objc_lock = { 0u };
 static Class g_classes[MAX_OBJC_CLASSES];
@@ -603,7 +603,16 @@ void objc_enumerationMutation(id obj) { (void)obj; }
 
 void objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy) {
 	if (!obj || !key) return;
-	id stored = (policy == 1u || policy == 769u) ? objc_retain(val) : val;
+	int is_retain = (policy == 1u || policy == 769u);
+	int is_copy = (policy == 3u || policy == 771u);
+	id stored = val;
+	if (val && is_copy) {
+		SEL csel = sel_registerName("copy");
+		if (lookup_imp_on_class(val->isa, csel)) stored = objc_msgSend(val, csel);
+		else stored = objc_retain(val);
+	} else if (val && is_retain) {
+		stored = objc_retain(val);
+	}
 	id old = (id)0; uint32_t old_pol = 0u;
 	os_unfair_lock_lock(&g_objc_lock);
 	int slot = -1;
@@ -616,7 +625,7 @@ void objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy) 
 		else { g_assoc[slot].obj = (id)0; g_assoc[slot].key = (const void *)0; g_assoc[slot].val = (id)0; g_assoc[slot].policy = 0u; }
 	}
 	os_unfair_lock_unlock(&g_objc_lock);
-	if (old && (old_pol == 1u || old_pol == 769u)) objc_release(old);
+	if (old && (old_pol == 1u || old_pol == 769u || old_pol == 3u || old_pol == 771u)) objc_release(old);
 }
 id objc_getAssociatedObject(id obj, const void *key) {
 	if (!obj || !key) return (id)0;
@@ -697,12 +706,39 @@ static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
 	return (IMP)0;
 }
 
+static volatile uint32_t g_resolving_depth = 0u;
 IMP objc_lookup_imp(id self, SEL sel) {
 	if (!self || !sel) return (IMP)0;
 	struct objc_class_ro *iro = cls_ro(self->isa);
-	if (iro && (iro->flags & 1u) && ios18_strcmp(sel, "load") != 0 && ios18_strcmp(sel, "initialize") != 0)
+	int is_meta = (iro && (iro->flags & 1u));
+	if (is_meta && ios18_strcmp(sel, "load") != 0 && ios18_strcmp(sel, "initialize") != 0)
 		maybe_call_initialize((Class)self);
-	return lookup_imp_on_class(self->isa, sel);
+	IMP found = lookup_imp_on_class(self->isa, sel);
+	if (found) return found;
+	if (!is_meta && ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
+	    ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
+	    __atomic_load_n(&g_resolving_depth, __ATOMIC_ACQUIRE) == 0u) {
+		IMP res = lookup_imp_on_class(self->isa->isa, "resolveInstanceMethod:");
+		if (res) {
+			__atomic_fetch_add(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
+			signed char (*rfn)(Class, SEL, SEL) = (signed char (*)(Class, SEL, SEL))res;
+			(void)rfn(self->isa, sel_registerName("resolveInstanceMethod:"), sel);
+			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
+			found = lookup_imp_on_class(self->isa, sel);
+		}
+	} else if (is_meta && ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
+	           ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
+	           __atomic_load_n(&g_resolving_depth, __ATOMIC_ACQUIRE) == 0u) {
+		IMP res = lookup_imp_on_class(self->isa, "resolveClassMethod:");
+		if (res) {
+			__atomic_fetch_add(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
+			signed char (*rfn)(Class, SEL, SEL) = (signed char (*)(Class, SEL, SEL))res;
+			(void)rfn((Class)self, sel_registerName("resolveClassMethod:"), sel);
+			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
+			found = lookup_imp_on_class(self->isa, sel);
+		}
+	}
+	return found;
 }
 IMP class_getMethodImplementation(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel); }
 IMP objc_lookup_super_imp(struct objc_super *sup, SEL sel) {
@@ -812,9 +848,9 @@ Class *objc_copyClassList(uint32_t *outCount) {
 	return arr;
 }
 
-/* Full runtime method/ivar/property/protocol introspection (#529) */
+/* Full runtime method/ivar/property/protocol introspection (#529/#530) */
 struct objc_method_handle { SEL sel; const char *types; IMP imp; Class cls; };
-static struct objc_method_handle g_mhandles[256];
+static struct objc_method_handle g_mhandles[512];
 static uint32_t g_nmhandles = 0u;
 struct objc_prop_raw { const char *name; const char *attrs; };
 struct objc_prop_list_raw { uint32_t entsize, count; };
@@ -825,7 +861,7 @@ static struct objc_method_handle *alloc_mhandle_locked(Class cls, SEL sel, const
 			g_mhandles[i].imp = imp; if (types) g_mhandles[i].types = types; return &g_mhandles[i];
 		}
 	}
-	if (g_nmhandles >= 256u) return (struct objc_method_handle *)0;
+	if (g_nmhandles >= 512u) return (struct objc_method_handle *)0;
 	struct objc_method_handle *mh = &g_mhandles[g_nmhandles++];
 	mh->cls = cls; mh->sel = sel; mh->types = types ? types : ""; mh->imp = imp;
 	return mh;
@@ -910,6 +946,66 @@ const struct objc_prop_raw **class_copyPropertyList(Class cls, uint32_t *outCoun
 	return arr;
 }
 const char *property_getName(const struct objc_prop_raw *pr) { return (pr && pr->name) ? pr->name : ""; }
+const char *property_getAttributes(const struct objc_prop_raw *pr) { return (pr && pr->attrs) ? pr->attrs : ""; }
+int class_isMetaClass(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return (ro && (ro->flags & 1u)) ? 1 : 0; }
+const char *object_getClassName(id obj) { return obj ? class_getName(obj->isa) : "nil"; }
+Class objc_lookUpClass(const char *name) { return objc_getClass(name); }
+struct objc_method_handle *class_getInstanceMethod(Class cls, SEL sel) {
+	if (!cls || !sel) return (struct objc_method_handle *)0;
+	for (Class c = cls; c; c = c->superclass) {
+		uint32_t n = 0u;
+		struct objc_method_handle **list = class_copyMethodList(c, &n);
+		struct objc_method_handle *hit = (struct objc_method_handle *)0;
+		for (uint32_t i = 0u; i < n; i++) {
+			if (list[i] && ios18_strcmp(list[i]->sel, sel) == 0) { hit = list[i]; break; }
+		}
+		if (list) ios18_free(list);
+		if (hit) return hit;
+		os_unfair_lock_lock(&g_objc_lock);
+		IMP dimp = lookup_method_exact_locked(c, sel);
+		struct objc_method_handle *dh = dimp ? alloc_mhandle_locked(c, sel_register_locked(sel), "", dimp) : (struct objc_method_handle *)0;
+		os_unfair_lock_unlock(&g_objc_lock);
+		if (dh) return dh;
+	}
+	return (struct objc_method_handle *)0;
+}
+struct objc_method_handle *class_getClassMethod(Class cls, SEL sel) {
+	return cls ? class_getInstanceMethod(cls->isa, sel) : (struct objc_method_handle *)0;
+}
+const struct objc_ivar_raw *class_getInstanceVariable(Class cls, const char *name) {
+	if (!cls || !name) return (const struct objc_ivar_raw *)0;
+	for (Class c = cls; c; c = c->superclass) {
+		uint32_t n = 0u;
+		const struct objc_ivar_raw **list = class_copyIvarList(c, &n);
+		const struct objc_ivar_raw *hit = (const struct objc_ivar_raw *)0;
+		for (uint32_t i = 0u; i < n; i++) {
+			if (list[i] && list[i]->name && ios18_strcmp(list[i]->name, name) == 0) { hit = list[i]; break; }
+		}
+		if (list) ios18_free(list);
+		if (hit) return hit;
+	}
+	return (const struct objc_ivar_raw *)0;
+}
+const struct objc_prop_raw *class_getProperty(Class cls, const char *name) {
+	if (!cls || !name) return (const struct objc_prop_raw *)0;
+	for (Class c = cls; c; c = c->superclass) {
+		uint32_t n = 0u;
+		const struct objc_prop_raw **list = class_copyPropertyList(c, &n);
+		const struct objc_prop_raw *hit = (const struct objc_prop_raw *)0;
+		for (uint32_t i = 0u; i < n; i++) {
+			if (list[i] && list[i]->name && ios18_strcmp(list[i]->name, name) == 0) { hit = list[i]; break; }
+		}
+		if (list) ios18_free(list);
+		if (hit) return hit;
+	}
+	return (const struct objc_prop_raw *)0;
+}
+uint32_t method_getNumberOfArguments(const struct objc_method_handle *m) {
+	if (!m || !m->sel) return 0u;
+	uint32_t colons = 0u;
+	for (const char *s = m->sel; *s; s++) if (*s == ':') colons++;
+	return 2u + colons;
+}
 const void **class_copyProtocolList(Class cls, uint32_t *outCount) {
 	if (outCount) *outCount = 0u;
 	if (!cls) return (const void **)0;

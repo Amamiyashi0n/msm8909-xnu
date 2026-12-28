@@ -48,6 +48,7 @@ typedef struct {
 	void *start_arg;
 	volatile uint32_t in_use;
 	uint32_t _in_use_pad;
+	char name[32];
 } a64_tcb_t;
 typedef struct { void *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } Dl_info;
 
@@ -56,7 +57,7 @@ static void (*g_objc_notify_fn)(const void *mh) = (void (*)(const void *))0;
 static void *(*g_objc_retain_hook)(void *obj) = (void *(*)(void *))0;
 static void (*g_objc_release_hook)(void *obj) = (void (*)(void *))0;
 static os_unfair_lock g_alloc_lock = { 0u };
-static a64_tcb_t g_main_tcb = { 1ull, { 0 }, { 0 }, 0, 0, (void *(*)(void *))0, (void *)0, 1u, 0u };
+static a64_tcb_t g_main_tcb = { 1ull, { 0 }, { 0 }, 0, 0, (void *(*)(void *))0, (void *)0, 1u, 0u, "main" };
 static a64_tcb_t *cur_tcb(void);
 
 struct alloc_hdr {
@@ -1385,10 +1386,118 @@ void *ios18_pthread_getspecific(uint32_t key) {
 
 typedef struct { os_unfair_lock lk; } ios18_mutex_t;
 typedef struct { volatile uint32_t seq; } ios18_cond_t;
-int ios18_pthread_mutex_init(ios18_mutex_t *m, const void *a) { (void)a; m->lk._os_unfair_lock_opaque = 0u; return 0; }
-int ios18_pthread_mutex_lock(ios18_mutex_t *m) { os_unfair_lock_lock(&m->lk); return 0; }
-int ios18_pthread_mutex_trylock(ios18_mutex_t *m) { return os_unfair_lock_trylock(&m->lk) ? 0 : 16; }
-int ios18_pthread_mutex_unlock(ios18_mutex_t *m) { os_unfair_lock_unlock(&m->lk); return 0; }
+int ios18_pthread_mutex_init(ios18_mutex_t *m, const void *a);
+int ios18_pthread_mutex_lock(ios18_mutex_t *m);
+int ios18_pthread_mutex_trylock(ios18_mutex_t *m);
+int ios18_pthread_mutex_unlock(ios18_mutex_t *m);
+/* ABI-safe recursive mutex side-table (preserves 4-byte ios18_mutex_t) */
+typedef struct { uint32_t type; } ios18_mutexattr_t;
+struct rmu_ent { ios18_mutex_t *m; os_unfair_lock lk; uint64_t owner; uint32_t depth; uint32_t used; };
+static struct rmu_ent g_rmu[32];
+static volatile uint32_t g_nrmu = 0u;
+static os_unfair_lock g_rmu_lk = { 0u };
+static struct rmu_ent *rmu_find(ios18_mutex_t *m) {
+	if (__atomic_load_n(&g_nrmu, __ATOMIC_ACQUIRE) == 0u) return (struct rmu_ent *)0;
+	os_unfair_lock_lock(&g_rmu_lk);
+	for (uint32_t i = 0u; i < 32u; i++) {
+		if (g_rmu[i].used && g_rmu[i].m == m) { os_unfair_lock_unlock(&g_rmu_lk); return &g_rmu[i]; }
+	}
+	os_unfair_lock_unlock(&g_rmu_lk);
+	return (struct rmu_ent *)0;
+}
+int pthread_mutexattr_init(ios18_mutexattr_t *attr) { if (!attr) return 22; attr->type = 0u; return 0; }
+int pthread_mutexattr_destroy(ios18_mutexattr_t *attr) { (void)attr; return 0; }
+int pthread_mutexattr_settype(ios18_mutexattr_t *attr, int type) {
+	if (!attr || (type != 0 && type != 1 && type != 2)) return 22;
+	attr->type = (uint32_t)type; return 0;
+}
+int pthread_mutexattr_gettype(const ios18_mutexattr_t *attr, int *out_type) {
+	if (!attr || !out_type) return 22;
+	*out_type = (int)attr->type; return 0;
+}
+int ios18_pthread_mutex_init(ios18_mutex_t *m, const void *a) {
+	if (!m) return 22;
+	m->lk._os_unfair_lock_opaque = 0u;
+	const ios18_mutexattr_t *attr = (const ios18_mutexattr_t *)a;
+	if (attr && attr->type == 2u /* PTHREAD_MUTEX_RECURSIVE */) {
+		os_unfair_lock_lock(&g_rmu_lk);
+		int slot = -1;
+		for (uint32_t i = 0u; i < 32u; i++) {
+			if (g_rmu[i].used && g_rmu[i].m == m) { slot = (int)i; break; }
+			if (!g_rmu[i].used && slot < 0) slot = (int)i;
+		}
+		if (slot >= 0) {
+			if (!g_rmu[slot].used) __atomic_fetch_add(&g_nrmu, 1u, __ATOMIC_RELEASE);
+			g_rmu[slot].m = m; g_rmu[slot].lk._os_unfair_lock_opaque = 0u;
+			g_rmu[slot].owner = 0ull; g_rmu[slot].depth = 0u; g_rmu[slot].used = 1u;
+		}
+		os_unfair_lock_unlock(&g_rmu_lk);
+		return (slot >= 0) ? 0 : 11;
+	}
+	return 0;
+}
+int ios18_pthread_mutex_destroy(ios18_mutex_t *m) {
+	if (!m) return 22;
+	if (__atomic_load_n(&g_nrmu, __ATOMIC_ACQUIRE) != 0u) {
+		os_unfair_lock_lock(&g_rmu_lk);
+		for (uint32_t i = 0u; i < 32u; i++) {
+			if (g_rmu[i].used && g_rmu[i].m == m) {
+				g_rmu[i].used = 0u; g_rmu[i].m = (ios18_mutex_t *)0;
+				__atomic_fetch_sub(&g_nrmu, 1u, __ATOMIC_RELEASE); break;
+			}
+		}
+		os_unfair_lock_unlock(&g_rmu_lk);
+	}
+	m->lk._os_unfair_lock_opaque = 0u; return 0;
+}
+int ios18_pthread_mutex_lock(ios18_mutex_t *m) {
+	if (!m) return 22;
+	struct rmu_ent *re = rmu_find(m);
+	if (re) {
+		uint64_t me = cur_tcb()->tid ? cur_tcb()->tid : 1ull;
+		if (__atomic_load_n(&re->owner, __ATOMIC_ACQUIRE) == me) { re->depth++; return 0; }
+		os_unfair_lock_lock(&re->lk);
+		__atomic_store_n(&re->owner, me, __ATOMIC_RELEASE);
+		re->depth = 1u;
+		return 0;
+	}
+	os_unfair_lock_lock(&m->lk); return 0;
+}
+int ios18_pthread_mutex_trylock(ios18_mutex_t *m) {
+	if (!m) return 22;
+	struct rmu_ent *re = rmu_find(m);
+	if (re) {
+		uint64_t me = cur_tcb()->tid ? cur_tcb()->tid : 1ull;
+		if (__atomic_load_n(&re->owner, __ATOMIC_ACQUIRE) == me) { re->depth++; return 0; }
+		if (!os_unfair_lock_trylock(&re->lk)) return 16;
+		__atomic_store_n(&re->owner, me, __ATOMIC_RELEASE);
+		re->depth = 1u;
+		return 0;
+	}
+	return os_unfair_lock_trylock(&m->lk) ? 0 : 16;
+}
+int ios18_pthread_mutex_unlock(ios18_mutex_t *m) {
+	if (!m) return 22;
+	struct rmu_ent *re = rmu_find(m);
+	if (re) {
+		uint64_t me = cur_tcb()->tid ? cur_tcb()->tid : 1ull;
+		if (__atomic_load_n(&re->owner, __ATOMIC_ACQUIRE) != me) return 1;
+		if (--re->depth == 0u) { __atomic_store_n(&re->owner, 0ull, __ATOMIC_RELEASE); os_unfair_lock_unlock(&re->lk); }
+		return 0;
+	}
+	os_unfair_lock_unlock(&m->lk); return 0;
+}
+int pthread_setname_np(const char *name) {
+	if (!name) return 22;
+	ios18_strlcpy(cur_tcb()->name, name, sizeof(cur_tcb()->name));
+	return 0;
+}
+int pthread_getname_np(uint64_t tid, char *buf, size_t len) {
+	if (!buf || len == 0ul) return 22;
+	if (tid == cur_tcb()->tid || tid == 0ull) { ios18_strlcpy(buf, cur_tcb()->name, len); return 0; }
+	ios18_strlcpy(buf, "worker", len); return 0;
+}
+int pthread_equal(uint64_t t1, uint64_t t2) { return (t1 == t2) ? 1 : 0; }
 int ios18_pthread_cond_init(ios18_cond_t *c, const void *a) { (void)a; c->seq = 0u; return 0; }
 int ios18_pthread_cond_wait(ios18_cond_t *c, ios18_mutex_t *m) {
 	uint32_t s = __atomic_load_n(&c->seq, __ATOMIC_ACQUIRE);
@@ -1623,23 +1732,57 @@ void _Block_object_dispose(const void *obj, int flags) {
 }
 
 /* libdispatch subset backed by real multi-core guest pthreads (FIFO serial ticket lock + detached reuse) */
+struct dispatch_spec_ent { const void *key; void *val; void (*dtor)(void *); };
 struct dispatch_queue_s {
 	uint32_t concurrent;
 	volatile uint32_t next_ticket;
 	volatile uint32_t now_serving;
+	char label[48];
+	struct dispatch_spec_ent specs[8];
 };
-struct dispatch_group_s { volatile int32_t count; os_unfair_lock lk; uint64_t tids[8]; uint32_t ntids; };
+struct dispatch_group_s {
+	volatile int32_t count; os_unfair_lock lk; uint64_t tids[8]; uint32_t ntids;
+	void *notify_blk[4]; struct dispatch_queue_s *notify_q[4]; uint32_t nnotify;
+};
 struct dispatch_sem_s { volatile int32_t count; };
-static struct dispatch_queue_s g_main_q = { 0u, 0u, 0u };
-static struct dispatch_queue_s g_global_q = { 1u, 0u, 0u };
+static struct dispatch_queue_s g_main_q = { 0u, 0u, 0u, "com.apple.main-thread", { { 0 } } };
+static struct dispatch_queue_s g_global_q = { 1u, 0u, 0u, "com.apple.root.default-qos", { { 0 } } };
+static uint32_t g_q_tls_key = 0u;
+static void dq_enter_tls(struct dispatch_queue_s *dq) {
+	if (!g_q_tls_key) (void)ios18_pthread_key_create(&g_q_tls_key, (void (*)(void *))0);
+	if (g_q_tls_key) (void)ios18_pthread_setspecific(g_q_tls_key, dq);
+}
 
 void *dispatch_get_main_queue(void) { return &g_main_q; }
 void *dispatch_get_global_queue(long id, unsigned long fl) { (void)id; (void)fl; return &g_global_q; }
 void *dispatch_queue_create(const char *label, void *attr) {
-	(void)label;
 	struct dispatch_queue_s *q = (struct dispatch_queue_s *)ios18_calloc(1, sizeof(*q));
-	if (q) q->concurrent = (attr != (void *)0) ? 1u : 0u;
+	if (q) {
+		q->concurrent = (attr != (void *)0) ? 1u : 0u;
+		ios18_strlcpy(q->label, label ? label : "", sizeof(q->label));
+	}
 	return q;
+}
+const char *dispatch_queue_get_label(void *q) {
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	if (!dq && g_q_tls_key) dq = (struct dispatch_queue_s *)ios18_pthread_getspecific(g_q_tls_key);
+	return dq ? dq->label : "";
+}
+void dispatch_queue_set_specific(void *q, const void *key, void *ctx, void (*dtor)(void *)) {
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	if (!dq || !key) return;
+	for (uint32_t i = 0u; i < 8u; i++) {
+		if (dq->specs[i].key == key || !dq->specs[i].key) {
+			dq->specs[i].key = key; dq->specs[i].val = ctx; dq->specs[i].dtor = dtor; return;
+		}
+	}
+}
+void *dispatch_get_specific(const void *key) {
+	if (!key || !g_q_tls_key) return (void *)0;
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)ios18_pthread_getspecific(g_q_tls_key);
+	if (!dq) return (void *)0;
+	for (uint32_t i = 0u; i < 8u; i++) if (dq->specs[i].key == key) return dq->specs[i].val;
+	return (void *)0;
 }
 void dispatch_once(volatile uint32_t *pred, void (^block)(void)) {
 	if (__atomic_load_n(pred, __ATOMIC_ACQUIRE) == 2u) return;
@@ -1654,30 +1797,74 @@ void dispatch_once(volatile uint32_t *pred, void (^block)(void)) {
 		int e = 0; (void)sc6(515, 1, (long)pred, 1, 10000, 0, 0, &e);
 	}
 }
+void dispatch_once_f(volatile uint32_t *pred, void *ctx, void (*fn)(void *)) {
+	if (__atomic_load_n(pred, __ATOMIC_ACQUIRE) == 2u) return;
+	uint32_t exp = 0u;
+	if (__atomic_compare_exchange_n(pred, &exp, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+		if (fn) fn(ctx);
+		__atomic_store_n(pred, 2u, __ATOMIC_RELEASE);
+		int e = 0; (void)sc6(516, 0x0101, (long)pred, 0, 0, 0, 0, &e);
+		return;
+	}
+	while (__atomic_load_n(pred, __ATOMIC_ACQUIRE) != 2u) {
+		int e = 0; (void)sc6(515, 1, (long)pred, 1, 10000, 0, 0, &e);
+	}
+}
 void dispatch_sync(void *q, void (^block)(void)) {
 	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	void *prev_q = g_q_tls_key ? ios18_pthread_getspecific(g_q_tls_key) : (void *)0;
+	if (dq) dq_enter_tls(dq);
 	if (dq && !dq->concurrent) {
 		uint32_t t = __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED);
 		while (__atomic_load_n(&dq->now_serving, __ATOMIC_ACQUIRE) != t) (void)ios18_sched_yield();
 		if (block) block();
 		__atomic_add_fetch(&dq->now_serving, 1u, __ATOMIC_RELEASE);
-		return;
+	} else {
+		if (block) block();
 	}
-	if (block) block();
+	if (g_q_tls_key) (void)ios18_pthread_setspecific(g_q_tls_key, prev_q);
 }
-struct gcd_ctx { void *blk; struct dispatch_group_s *grp; struct dispatch_queue_s *q; uint32_t ticket; uint32_t is_serial; };
+void dispatch_sync_f(void *q, void *ctx, void (*fn)(void *)) {
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	void *prev_q = g_q_tls_key ? ios18_pthread_getspecific(g_q_tls_key) : (void *)0;
+	if (dq) dq_enter_tls(dq);
+	if (dq && !dq->concurrent) {
+		uint32_t t = __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED);
+		while (__atomic_load_n(&dq->now_serving, __ATOMIC_ACQUIRE) != t) (void)ios18_sched_yield();
+		if (fn) fn(ctx);
+		__atomic_add_fetch(&dq->now_serving, 1u, __ATOMIC_RELEASE);
+	} else {
+		if (fn) fn(ctx);
+	}
+	if (g_q_tls_key) (void)ios18_pthread_setspecific(g_q_tls_key, prev_q);
+}
+struct gcd_ctx { void *blk; void (*fn)(void *); void *fn_ctx; struct dispatch_group_s *grp; struct dispatch_queue_s *q; uint32_t ticket; uint32_t is_serial; uint64_t delay_ns; };
+static void fire_group_notifies(struct dispatch_group_s *g);
 static void *gcd_worker(void *arg) {
 	struct gcd_ctx *c = (struct gcd_ctx *)arg;
+	if (c->delay_ns > 0ull) {
+		uint64_t us = c->delay_ns / 1000ull;
+		if (us > 500000ull) us = 500000ull;
+		if (us > 0ull) (void)usleep((uint32_t)us);
+	}
+	if (c->q) dq_enter_tls(c->q);
 	if (c->is_serial && c->q) {
 		while (__atomic_load_n(&c->q->now_serving, __ATOMIC_ACQUIRE) != c->ticket) (void)ios18_sched_yield();
 	}
-	struct block_layout *b = (struct block_layout *)c->blk;
-	if (b && b->invoke) b->invoke(b);
-	if (b) _Block_release(b);
+	if (c->blk) {
+		struct block_layout *b = (struct block_layout *)c->blk;
+		if (b->invoke) b->invoke(b);
+		_Block_release(b);
+	} else if (c->fn) {
+		c->fn(c->fn_ctx);
+	}
 	if (c->is_serial && c->q) __atomic_add_fetch(&c->q->now_serving, 1u, __ATOMIC_RELEASE);
 	if (c->grp) {
 		int32_t left = __atomic_sub_fetch(&c->grp->count, 1, __ATOMIC_ACQ_REL);
-		if (left <= 0) { int e = 0; (void)sc6(516, 0x0101, (long)&c->grp->count, 0, 0, 0, 0, &e); }
+		if (left <= 0) {
+			int e = 0; (void)sc6(516, 0x0101, (long)&c->grp->count, 0, 0, 0, 0, &e);
+			fire_group_notifies(c->grp);
+		}
 	}
 	ios18_free(c);
 	return (void *)0;
@@ -1685,17 +1872,39 @@ static void *gcd_worker(void *arg) {
 void dispatch_async(void *q, void (^block)(void)) {
 	if (!block) return;
 	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
-	struct gcd_ctx *c = (struct gcd_ctx *)ios18_malloc(sizeof(*c));
+	struct gcd_ctx *c = (struct gcd_ctx *)ios18_calloc(1, sizeof(*c));
 	if (!c) { dispatch_sync(q, block); return; }
 	c->blk = _Block_copy((const void *)block);
-	c->grp = (struct dispatch_group_s *)0;
 	c->q = dq;
 	c->is_serial = (dq && !dq->concurrent) ? 1u : 0u;
 	c->ticket = c->is_serial ? __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED) : 0u;
 	uint64_t tid = 0ull;
 	if (pthread_create_flags(&tid, gcd_worker, c, 1) != 0) gcd_worker(c);
 }
+void dispatch_async_f(void *q, void *ctx, void (*fn)(void *)) {
+	if (!fn) return;
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	struct gcd_ctx *c = (struct gcd_ctx *)ios18_calloc(1, sizeof(*c));
+	if (!c) { dispatch_sync_f(q, ctx, fn); return; }
+	c->fn = fn; c->fn_ctx = ctx; c->q = dq;
+	c->is_serial = (dq && !dq->concurrent) ? 1u : 0u;
+	c->ticket = c->is_serial ? __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED) : 0u;
+	uint64_t tid = 0ull;
+	if (pthread_create_flags(&tid, gcd_worker, c, 1) != 0) gcd_worker(c);
+}
 void dispatch_barrier_sync(void *q, void (^block)(void)) { dispatch_sync(q, block); }
+void dispatch_barrier_async(void *q, void (^block)(void)) {
+	if (!block) return;
+	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
+	struct gcd_ctx *c = (struct gcd_ctx *)ios18_calloc(1, sizeof(*c));
+	if (!c) { dispatch_sync(q, block); return; }
+	c->blk = _Block_copy((const void *)block);
+	c->q = dq;
+	c->is_serial = dq ? 1u : 0u;
+	c->ticket = c->is_serial ? __atomic_fetch_add(&dq->next_ticket, 1u, __ATOMIC_RELAXED) : 0u;
+	uint64_t tid = 0ull;
+	if (pthread_create_flags(&tid, gcd_worker, c, 1) != 0) gcd_worker(c);
+}
 void dispatch_retain(void *obj) { (void)obj; }
 void dispatch_release(void *obj) { (void)obj; }
 void dispatch_apply(size_t iterations, void *q, void (^block)(size_t)) {
@@ -1704,6 +1913,9 @@ void dispatch_apply(size_t iterations, void *q, void (^block)(size_t)) {
 }
 void dispatch_after(uint64_t when_ns, void *q, void (^block)(void)) {
 	(void)when_ns; dispatch_async(q, block);
+}
+void dispatch_after_f(uint64_t when_ns, void *q, void *ctx, void (*fn)(void *)) {
+	(void)when_ns; dispatch_async_f(q, ctx, fn);
 }
 void *dispatch_semaphore_create(long value) {
 	struct dispatch_sem_s *s = (struct dispatch_sem_s *)ios18_calloc(1, sizeof(*s));
@@ -1737,19 +1949,137 @@ void dispatch_group_enter(void *grp) {
 	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
 	if (g) __atomic_fetch_add(&g->count, 1, __ATOMIC_ACQ_REL);
 }
+static void fire_group_notifies(struct dispatch_group_s *g) {
+	void *blks[4]; struct dispatch_queue_s *qs[4]; uint32_t n = 0u;
+	os_unfair_lock_lock(&g->lk);
+	n = g->nnotify; g->nnotify = 0u;
+	for (uint32_t i = 0u; i < n; i++) { blks[i] = g->notify_blk[i]; qs[i] = g->notify_q[i]; g->notify_blk[i] = (void *)0; }
+	os_unfair_lock_unlock(&g->lk);
+	for (uint32_t i = 0u; i < n; i++) {
+		struct block_layout *b = (struct block_layout *)blks[i];
+		if (b && b->invoke) dispatch_async(qs[i], (void (^)(void))b);
+		if (b) _Block_release(b);
+	}
+}
 void dispatch_group_leave(void *grp) {
 	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
 	if (!g) return;
 	if (__atomic_sub_fetch(&g->count, 1, __ATOMIC_ACQ_REL) <= 0) {
 		int e = 0; (void)sc6(516, 0x0101, (long)&g->count, 0, 0, 0, 0, &e);
+		fire_group_notifies(g);
 	}
+}
+void dispatch_group_notify(void *grp, void *q, void (^block)(void)) {
+	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
+	if (!g || !block) return;
+	if (__atomic_load_n(&g->count, __ATOMIC_ACQUIRE) <= 0) { dispatch_async(q, block); return; }
+	os_unfair_lock_lock(&g->lk);
+	if (__atomic_load_n(&g->count, __ATOMIC_ACQUIRE) <= 0) {
+		os_unfair_lock_unlock(&g->lk);
+		dispatch_async(q, block); return;
+	}
+	if (g->nnotify < 4u) {
+		g->notify_blk[g->nnotify] = _Block_copy((const void *)block);
+		g->notify_q[g->nnotify] = (struct dispatch_queue_s *)q;
+		g->nnotify++;
+	}
+	os_unfair_lock_unlock(&g->lk);
+}
+/* Real kqueue/kevent64-backed dispatch_source_t (TIMER & DATA_ADD/USER) */
+struct dispatch_source_type_s { uint32_t kind; };
+struct dispatch_source_type_s _dispatch_source_type_timer = { 1u };
+struct dispatch_source_type_s _dispatch_source_type_data_add = { 2u };
+struct ds_kevent64 { uint64_t ident; int16_t filter; uint16_t flags; uint32_t fflags; int64_t data; uint64_t udata; uint64_t ext[2]; };
+struct dispatch_source_s {
+	uint32_t kind; int kq; uint64_t interval_ms;
+	volatile uint32_t cancelled; volatile uint32_t started;
+	volatile uint64_t pending_data;
+	void *handler; struct dispatch_queue_s *q;
+};
+void *dispatch_source_create(const struct dispatch_source_type_s *type, unsigned long handle, unsigned long mask, void *q) {
+	(void)handle; (void)mask;
+	if (!type) return (void *)0;
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)ios18_calloc(1, sizeof(*ds));
+	if (!ds) return (void *)0;
+	ds->kind = type->kind; ds->kq = sys_kqueue(); ds->interval_ms = 20ull;
+	ds->q = (struct dispatch_queue_s *)q;
+	if (ds->kq >= 0 && ds->kind == 2u) {
+		struct ds_kevent64 reg; ios18_memset(&reg, 0, sizeof(reg));
+		reg.ident = 1ull; reg.filter = -10 /* EVFILT_USER */; reg.flags = 0x0011;
+		(void)sys_kevent64(ds->kq, &reg, 1, (void *)0, 0, 0u, (void *)0);
+	}
+	return ds;
+}
+void dispatch_source_set_event_handler(void *src, void (^handler)(void)) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	if (!ds) return;
+	if (ds->handler) _Block_release(ds->handler);
+	ds->handler = handler ? _Block_copy((const void *)handler) : (void *)0;
+}
+void dispatch_source_set_timer(void *src, uint64_t start, uint64_t interval_ns, uint64_t leeway) {
+	(void)start; (void)leeway;
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	if (!ds) return;
+	uint64_t ms = interval_ns / 1000000ull;
+	ds->interval_ms = (ms == 0ull) ? 10ull : (ms > 1000ull ? 1000ull : ms);
+}
+static void *ds_worker(void *arg) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)arg;
+	if (ds->kind == 1u && ds->kq >= 0) {
+		struct ds_kevent64 reg, out;
+		ios18_memset(&reg, 0, sizeof(reg)); ios18_memset(&out, 0, sizeof(out));
+		reg.ident = 1ull; reg.filter = -7 /* EVFILT_TIMER */; reg.flags = 0x0011; reg.data = (int64_t)ds->interval_ms;
+		int64_t ts[2] = { 0, (int64_t)(ds->interval_ms + 150ull) * 1000000ll };
+		int n = sys_kevent64(ds->kq, &reg, 1, &out, 1, 0u, ts);
+		if (n > 0 && !__atomic_load_n(&ds->cancelled, __ATOMIC_ACQUIRE) && ds->handler) {
+			struct block_layout *b = (struct block_layout *)ds->handler;
+			if (b && b->invoke) b->invoke(b);
+		}
+	} else if (ds->kind == 2u && ds->kq >= 0) {
+		struct ds_kevent64 out; ios18_memset(&out, 0, sizeof(out));
+		int64_t ts[2] = { 0, 200000000ll };
+		int n = sys_kevent64(ds->kq, (void *)0, 0, &out, 1, 0u, ts);
+		if (n > 0 && !__atomic_load_n(&ds->cancelled, __ATOMIC_ACQUIRE) && ds->handler) {
+			struct block_layout *b = (struct block_layout *)ds->handler;
+			if (b && b->invoke) b->invoke(b);
+		}
+	}
+	return (void *)0;
+}
+void dispatch_source_resume(void *src) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	if (!ds || __atomic_exchange_n(&ds->started, 1u, __ATOMIC_ACQ_REL) != 0u) return;
+	uint64_t tid = 0ull;
+	if (pthread_create_flags(&tid, ds_worker, ds, 1) != 0) ds_worker(ds);
+}
+void dispatch_source_merge_data(void *src, unsigned long val) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	if (!ds || ds->kind != 2u || ds->kq < 0) return;
+	__atomic_fetch_add(&ds->pending_data, (uint64_t)val, __ATOMIC_ACQ_REL);
+	struct ds_kevent64 trig; ios18_memset(&trig, 0, sizeof(trig));
+	trig.ident = 1ull; trig.filter = -10; trig.fflags = 0x01000000u;
+	(void)sys_kevent64(ds->kq, &trig, 1, (void *)0, 0, 0u, (void *)0);
+}
+unsigned long dispatch_source_get_data(void *src) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	return ds ? (unsigned long)__atomic_exchange_n(&ds->pending_data, 0ull, __ATOMIC_ACQ_REL) : 0ul;
+}
+void dispatch_source_cancel(void *src) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	if (!ds) return;
+	__atomic_store_n(&ds->cancelled, 1u, __ATOMIC_RELEASE);
+	if (ds->kq >= 0) { (void)sys_close(ds->kq); ds->kq = -1; }
+}
+long dispatch_source_testcancel(void *src) {
+	struct dispatch_source_s *ds = (struct dispatch_source_s *)src;
+	return (ds && __atomic_load_n(&ds->cancelled, __ATOMIC_ACQUIRE)) ? 1l : 0l;
 }
 void dispatch_group_async(void *grp, void *q, void (^block)(void)) {
 	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
 	struct dispatch_queue_s *dq = (struct dispatch_queue_s *)q;
 	if (!g || !block) return;
 	__atomic_fetch_add(&g->count, 1, __ATOMIC_ACQ_REL);
-	struct gcd_ctx *c = (struct gcd_ctx *)ios18_malloc(sizeof(*c));
+	struct gcd_ctx *c = (struct gcd_ctx *)ios18_calloc(1, sizeof(*c));
 	if (!c) { dispatch_sync(q, block); __atomic_sub_fetch(&g->count, 1, __ATOMIC_ACQ_REL); return; }
 	c->blk = _Block_copy((const void *)block);
 	c->grp = g;
@@ -1839,3 +2169,159 @@ void _ZdlPv(void *p) { ios18_free(p); }
 void _ZdaPv(void *p) { ios18_free(p); }
 void _ZdlPvm(void *p, size_t s) { (void)s; ios18_free(p); }
 void _ZdaPvm(void *p, size_t s) { (void)s; ios18_free(p); }
+void *_ZnwmSt11align_val_t(size_t n, size_t al) {
+	void *p = (void *)0;
+	if (al < sizeof(void *)) al = sizeof(void *);
+	return (posix_memalign(&p, al, n) == 0) ? p : (void *)0;
+}
+void *_ZnamSt11align_val_t(size_t n, size_t al) { return _ZnwmSt11align_val_t(n, al); }
+void _ZdlPvSt11align_val_t(void *p, size_t al) { (void)al; ios18_free(p); }
+void _ZdaPvSt11align_val_t(void *p, size_t al) { (void)al; ios18_free(p); }
+void _ZdlPvmSt11align_val_t(void *p, size_t s, size_t al) { (void)s; (void)al; ios18_free(p); }
+void _ZdaPvmSt11align_val_t(void *p, size_t s, size_t al) { (void)s; (void)al; ios18_free(p); }
+void *_ZnwmRKSt9nothrow_t(size_t n, const void *nt) { (void)nt; return ios18_malloc(n); }
+void *_ZnamRKSt9nothrow_t(size_t n, const void *nt) { (void)nt; return ios18_malloc(n); }
+void _ZdlPvRKSt9nothrow_t(void *p, const void *nt) { (void)nt; ios18_free(p); }
+void _ZdaPvRKSt9nothrow_t(void *p, const void *nt) { (void)nt; ios18_free(p); }
+void *_ZnwmSt11align_val_tRKSt9nothrow_t(size_t n, size_t al, const void *nt) { (void)nt; return _ZnwmSt11align_val_t(n, al); }
+void _ZdlPvSt11align_val_tRKSt9nothrow_t(void *p, size_t al, const void *nt) { (void)nt; (void)al; ios18_free(p); }
+
+/* Additional POSIX / BSD / formatting / time / signal helpers (#530) */
+void bcopy(const void *src, void *dst, size_t len) { (void)ios18_memmove(dst, src, len); }
+int vasprintf(char **ret, const char *fmt, va_list ap) {
+	if (!ret || !fmt) return -1;
+	char tmp[512];
+	int n = ios18_vsnprintf(tmp, sizeof(tmp), fmt, ap);
+	if (n < 0) { *ret = (char *)0; return -1; }
+	size_t sz = (size_t)n; if (sz >= sizeof(tmp)) sz = sizeof(tmp) - 1ul;
+	char *buf = (char *)ios18_malloc(sz + 1ul);
+	if (!buf) { *ret = (char *)0; return -1; }
+	ios18_memcpy(buf, tmp, sz); buf[sz] = '\0';
+	*ret = buf; return (int)sz;
+}
+int asprintf(char **ret, const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt); int n = vasprintf(ret, fmt, ap); va_end(ap); return n;
+}
+char *basename(char *path) {
+	static char dot[] = ".";
+	if (!path || !path[0]) return dot;
+	size_t l = ios18_strlen(path);
+	while (l > 1ul && path[l - 1ul] == '/') path[--l] = '\0';
+	if (l == 1ul && path[0] == '/') return path;
+	char *sl = strrchr(path, '/');
+	return sl ? (sl + 1) : path;
+}
+char *dirname(char *path) {
+	static char dot[] = ".";
+	static char slash[] = "/";
+	if (!path || !path[0]) return dot;
+	size_t l = ios18_strlen(path);
+	while (l > 1ul && path[l - 1ul] == '/') path[--l] = '\0';
+	char *sl = strrchr(path, '/');
+	if (!sl) return dot;
+	if (sl == path) return slash;
+	*sl = '\0';
+	return path;
+}
+char *realpath(const char *path, char *resolved) {
+	if (!path) return (char *)0;
+	char *out = resolved ? resolved : (char *)ios18_malloc(256ul);
+	if (!out) return (char *)0;
+	if (path[0] == '/') ios18_strlcpy(out, path, 256ul);
+	else {
+		char cwd[128]; if (!getcwd(cwd, sizeof(cwd))) ios18_strlcpy(cwd, "/", sizeof(cwd));
+		(void)ios18_snprintf(out, 256ul, "%s/%s", cwd, path);
+	}
+	return out;
+}
+int mkstemp(char *tmpl) {
+	if (!tmpl) return -1;
+	size_t l = ios18_strlen(tmpl);
+	if (l < 6ul || ios18_strcmp(tmpl + l - 6ul, "XXXXXX") != 0) return -1;
+	static const char alpha[] = "0123456789abcdef";
+	for (int tries = 0; tries < 16; tries++) {
+		uint32_t r = arc4random();
+		for (int i = 0; i < 6; i++) tmpl[l - 6ul + (size_t)i] = alpha[(r >> (i * 4)) & 15u];
+		int fd = sys_open(tmpl, 2 /* O_RDWR */ | 0x0200 /* O_CREAT */ | 0x0800 /* O_EXCL */, 0600);
+		if (fd >= 0) return fd;
+	}
+	return -1;
+}
+char *mkdtemp(char *tmpl) {
+	if (!tmpl) return (char *)0;
+	size_t l = ios18_strlen(tmpl);
+	if (l < 6ul || ios18_strcmp(tmpl + l - 6ul, "XXXXXX") != 0) return (char *)0;
+	static const char alpha[] = "0123456789abcdef";
+	for (int tries = 0; tries < 16; tries++) {
+		uint32_t r = arc4random();
+		for (int i = 0; i < 6; i++) tmpl[l - 6ul + (size_t)i] = alpha[(r >> (i * 4)) & 15u];
+		if (sys_mkdir(tmpl, 0700) == 0) return tmpl;
+	}
+	return (char *)0;
+}
+double difftime(long t1, long t0) { return (double)(t1 - t0); }
+size_t strftime(char *s, size_t max, const char *fmt, const struct ios18_tm *tm) {
+	if (!s || max == 0ul || !fmt || !tm) return 0ul;
+	size_t pos = 0ul;
+	for (size_t i = 0; fmt[i] && pos + 1ul < max; i++) {
+		if (fmt[i] != '%' || !fmt[i + 1]) { s[pos++] = fmt[i]; continue; }
+		char c = fmt[++i]; char tmp[16]; tmp[0] = '\0';
+		if (c == 'Y') (void)ios18_snprintf(tmp, sizeof(tmp), "%04d", tm->tm_year + 1900);
+		else if (c == 'm') (void)ios18_snprintf(tmp, sizeof(tmp), "%02d", tm->tm_mon + 1);
+		else if (c == 'd') (void)ios18_snprintf(tmp, sizeof(tmp), "%02d", tm->tm_mday);
+		else if (c == 'H') (void)ios18_snprintf(tmp, sizeof(tmp), "%02d", tm->tm_hour);
+		else if (c == 'M') (void)ios18_snprintf(tmp, sizeof(tmp), "%02d", tm->tm_min);
+		else if (c == 'S') (void)ios18_snprintf(tmp, sizeof(tmp), "%02d", tm->tm_sec);
+		else if (c == 'F') (void)ios18_snprintf(tmp, sizeof(tmp), "%04d-%02d-%02d", tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday);
+		else if (c == 'T') (void)ios18_snprintf(tmp, sizeof(tmp), "%02d:%02d:%02d", tm->tm_hour, tm->tm_min, tm->tm_sec);
+		else if (c == 'Z') (void)ios18_strlcpy(tmp, tm->tm_zone ? tm->tm_zone : "UTC", sizeof(tmp));
+		else if (c == '%') { tmp[0] = '%'; tmp[1] = '\0'; }
+		else { tmp[0] = '%'; tmp[1] = c; tmp[2] = '\0'; }
+		for (size_t k = 0; tmp[k] && pos + 1ul < max; k++) s[pos++] = tmp[k];
+	}
+	s[pos] = '\0'; return pos;
+}
+struct ios18_utsname { char sysname[256], nodename[256], release[256], version[256], machine[256]; };
+int uname(struct ios18_utsname *u) {
+	if (!u) return -1;
+	ios18_memset(u, 0, sizeof(*u));
+	ios18_strlcpy(u->sysname, "Darwin", sizeof(u->sysname));
+	ios18_strlcpy(u->nodename, "msm8909", sizeof(u->nodename));
+	ios18_strlcpy(u->release, "23.5.0", sizeof(u->release));
+	size_t rl = sizeof(u->release) - 1ul; (void)sysctlbyname("kern.osrelease", u->release, &rl, (void *)0, 0ul);
+	ios18_strlcpy(u->version, "Darwin Kernel Version 23.5.0 (MSM8909 ARM64 compat)", sizeof(u->version));
+	ios18_strlcpy(u->machine, "arm64", sizeof(u->machine));
+	return 0;
+}
+int gethostname(char *name, size_t len) {
+	if (!name || len == 0ul) return -1;
+	ios18_strlcpy(name, "msm8909", len); return 0;
+}
+long sysconf(int name) {
+	if (name == 29 /* _SC_PAGESIZE */) return 4096l;
+	if (name == 58 /* _SC_NPROCESSORS_ONLN */ || name == 57) {
+		int ncpu = 1; size_t l = sizeof(ncpu);
+		if (sysctlbyname("hw.ncpu", &ncpu, &l, (void *)0, 0ul) == 0 && ncpu > 0) return (long)ncpu;
+		return 4l;
+	}
+	return -1l;
+}
+static void (*g_sig_handlers[32])(int);
+typedef void (*sig_fn_t)(int);
+struct ios18_sigaction { void (*sa_handler)(int); uint32_t sa_mask; int sa_flags; };
+int sigaction(int sig, const struct ios18_sigaction *act, struct ios18_sigaction *oact) {
+	if (sig <= 0 || sig >= 32) return -1;
+	if (oact) { oact->sa_handler = g_sig_handlers[sig]; oact->sa_mask = 0u; oact->sa_flags = 0; }
+	if (act) g_sig_handlers[sig] = act->sa_handler;
+	return 0;
+}
+sig_fn_t signal(int sig, sig_fn_t fn) {
+	if (sig <= 0 || sig >= 32) return (sig_fn_t)0;
+	sig_fn_t old = g_sig_handlers[sig]; g_sig_handlers[sig] = fn; return old;
+}
+int raise(int sig) {
+	if (sig <= 0 || sig >= 32) return -1;
+	sig_fn_t fn = g_sig_handlers[sig];
+	if (fn && (unsigned long)fn > 1ul) { fn(sig); return 0; }
+	int e = 0; return (int)sc6(37, (long)sys_getpid(), (long)sig, 1, 0, 0, 0, &e);
+}

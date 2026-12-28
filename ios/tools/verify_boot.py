@@ -172,6 +172,10 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_FW64_OBJC_FOUND_PLIST_OK!' in txt
     assert 'CON:IOS18_FW64_UIKIT_VC_OK!' in txt
     assert 'CON:IOS18_FW64_KERNEL_OK!' in txt
+    assert 'CON:IOS18_UI64_SYS_CXX_GCD_OK!' in txt
+    assert 'CON:IOS18_UI64_OBJC_FOUND_XML_OK!' in txt
+    assert 'CON:IOS18_UI64_UIKIT_TABS_TBL_OK!' in txt
+    assert 'CON:IOS18_UI64_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -237,6 +241,10 @@ assert 'CON:IOS18_FW64_LIBC_MATH_DIR_OK!' in txt
 assert 'CON:IOS18_FW64_OBJC_FOUND_PLIST_OK!' in txt
 assert 'CON:IOS18_FW64_UIKIT_VC_OK!' in txt
 assert 'CON:IOS18_FW64_KERNEL_OK!' in txt
+assert 'CON:IOS18_UI64_SYS_CXX_GCD_OK!' in txt
+assert 'CON:IOS18_UI64_OBJC_FOUND_XML_OK!' in txt
+assert 'CON:IOS18_UI64_UIKIT_TABS_TBL_OK!' in txt
+assert 'CON:IOS18_UI64_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

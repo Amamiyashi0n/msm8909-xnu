@@ -64,7 +64,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_IMAGE_NAME       0x18000cu
 #define A64_HC_IMAGE_SLIDE      0x18000du
 
-#define A64_DYLIB_BUF_STRIDE    131072u /* 128 KB per dylib */
+#define A64_DYLIB_BUF_STRIDE    196608u /* 192 KB per dylib */
 #define A64_MAX_THREADS         8u
 #define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
@@ -76,10 +76,10 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[2097152]; /* 2.0 MB */
+static uint8_t g_img_arena[2621440]; /* 2.5 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
-static uint8_t g_mmap_pool[1048576]; /* 1 MB */
+static uint8_t g_mmap_pool[1572864]; /* 1.5 MB */
 static uint8_t g_dladdr_page[A64_DLADDR_BUF_SZ];
 static char g_log[256];
 static int g_con_fd = -1;
@@ -171,7 +171,8 @@ static int mmap_main_file(const char *path, const uint8_t **out_ptr, uint32_t *o
 	uint8_t st32[128];
 	a64_zero(st32, sizeof(st32));
 	if (sys2_cf(339, (uint32_t)fd, (uint32_t)st32, &err) == 0 && err == 0) {
-		uint64_t fsz64 = a64_ld64(st32 + 60);
+		/* ARMv7k AAPCS 4-byte pad at st32+60 precedes 8-byte aligned st_size */
+		uint64_t fsz64 = a64_ld64(st32 + 64);
 		if (fsz64 >= 32ull && fsz64 <= 0x00400000ull) {
 			uint32_t alen = ((uint32_t)fsz64 + 4095u) & ~4095u;
 			int32_t addr = sys7_cf(197, 0u, alen, 1u /* PROT_READ */, 2u /* MAP_PRIVATE */, (uint32_t)fd, 0u, 0u, &err);

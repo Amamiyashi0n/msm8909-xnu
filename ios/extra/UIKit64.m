@@ -25,14 +25,25 @@ extern int sys_open(const char *path, int flags, int mode);
 extern int sys_close(int fd);
 extern int sys_ioctl(int fd, unsigned long req, void *arg);
 extern int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
+extern void *_Block_copy(const void *b);
+extern void _Block_release(const void *b);
 extern id objc_msgSend(id self, SEL sel);
 static inline void uik_msg1(id target, SEL sel, id arg) {
 	(void)((id (*)(id, SEL, id))objc_msgSend)(target, sel, arg);
 }
+static inline id uik_msg1_r(id target, SEL sel, id arg) {
+	return ((id (*)(id, SEL, id))objc_msgSend)(target, sel, arg);
+}
+extern int class_respondsToSelector(Class cls, SEL sel);
+extern Class object_getClass(id obj);
+extern int ios18_strcmp(const char *a, const char *b);
+extern void *ios18_memset(void *dst, int c, size_t n);
+extern size_t ios18_strlen(const char *s);
 
 @interface NSObject { void *_isa; }
 + (id)alloc;
 - (id)init;
+- (void)dealloc;
 @end
 @interface NSString : NSObject
 + (NSString *)stringWithUTF8String:(const char *)cstr;
@@ -43,6 +54,24 @@ static inline void uik_msg1(id target, SEL sel, id arg) {
 - (void)addObject:(id)obj;
 - (id)objectAtIndex:(NSUInteger)idx;
 - (NSUInteger)count;
+@end
+@interface NSMutableArray : NSArray
+- (void)removeObjectAtIndex:(NSUInteger)idx;
+@end
+@interface NSNumber : NSObject
++ (NSNumber *)numberWithInt:(int)v;
+- (int)intValue;
+@end
+
+@interface UIResponder : NSObject { BOOL _firstResp; }
+- (BOOL)becomeFirstResponder;
+- (BOOL)resignFirstResponder;
+- (BOOL)isFirstResponder;
+@end
+@implementation UIResponder
+- (BOOL)becomeFirstResponder { _firstResp = YES; return YES; }
+- (BOOL)resignFirstResponder { _firstResp = NO; return YES; }
+- (BOOL)isFirstResponder { return _firstResp; }
 @end
 
 struct fb0_user_row {
@@ -305,13 +334,16 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 }
 @end
 
-@interface UIView : NSObject {
+@interface UIView : UIResponder {
 	int _x, _y, _w, _h;
 	NSInteger _tag;
 	BOOL _hidden;
+	double _alpha;
+	BOOL _needsLayout;
 	UIColor *_bg;
 	CALayer *_layer;
-	NSArray *_subviews;
+	UIView *_superview;
+	NSMutableArray *_subviews;
 	NSArray *_gestures;
 }
 - (void)setFrameX:(int)x y:(int)y w:(int)w h:(int)h;
@@ -319,6 +351,8 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 - (int)frameY;
 - (int)frameW;
 - (int)frameH;
+- (void)setAlpha:(double)a;
+- (double)alpha;
 - (CALayer *)layer;
 - (void)addGestureRecognizer:(UIGestureRecognizer *)gr;
 - (int)fireGestures;
@@ -326,15 +360,22 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 - (void)setTag:(NSInteger)t;
 - (NSInteger)tag;
 - (void)setHidden:(BOOL)h;
+- (UIView *)superview;
+- (NSArray *)subviews;
 - (void)addSubview:(UIView *)v;
+- (void)removeFromSuperview;
+- (void)setNeedsLayout;
+- (void)layoutIfNeeded;
+- (void)layoutSubviews;
 - (UIView *)viewWithTag:(NSInteger)t;
 - (UIView *)hitTestX:(int)x y:(int)y;
 - (void)drawInContext:(CGContext *)ctx;
++ (void)animateWithDuration:(double)dur animations:(void (^)(void))anim completion:(void (^)(BOOL finished))comp;
 @end
 @implementation UIView
 - (id)init {
 	self = [super init];
-	if (self) { _subviews = [NSArray array]; _gestures = [NSArray array]; }
+	if (self) { _subviews = (NSMutableArray *)[NSMutableArray array]; _gestures = [NSArray array]; _alpha = 1.0; }
 	return self;
 }
 - (void)setFrameX:(int)x y:(int)y w:(int)w h:(int)h { _x = x; _y = y; _w = w; _h = h; }
@@ -342,6 +383,8 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 - (int)frameY { return _y; }
 - (int)frameW { return _w; }
 - (int)frameH { return _h; }
+- (void)setAlpha:(double)a { if (a < 0.0) a = 0.0; else if (a > 1.0) a = 1.0; _alpha = a; }
+- (double)alpha { return _alpha; }
 - (CALayer *)layer { if (!_layer) _layer = [[CALayer alloc] init]; return _layer; }
 - (void)addGestureRecognizer:(UIGestureRecognizer *)gr { if (gr) [_gestures addObject:gr]; }
 - (int)fireGestures {
@@ -353,7 +396,26 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 - (void)setTag:(NSInteger)t { _tag = t; }
 - (NSInteger)tag { return _tag; }
 - (void)setHidden:(BOOL)h { _hidden = h; }
-- (void)addSubview:(UIView *)v { [_subviews addObject:v]; }
+- (UIView *)superview { return _superview; }
+- (NSArray *)subviews { return _subviews; }
+- (void)addSubview:(UIView *)v {
+	if (!v) return;
+	if (v->_superview && v->_superview != self) [v removeFromSuperview];
+	v->_superview = self;
+	[_subviews addObject:v];
+}
+- (void)removeFromSuperview {
+	UIView *sup = _superview;
+	if (!sup) return;
+	_superview = (UIView *)0;
+	NSUInteger n = [sup->_subviews count];
+	for (NSUInteger i = 0; i < n; i++) {
+		if ([sup->_subviews objectAtIndex:i] == self) { [sup->_subviews removeObjectAtIndex:i]; break; }
+	}
+}
+- (void)setNeedsLayout { _needsLayout = YES; }
+- (void)layoutIfNeeded { if (_needsLayout) { _needsLayout = NO; [self layoutSubviews]; } }
+- (void)layoutSubviews {}
 - (UIView *)viewWithTag:(NSInteger)t {
 	if (_tag == t) return self;
 	NSUInteger n = [_subviews count];
@@ -364,7 +426,7 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return (UIView *)0;
 }
 - (UIView *)hitTestX:(int)x y:(int)y {
-	if (_hidden || (_layer && [_layer hidden]) || x < _x || x >= _x + _w || y < _y || y >= _y + _h) return (UIView *)0;
+	if (_hidden || _alpha <= 0.01 || (_layer && [_layer hidden]) || x < _x || x >= _x + _w || y < _y || y >= _y + _h) return (UIView *)0;
 	NSUInteger n = [_subviews count];
 	for (int i = (int)n - 1; i >= 0; i--) {
 		UIView *hit = [(UIView *)[_subviews objectAtIndex:(NSUInteger)i] hitTestX:x y:y];
@@ -373,12 +435,27 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return self;
 }
 - (void)drawInContext:(CGContext *)ctx {
-	if (_hidden || (_layer && [_layer hidden])) return;
+	if (_hidden || _alpha <= 0.01 || (_layer && [_layer hidden])) return;
 	UIColor *bg = _bg ? _bg : (_layer ? [_layer backgroundColor] : (UIColor *)0);
-	if (bg) [ctx fillRectX:_x y:_y w:_w h:_h color:[bg rgb565]];
+	int cr = _layer ? [_layer cornerRadius] : 0;
+	if (bg) {
+		uint16_t col = [bg rgb565];
+		if (cr > 0 && _w > 4 && _h > 4) {
+			[ctx fillRectX:_x + 1 y:_y w:_w - 2 h:1 color:col];
+			[ctx fillRectX:_x y:_y + 1 w:_w h:_h - 2 color:col];
+			[ctx fillRectX:_x + 1 y:_y + _h - 1 w:_w - 2 h:1 color:col];
+		} else {
+			[ctx fillRectX:_x y:_y w:_w h:_h color:col];
+		}
+	}
 	if (_layer && [_layer borderWidth] > 0) [ctx strokeRectX:_x y:_y w:_w h:_h color:0xffffu];
 	NSUInteger n = [_subviews count];
 	for (NSUInteger i = 0; i < n; i++) [(UIView *)[_subviews objectAtIndex:i] drawInContext:ctx];
+}
++ (void)animateWithDuration:(double)dur animations:(void (^)(void))anim completion:(void (^)(BOOL finished))comp {
+	(void)dur;
+	if (anim) anim();
+	if (comp) comp(YES);
 }
 @end
 
@@ -525,7 +602,7 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 @end
 
 @class UINavigationController;
-@interface UIViewController : NSObject {
+@interface UIViewController : UIResponder {
 	UIView *_view;
 	NSString *_title;
 	UINavigationController *_nav;
@@ -637,6 +714,9 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	}
 	if (!root || !touch) return 0;
 	int tx = [touch locationX], ty = [touch locationY];
+	if (_rootVC && ty >= 10 && ((int (*)(id, SEL, SEL))objc_msgSend)(_rootVC, (SEL)"respondsToSelector:", (SEL)"handleTabTapAtX:y:")) {
+		return (int)(size_t)((id (*)(id, SEL, int, int))objc_msgSend)(_rootVC, (SEL)"handleTabTapAtX:y:", tx, ty);
+	}
 	UIView *hit = [root hitTestX:tx y:ty];
 	if (!hit) return 0;
 	int total = [hit fireGestures];
@@ -661,10 +741,309 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 }
 @end
 
-@interface UIApplication : NSObject
+@interface UITextField : UIControl {
+	NSString *_text;
+	NSString *_placeholder;
+	UIColor *_textColor;
+}
+- (void)setText:(NSString *)t;
+- (NSString *)text;
+- (void)setPlaceholder:(NSString *)p;
+- (NSString *)placeholder;
+- (void)setTextColor:(UIColor *)c;
+@end
+@implementation UITextField
+- (void)setText:(NSString *)t { _text = t; [self sendActionsForControlEvents:0x20000u /* EditingChanged */]; }
+- (NSString *)text { return _text; }
+- (void)setPlaceholder:(NSString *)p { _placeholder = p; }
+- (NSString *)placeholder { return _placeholder; }
+- (void)setTextColor:(UIColor *)c { _textColor = c; }
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	[ctx fillRectX:_x y:_y w:_w h:_h color:0x1082u];
+	[ctx strokeRectX:_x y:_y w:_w h:_h color:(_firstResp ? 0x07ffu : 0x8410u)];
+	NSString *show = (_text && ios18_strlen([_text UTF8String]) > 0) ? _text : _placeholder;
+	uint16_t col = (_text && ios18_strlen([_text UTF8String]) > 0) ? (_textColor ? [_textColor rgb565] : 0xffffu) : 0x8410u;
+	if (show) [ctx drawText:[show UTF8String] x:_x + 2 y:_y + 2 color:col scale:1];
+}
+@end
+
+@interface UIScrollView : UIView {
+	int _contentW, _contentH, _offsetX, _offsetY;
+}
+- (void)setContentSizeW:(int)w h:(int)h;
+- (int)contentSizeW;
+- (int)contentSizeH;
+- (void)setContentOffsetX:(int)x y:(int)y;
+- (int)contentOffsetX;
+- (int)contentOffsetY;
+@end
+@implementation UIScrollView
+- (void)setContentSizeW:(int)w h:(int)h { _contentW = w; _contentH = h; }
+- (int)contentSizeW { return _contentW; }
+- (int)contentSizeH { return _contentH; }
+- (void)setContentOffsetX:(int)x y:(int)y {
+	if (x < 0) x = 0; if (y < 0) y = 0;
+	if (_contentW > _w && x > _contentW - _w) x = _contentW - _w;
+	if (_contentH > _h && y > _contentH - _h) y = _contentH - _h;
+	_offsetX = x; _offsetY = y;
+}
+- (int)contentOffsetX { return _offsetX; }
+- (int)contentOffsetY { return _offsetY; }
+@end
+
+@interface UIStackView : UIView {
+	NSInteger _axis; /* 0 = horizontal, 1 = vertical */
+	int _spacing;
+	NSMutableArray *_arranged;
+}
+- (void)setAxis:(NSInteger)axis;
+- (NSInteger)axis;
+- (void)setSpacing:(int)sp;
+- (void)addArrangedSubview:(UIView *)v;
+- (NSArray *)arrangedSubviews;
+@end
+@implementation UIStackView
+- (id)init {
+	self = [super init];
+	if (self) { _arranged = (NSMutableArray *)[NSMutableArray array]; _spacing = 2; }
+	return self;
+}
+- (void)setAxis:(NSInteger)axis { _axis = axis; [self setNeedsLayout]; }
+- (NSInteger)axis { return _axis; }
+- (void)setSpacing:(int)sp { _spacing = sp; [self setNeedsLayout]; }
+- (void)addArrangedSubview:(UIView *)v {
+	if (!v) return;
+	[_arranged addObject:v];
+	[self addSubview:v];
+	[self layoutSubviews];
+}
+- (NSArray *)arrangedSubviews { return _arranged; }
+- (void)layoutSubviews {
+	NSUInteger n = [_arranged count];
+	if (n == 0ul) return;
+	if (_axis == 0) {
+		int avail = _w - _spacing * (int)(n - 1ul); if (avail < 0) avail = 0;
+		int ew = avail / (int)n, cx = _x;
+		for (NSUInteger i = 0; i < n; i++) {
+			UIView *v = (UIView *)[_arranged objectAtIndex:i];
+			[v setFrameX:cx y:_y w:ew h:_h];
+			cx += ew + _spacing;
+		}
+	} else {
+		int avail = _h - _spacing * (int)(n - 1ul); if (avail < 0) avail = 0;
+		int eh = avail / (int)n, cy = _y;
+		for (NSUInteger i = 0; i < n; i++) {
+			UIView *v = (UIView *)[_arranged objectAtIndex:i];
+			[v setFrameX:_x y:cy w:_w h:eh];
+			cy += eh + _spacing;
+		}
+	}
+}
+@end
+
+@interface UITableViewCell : UIView {
+	UILabel *_textLabel;
+	NSString *_reuseId;
+}
+- (id)initWithReuseIdentifier:(NSString *)rid;
+- (UILabel *)textLabel;
+- (NSString *)reuseIdentifier;
+@end
+@implementation UITableViewCell
+- (id)initWithReuseIdentifier:(NSString *)rid {
+	self = [super init];
+	if (self) {
+		_reuseId = rid;
+		_textLabel = [[UILabel alloc] init];
+		[_textLabel setFrameX:2 y:0 w:236 h:8];
+		[self addSubview:_textLabel];
+	}
+	return self;
+}
+- (UILabel *)textLabel { return _textLabel; }
+- (NSString *)reuseIdentifier { return _reuseId; }
+@end
+
+@interface UITableView : UIView {
+	id _dataSource;
+	id _delegate;
+	int _rowHeight;
+	NSInteger _lastRows;
+}
+- (void)setDataSource:(id)ds;
+- (id)dataSource;
+- (void)setDelegate:(id)del;
+- (id)delegate;
+- (void)setRowHeight:(int)rh;
+- (int)rowHeight;
+- (NSInteger)numberOfRows;
+- (void)reloadData;
+@end
+@implementation UITableView
+- (id)init { self = [super init]; if (self) _rowHeight = 8; return self; }
+- (void)setDataSource:(id)ds { _dataSource = ds; }
+- (id)dataSource { return _dataSource; }
+- (void)setDelegate:(id)del { _delegate = del; }
+- (id)delegate { return _delegate; }
+- (void)setRowHeight:(int)rh { if (rh > 0) _rowHeight = rh; }
+- (int)rowHeight { return _rowHeight; }
+- (NSInteger)numberOfRows {
+	if (!_dataSource) return 0;
+	SEL s = (SEL)"tableView:numberOfRowsInSection:";
+	if (!class_respondsToSelector(object_getClass(_dataSource), s)) return 0;
+	return (NSInteger)(size_t)((id (*)(id, SEL, id, NSInteger))objc_msgSend)(_dataSource, s, self, 0);
+}
+- (void)reloadData { _lastRows = [self numberOfRows]; }
+- (int)handleTapAtX:(int)x y:(int)y {
+	(void)x;
+	if (_rowHeight <= 0) return 0;
+	NSInteger row = (NSInteger)((y - _y) / _rowHeight);
+	NSInteger total = [self numberOfRows];
+	if (row < 0 || row >= total) return 0;
+	if (_delegate) {
+		SEL s = (SEL)"tableView:didSelectRowAtIndexPath:";
+		if (class_respondsToSelector(object_getClass(_delegate), s)) {
+			((void (*)(id, SEL, id, id))objc_msgSend)(_delegate, s, self, [NSNumber numberWithInt:(int)row]);
+			return 1;
+		}
+	}
+	return 0;
+}
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	[super drawInContext:ctx];
+	NSInteger n = [self numberOfRows];
+	SEL cs = (SEL)"tableView:cellForRowAtIndexPath:";
+	if (!_dataSource || !class_respondsToSelector(object_getClass(_dataSource), cs)) return;
+	int cy = _y;
+	for (NSInteger r = 0; r < n && cy < _y + _h; r++) {
+		UITableViewCell *cell = (UITableViewCell *)((id (*)(id, SEL, id, id))objc_msgSend)(
+			_dataSource, cs, self, [NSNumber numberWithInt:(int)r]);
+		if (cell) {
+			[ctx fillRectX:_x y:cy w:_w h:_rowHeight color:((r & 1) ? 0x10a2u : 0x0841u)];
+			UILabel *lb = [cell textLabel];
+			if (lb && [lb text]) [ctx drawText:[[lb text] UTF8String] x:_x + 3 y:cy + 1 color:0xffffu scale:1];
+		}
+		cy += _rowHeight;
+	}
+}
+@end
+
+@interface UITabBarController : UIViewController {
+	NSArray *_vcs;
+	NSUInteger _selectedIndex;
+}
+- (void)setViewControllers:(NSArray *)vcs;
+- (NSArray *)viewControllers;
+- (void)setSelectedIndex:(NSUInteger)idx;
+- (NSUInteger)selectedIndex;
+- (UIViewController *)selectedViewController;
+- (UIViewController *)topViewController;
+- (int)handleTabTapAtX:(int)x y:(int)y;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UITabBarController
+- (void)setViewControllers:(NSArray *)vcs {
+	_vcs = vcs; _selectedIndex = 0ul;
+	if (_vcs && [_vcs count] > 0ul) {
+		UIViewController *vc = (UIViewController *)[_vcs objectAtIndex:0];
+		(void)[vc view]; [vc viewWillAppear:NO]; [vc viewDidAppear:NO];
+	}
+}
+- (NSArray *)viewControllers { return _vcs; }
+- (void)setSelectedIndex:(NSUInteger)idx {
+	if (!_vcs || idx >= [_vcs count]) return;
+	_selectedIndex = idx;
+	UIViewController *vc = (UIViewController *)[_vcs objectAtIndex:idx];
+	(void)[vc view]; [vc viewWillAppear:NO]; [vc viewDidAppear:NO];
+}
+- (NSUInteger)selectedIndex { return _selectedIndex; }
+- (UIViewController *)selectedViewController {
+	return (_vcs && _selectedIndex < [_vcs count]) ? (UIViewController *)[_vcs objectAtIndex:_selectedIndex] : (UIViewController *)0;
+}
+- (UIViewController *)topViewController { return [self selectedViewController]; }
+- (int)handleTabTapAtX:(int)x y:(int)y {
+	if (!_vcs || [_vcs count] == 0ul || y < 10) return 0;
+	NSUInteger n = [_vcs count];
+	NSUInteger idx = (NSUInteger)(x / (240 / (int)n));
+	if (idx >= n) idx = n - 1ul;
+	[self setSelectedIndex:idx];
+	return 1;
+}
+- (void)drawInContext:(CGContext *)ctx {
+	UIViewController *sel = [self selectedViewController];
+	if (sel) [[sel view] drawInContext:ctx];
+	if (!_vcs || [_vcs count] == 0ul) return;
+	NSUInteger n = [_vcs count]; int tw = 240 / (int)n;
+	for (NSUInteger i = 0; i < n; i++) {
+		int tx = (int)i * tw;
+		[ctx fillRectX:tx y:10 w:tw - 1 h:6 color:(i == _selectedIndex ? 0x03dfu : 0x2104u)];
+		UIViewController *vc = (UIViewController *)[_vcs objectAtIndex:i];
+		if ([vc title]) [ctx drawText:[[vc title] UTF8String] x:tx + 4 y:10 color:0xffffu scale:1];
+	}
+}
+@end
+
+@interface UIAlertAction : NSObject {
+	NSString *_title;
+	NSInteger _style;
+	void (^_handler)(id action);
+}
++ (UIAlertAction *)actionWithTitle:(NSString *)title style:(NSInteger)style handler:(void (^)(id action))handler;
+- (NSString *)title;
+- (NSInteger)style;
+- (int)trigger;
+@end
+@implementation UIAlertAction
++ (UIAlertAction *)actionWithTitle:(NSString *)title style:(NSInteger)style handler:(void (^)(id action))handler {
+	UIAlertAction *a = [[UIAlertAction alloc] init];
+	if (a) { a->_title = title; a->_style = style; a->_handler = handler ? (void (^)(id))_Block_copy((const void *)handler) : (void (^)(id))0; }
+	return a;
+}
+- (void)dealloc { if (_handler) _Block_release((const void *)_handler); [super dealloc]; }
+- (NSString *)title { return _title; }
+- (NSInteger)style { return _style; }
+- (int)trigger { if (_handler) { _handler(self); return 1; } return 0; }
+@end
+
+@interface UIAlertController : UIViewController {
+	NSString *_message;
+	NSMutableArray *_actions;
+}
++ (UIAlertController *)alertControllerWithTitle:(NSString *)title message:(NSString *)msg preferredStyle:(NSInteger)style;
+- (NSString *)message;
+- (void)addAction:(UIAlertAction *)action;
+- (NSArray *)actions;
+- (int)triggerActionAtIndex:(NSUInteger)idx;
+@end
+@implementation UIAlertController
++ (UIAlertController *)alertControllerWithTitle:(NSString *)title message:(NSString *)msg preferredStyle:(NSInteger)style {
+	(void)style;
+	UIAlertController *ac = [[UIAlertController alloc] init];
+	if (ac) { [ac setTitle:title]; ac->_message = msg; ac->_actions = (NSMutableArray *)[NSMutableArray array]; }
+	return ac;
+}
+- (NSString *)message { return _message; }
+- (void)addAction:(UIAlertAction *)action { if (action) [_actions addObject:action]; }
+- (NSArray *)actions { return _actions; }
+- (int)triggerActionAtIndex:(NSUInteger)idx {
+	if (idx >= [_actions count]) return 0;
+	return [(UIAlertAction *)[_actions objectAtIndex:idx] trigger];
+}
+@end
+
+@interface UIApplication : NSObject { UIWindow *_keyWindow; }
++ (UIApplication *)sharedApplication;
+- (void)setKeyWindow:(UIWindow *)w;
+- (UIWindow *)keyWindow;
 + (uint32_t)sampleInputMagic;
 @end
+static UIApplication *g_app = (UIApplication *)0;
 @implementation UIApplication
++ (UIApplication *)sharedApplication { if (!g_app) g_app = [[UIApplication alloc] init]; return g_app; }
+- (void)setKeyWindow:(UIWindow *)w { _keyWindow = w; }
+- (UIWindow *)keyWindow { return _keyWindow; }
 + (uint32_t)sampleInputMagic {
 	int ifd = sys_open("/dev/input0", 0, 0); if (ifd < 0) return 0u;
 	struct input_live_pkt il; ios18_memset(&il, 0, sizeof(il));
