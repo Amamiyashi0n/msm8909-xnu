@@ -18,8 +18,8 @@ r = subprocess.run([fb, "-s", serial, "boot", img], capture_output=True, text=Tr
 print("FASTBOOT_BOOT:", r.returncode, (r.stdout + r.stderr).strip())
 assert r.returncode == 0
 time.sleep(4.0)
-# Milestone #519 (89 PIE suites) measures ~170s from USB disconnect to lk2nd fastboot re-enum.
-deadline = time.time() + 220.0
+# Milestone #528 (89 PIE suites + 10 ARM64/iOS 18 guests) measures ~221-228s to lk2nd fastboot re-enum.
+deadline = time.time() + 300.0
 extended_f006 = False
 while time.time() < deadline:
     d = subprocess.run([fb, "devices"], capture_output=True, text=True, timeout=5).stdout.strip()

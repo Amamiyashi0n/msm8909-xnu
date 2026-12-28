@@ -102,8 +102,10 @@ static uint32_t g_pool_key = 0u;
 static struct pool_state g_main_pool;
 struct assoc_ent { id obj; const void *key; id val; uint32_t policy; };
 static struct assoc_ent g_assoc[MAX_ASSOC_ENTS];
-static Class g_inited_cls[MAX_OBJC_CLASSES];
+struct init_ent { Class cls; volatile uint32_t state; uint32_t _pad; volatile uint64_t owner_tid; };
+static struct init_ent g_inited_cls[MAX_OBJC_CLASSES];
 static uint32_t g_ninited_cls = 0u;
+extern int ios18_sched_yield(void);
 struct sync_stripe { os_unfair_lock guard; volatile uint64_t owner; volatile uint32_t depth; };
 static struct sync_stripe g_sync_stripes[16];
 
@@ -550,16 +552,38 @@ static void maybe_call_initialize(Class cls) {
 	if (!cls) return;
 	struct objc_class_ro *ro = cls_ro(cls);
 	if (!ro || (ro->flags & 1u)) return; /* skip metaclass recursion */
-	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t i = 0u; i < g_ninited_cls; i++) if (g_inited_cls[i] == cls) { os_unfair_lock_unlock(&g_objc_lock); return; }
-	if (g_ninited_cls >= MAX_OBJC_CLASSES) { os_unfair_lock_unlock(&g_objc_lock); return; }
-	g_inited_cls[g_ninited_cls++] = cls;
-	IMP iimp = lookup_method_exact_locked(cls->isa, "initialize");
-	os_unfair_lock_unlock(&g_objc_lock);
-	if (iimp) {
-		SEL isel = sel_registerName("initialize");
-		void (*ifn)(Class, SEL) = (void (*)(Class, SEL))iimp;
-		ifn(cls, isel);
+	uint64_t me = ios18_pthread_self(); if (!me) me = 1ull;
+	for (;;) {
+		os_unfair_lock_lock(&g_objc_lock);
+		int idx = -1;
+		for (uint32_t i = 0u; i < g_ninited_cls; i++) {
+			if (g_inited_cls[i].cls == cls) { idx = (int)i; break; }
+		}
+		if (idx >= 0) {
+			uint32_t st = g_inited_cls[idx].state;
+			uint64_t ow = g_inited_cls[idx].owner_tid;
+			os_unfair_lock_unlock(&g_objc_lock);
+			if (st == 2u || ow == me) return;
+			(void)ios18_sched_yield();
+			continue;
+		}
+		if (g_ninited_cls >= MAX_OBJC_CLASSES) { os_unfair_lock_unlock(&g_objc_lock); return; }
+		uint32_t slot = g_ninited_cls++;
+		g_inited_cls[slot].cls = cls;
+		g_inited_cls[slot].state = 1u;
+		g_inited_cls[slot].owner_tid = me;
+		IMP iimp = lookup_method_exact_locked(cls->isa, "initialize");
+		os_unfair_lock_unlock(&g_objc_lock);
+		if (iimp) {
+			SEL isel = sel_registerName("initialize");
+			void (*ifn)(Class, SEL) = (void (*)(Class, SEL))iimp;
+			ifn(cls, isel);
+		}
+		os_unfair_lock_lock(&g_objc_lock);
+		g_inited_cls[slot].state = 2u;
+		g_inited_cls[slot].owner_tid = 0ull;
+		os_unfair_lock_unlock(&g_objc_lock);
+		return;
 	}
 }
 
@@ -633,6 +657,64 @@ Class objc_allocateClassPair(Class super_cls, const char *name, size_t extra) {
 }
 void objc_registerClassPair(Class cls) {
 	os_unfair_lock_lock(&g_objc_lock); objc_register_class_locked(cls); cache_flush_locked(); os_unfair_lock_unlock(&g_objc_lock);
+}
+
+/* Protocol, selector & class introspection (#528) */
+struct objc_protocol_raw { id isa; const char *mangledName; const void *protocols; };
+struct objc_protocol_list_raw { uint64_t count; const struct objc_protocol_raw *list[1]; };
+const char *protocol_getName(const void *proto) {
+	const struct objc_protocol_raw *p = (const struct objc_protocol_raw *)proto;
+	return (p && p->mangledName) ? p->mangledName : "";
+}
+const void *objc_getProtocol(const char *name) {
+	if (!name) return (const void *)0;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < g_nclasses; i++) {
+		for (Class c = g_classes[i]; c; c = c->superclass) {
+			struct objc_class_ro *ro = cls_ro(c);
+			const struct objc_protocol_list_raw *pl = ro ? (const struct objc_protocol_list_raw *)ro->base_protocols : (const struct objc_protocol_list_raw *)0;
+			if (!pl || pl->count > 32ull) continue;
+			for (uint64_t k = 0ull; k < pl->count; k++) {
+				const struct objc_protocol_raw *pr = pl->list[k];
+				if (pr && pr->mangledName && ios18_strcmp(pr->mangledName, name) == 0) { os_unfair_lock_unlock(&g_objc_lock); return pr; }
+			}
+		}
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return (const void *)0;
+}
+int class_conformsToProtocol(Class cls, const void *proto) {
+	const char *want = protocol_getName(proto);
+	if (!cls || !want[0]) return 0;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (Class c = cls; c; c = c->superclass) {
+		struct objc_class_ro *ro = cls_ro(c);
+		const struct objc_protocol_list_raw *pl = ro ? (const struct objc_protocol_list_raw *)ro->base_protocols : (const struct objc_protocol_list_raw *)0;
+		if (!pl || pl->count > 32ull) continue;
+		for (uint64_t k = 0ull; k < pl->count; k++) {
+			const struct objc_protocol_raw *pr = pl->list[k];
+			if (pr && pr->mangledName && ios18_strcmp(pr->mangledName, want) == 0) { os_unfair_lock_unlock(&g_objc_lock); return 1; }
+		}
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return 0;
+}
+int sel_isEqual(SEL lhs, SEL rhs) {
+	if (lhs == rhs) return 1;
+	if (!lhs || !rhs) return 0;
+	return ios18_strcmp(lhs, rhs) == 0;
+}
+Class *objc_copyClassList(uint32_t *outCount) {
+	os_unfair_lock_lock(&g_objc_lock);
+	uint32_t n = g_nclasses;
+	Class *arr = (Class *)ios18_malloc((size_t)(n + 1u) * sizeof(Class));
+	if (arr) {
+		for (uint32_t i = 0u; i < n; i++) arr[i] = g_classes[i];
+		arr[n] = (Class)0;
+	}
+	if (outCount) *outCount = arr ? n : 0u;
+	os_unfair_lock_unlock(&g_objc_lock);
+	return arr;
 }
 
 id objc_alloc(Class cls) { return cls ? objc_msgSend((id)cls, sel_registerName("alloc")) : (id)0; }

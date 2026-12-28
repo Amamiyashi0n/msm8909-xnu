@@ -61,7 +61,10 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_YIELD            0x180009u
 #define A64_HC_TLV_TEMPLATE     0x18000au
 #define A64_HC_THREAD_DETACH    0x18000bu
+#define A64_HC_IMAGE_NAME       0x18000cu
+#define A64_HC_IMAGE_SLIDE      0x18000du
 
+#define A64_DYLIB_BUF_STRIDE    98304u /* 96 KB per dylib */
 #define A64_MAX_THREADS         8u
 #define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
@@ -71,7 +74,8 @@ static struct arm64_vm g_vm;
 static struct a64_loaded_img g_main_img;
 static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
-static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * 65536u];
+static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
+static uint32_t g_dl_str_off = 0u;
 static uint8_t g_img_arena[1572864]; /* 1.5 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
@@ -303,14 +307,15 @@ void host_syscall64(struct arm64_vm *vm) {
 		if (vm->x[0] == 0ull) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = A64_RTLD_DEFAULT; return; }
 		const char *path = (const char *)a64_g2h(vm, vm->x[0], 1u, 0);
 		if (!path) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
-		uint64_t h = a64_dlopen_runtime(vm, path, &g_main_img, g_dylib_imgs, g_img_arena, sizeof(g_img_arena), &g_arena_used, g_dylib_bufs, 65536u);
+		uint64_t h = a64_dlopen_runtime(vm, path, &g_main_img, g_dylib_imgs, g_img_arena, sizeof(g_img_arena), &g_arena_used, g_dylib_bufs, A64_DYLIB_BUF_STRIDE);
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = h; return;
 	}
 	case A64_HC_DLSYM: {
 		const char *sym = (const char *)a64_g2h(vm, vm->x[1], 1u, 0);
 		if (!sym) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
+		uint64_t caller_pc = vm->x[2] ? vm->x[2] : vm->x[30];
 		vm->nzcv &= ~A64_NZCV_C;
-		vm->x[0] = a64_dlsym_runtime(&g_main_img, g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], sym);
+		vm->x[0] = a64_dlsym_runtime_pc(&g_main_img, g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], sym, caller_pc);
 		return;
 	}
 	case A64_HC_DLCLOSE: {
@@ -326,6 +331,24 @@ void host_syscall64(struct arm64_vm *vm) {
 		vm->x[0] = (idx == 0u) ? g_main_img.text_base : (idx <= sh->ndylibs_loaded) ? g_dylib_imgs[idx - 1u].text_base : 0ull;
 		return;
 	}
+	case A64_HC_IMAGE_NAME: {
+		uint32_t idx = (uint32_t)vm->x[0];
+		const struct a64_loaded_img *im = (idx == 0u) ? &g_main_img : (idx <= sh->ndylibs_loaded) ? &g_dylib_imgs[idx - 1u] : (const struct a64_loaded_img *)0;
+		if (!im) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
+		a64_spin_lock(&sh->vm_lock);
+		if (g_dl_str_off > A64_DLADDR_BUF_SZ - 160u) g_dl_str_off = 0u;
+		uint32_t fo = g_dl_str_off;
+		a64_strcpy_n((char *)(g_dladdr_page + fo), im->resolved_path[0] ? im->resolved_path : im->install_name, 128u);
+		g_dl_str_off += 128u;
+		a64_spin_unlock(&sh->vm_lock);
+		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = A64_DLADDR_BASE + fo; return;
+	}
+	case A64_HC_IMAGE_SLIDE: {
+		uint32_t idx = (uint32_t)vm->x[0];
+		const struct a64_loaded_img *im = (idx == 0u) ? &g_main_img : (idx <= sh->ndylibs_loaded) ? &g_dylib_imgs[idx - 1u] : (const struct a64_loaded_img *)0;
+		vm->nzcv &= ~A64_NZCV_C;
+		vm->x[0] = im ? im->slide : 0ull; return;
+	}
 	case A64_HC_DLADDR: {
 		uint8_t *info = a64_g2h(vm, vm->x[1], 32u, 1);
 		if (!info) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
@@ -334,17 +357,16 @@ void host_syscall64(struct arm64_vm *vm) {
 		a64_spin_lock(&sh->vm_lock);
 		int ok = a64_dladdr_lookup(&g_main_img, g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], &img, &sname, &saddr);
 		if (ok == 0 && img) {
-			static uint32_t dl_off = 0u;
-			if (dl_off > A64_DLADDR_BUF_SZ - 320u) dl_off = 0u;
-			uint32_t fo = dl_off;
+			if (g_dl_str_off > A64_DLADDR_BUF_SZ - 320u) g_dl_str_off = 0u;
+			uint32_t fo = g_dl_str_off;
 			a64_strcpy_n((char *)(g_dladdr_page + fo), img->resolved_path[0] ? img->resolved_path : img->install_name, 128u);
-			dl_off += 128u;
+			g_dl_str_off += 128u;
 			uint64_t sn_gva = 0ull;
 			if (sname) {
-				uint32_t so = dl_off;
+				uint32_t so = g_dl_str_off;
 				a64_strcpy_n((char *)(g_dladdr_page + so), sname, 128u);
 				sn_gva = A64_DLADDR_BASE + so;
-				dl_off += 128u;
+				g_dl_str_off += 128u;
 			}
 			a64_st64(info + 0, A64_DLADDR_BASE + fo);
 			a64_st64(info + 8, img->text_base);
@@ -711,7 +733,7 @@ void host_syscall64(struct arm64_vm *vm) {
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = gva; return;
 	}
 	case 199u:
-		rc = sys4_cf(199, (uint32_t)vm->x[0], (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), (uint32_t)vm->x[2], &err);
+		rc = sys5_cf(199, (uint32_t)vm->x[0], 0u, (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), (uint32_t)vm->x[2], &err);
 		a64_ret_bsd(vm, rc, err); return;
 	case 201u:
 		rc = sys4_cf(201, (uint32_t)vm->x[0], 0u, (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), &err);
@@ -947,7 +969,7 @@ int c_main(int argc, char **argv, char **envp) {
 	    g_img_arena, sizeof(g_img_arena), &g_arena_used,
 	    g_stack_buf, sizeof(g_stack_buf),
 	    g_mmap_pool, sizeof(g_mmap_pool),
-	    g_dylib_bufs, 65536u,
+	    g_dylib_bufs, A64_DYLIB_BUF_STRIDE,
 	    gargc, gargv, genvc, genvp,
 	    (const struct arm64_host_ops *)0,
 	    &g_main_img, g_dylib_imgs);

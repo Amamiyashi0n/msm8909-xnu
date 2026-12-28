@@ -19,6 +19,8 @@
 #define A64_EXP_FLAG_REEXPORT 0x08u
 #define A64_EXP_FLAG_STUB_RES 0x10u
 #define A64_LC_VER_MIN_IPHONE 0x25u
+#define A64_LC_LAZY_LOAD_DYLIB 0x20u
+#define A64_LC_LOAD_UPWARD_DYLIB 0x80000023u
 
 struct a64_loaded_img {
 	uint64_t slide;
@@ -323,7 +325,8 @@ static inline int a64_map_image(
 			img->exp_off = a64_ld32(file + off + 8); img->exp_sz = a64_ld32(file + off + 12);
 		} else if (cmd == A64_LC_DYLD_CHAINED_FIXUPS && cmdsize >= 16u) {
 			img->fix_off = a64_ld32(file + off + 8); img->fix_sz = a64_ld32(file + off + 12);
-		} else if ((cmd == A64_LC_LOAD_DYLIB || cmd == A64_LC_LOAD_WEAK_DYLIB || cmd == A64_LC_REEXPORT_DYLIB) &&
+		} else if ((cmd == A64_LC_LOAD_DYLIB || cmd == A64_LC_LOAD_WEAK_DYLIB || cmd == A64_LC_REEXPORT_DYLIB ||
+		            cmd == A64_LC_LAZY_LOAD_DYLIB || cmd == A64_LC_LOAD_UPWARD_DYLIB) &&
 		           cmdsize >= 24u && img->n_deps < A64_MAX_DYLIBS) {
 			uint32_t n_off = a64_ld32(file + off + 8);
 			if (n_off < cmdsize) {
@@ -868,12 +871,28 @@ static inline uint64_t a64_dlopen_runtime(
 	return (uint64_t)(idx + 1);
 }
 
-static inline uint64_t a64_dlsym_runtime(const struct a64_loaded_img *main_img, const struct a64_loaded_img *dylibs, uint32_t ndylibs, uint64_t handle, const char *sym) {
+static inline uint64_t a64_dlsym_runtime_pc(const struct a64_loaded_img *main_img, const struct a64_loaded_img *dylibs, uint32_t ndylibs, uint64_t handle, const char *sym, uint64_t caller_pc) {
 	if (!sym || !sym[0]) return 0ull;
 	char ms[128];
 	if (sym[0] == '_') a64_strcpy_n(ms, sym, sizeof(ms));
 	else { ms[0] = '_'; a64_strcpy_n(ms + 1, sym, sizeof(ms) - 1u); }
 	uint64_t addr = 0ull;
+	if (handle == 0xffffffffffffffffull /* RTLD_NEXT */) {
+		int start_i = 0;
+		for (uint32_t i = 0u; i <= ndylibs; i++) {
+			const struct a64_loaded_img *im = (i == 0u) ? main_img : &dylibs[i - 1u];
+			if (!im || !im->loaded) continue;
+			for (uint32_t s = 0u; s < im->n_seg_vma; s++) {
+				if (caller_pc >= im->seg_vma[s] && caller_pc - im->seg_vma[s] < im->seg_vmsz[s]) {
+					start_i = (int)i; i = ndylibs + 1u; break;
+				}
+			}
+		}
+		for (uint32_t i = (uint32_t)start_i; i < ndylibs; i++) {
+			if (dylibs[i].loaded && a64_lookup_in_image(dylibs, ndylibs, &dylibs[i], ms, &addr) == 0) return addr;
+		}
+		return 0ull;
+	}
 	if (handle == 0xfffffffffffffffbull /* RTLD_MAIN_ONLY */) {
 		if (main_img && main_img->loaded && a64_lookup_in_image(dylibs, ndylibs, main_img, ms, &addr) == 0) return addr;
 		return 0ull;
@@ -887,6 +906,9 @@ static inline uint64_t a64_dlsym_runtime(const struct a64_loaded_img *main_img, 
 		if (dylibs[i].loaded && a64_lookup_in_image(dylibs, ndylibs, &dylibs[i], ms, &addr) == 0) return addr;
 	}
 	return 0ull;
+}
+static inline uint64_t a64_dlsym_runtime(const struct a64_loaded_img *main_img, const struct a64_loaded_img *dylibs, uint32_t ndylibs, uint64_t handle, const char *sym) {
+	return a64_dlsym_runtime_pc(main_img, dylibs, ndylibs, handle, sym, 0ull);
 }
 
 static inline int a64_dladdr_lookup(

@@ -34,6 +34,8 @@ typedef long ssize_t;
 #define A64_HC_YIELD         0x180009l
 #define A64_HC_TLV_TEMPLATE  0x18000al
 #define A64_HC_THREAD_DETACH 0x18000bl
+#define A64_HC_IMAGE_NAME    0x18000cl
+#define A64_HC_IMAGE_SLIDE   0x18000dl
 
 typedef struct { uint32_t _os_unfair_lock_opaque; } os_unfair_lock;
 typedef struct {
@@ -447,7 +449,8 @@ long strtol(const char *s, char **endp, int base) {
 	return neg ? -v : v;
 }
 unsigned long strtoul(const char *s, char **endp, int base) { return (unsigned long)strtol(s, endp, base); }
-unsigned long long strtoull(const char *s, char **endp, int base) { return (unsigned long long)strtol(s, endp, base); }
+unsigned long long ios18_strtoull_exact(const char *s, char **endp, int base);
+unsigned long long strtoull(const char *s, char **endp, int base) { return ios18_strtoull_exact(s, endp, base); }
 int atoi(const char *s) { return (int)strtol(s, (char **)0, 10); }
 long atol(const char *s) { return strtol(s, (char **)0, 10); }
 void qsort(void *base, size_t nmemb, size_t size, int (*cmp)(const void *, const void *)) {
@@ -523,10 +526,267 @@ int printf(const char *fmt, ...) {
 	int n = ios18_vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
 	(void)puts(buf); return n;
 }
+int vsnprintf(char *out, size_t cap, const char *fmt, va_list ap) { return ios18_vsnprintf(out, cap, fmt, ap); }
+int vsprintf(char *out, const char *fmt, va_list ap) { return ios18_vsnprintf(out, 4096ul, fmt, ap); }
 
-/* dyld & dlopen/dladdr bridge */
+/* Standard ctype, string search, 64-bit integer parsing & abs helpers */
+int isdigit(int c) { return (c >= '0' && c <= '9'); }
+int isxdigit(int c) { return isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+int isupper(int c) { return (c >= 'A' && c <= 'Z'); }
+int islower(int c) { return (c >= 'a' && c <= 'z'); }
+int isalpha(int c) { return isupper(c) || islower(c); }
+int isalnum(int c) { return isalpha(c) || isdigit(c); }
+int isspace(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
+int tolower(int c) { return isupper(c) ? (c + 32) : c; }
+int toupper(int c) { return islower(c) ? (c - 32) : c; }
+int abs(int v) { return v < 0 ? -v : v; }
+long labs(long v) { return v < 0 ? -v : v; }
+long long llabs(long long v) { return v < 0 ? -v : v; }
+
+long sys_read(int fd, void *b, size_t n);
+long sys_lseek(int fd, int64_t off, int whence);
+int  sys_unlink(const char *p);
+int  sys_rmdir(const char *p);
+
+size_t strspn(const char *s, const char *accept) {
+	size_t n = 0;
+	while (s && s[n] && strchr(accept, s[n])) n++;
+	return n;
+}
+size_t strcspn(const char *s, const char *reject) {
+	size_t n = 0;
+	while (s && s[n] && !strchr(reject, s[n])) n++;
+	return n;
+}
+char *strpbrk(const char *s, const char *accept) {
+	if (!s) return (char *)0;
+	for (; *s; s++) if (strchr(accept, *s)) return (char *)s;
+	return (char *)0;
+}
+char *strtok_r(char *str, const char *delim, char **saveptr) {
+	char *s = str ? str : (saveptr ? *saveptr : (char *)0);
+	if (!s) return (char *)0;
+	s += strspn(s, delim);
+	if (!*s) { if (saveptr) *saveptr = s; return (char *)0; }
+	char *end = s + strcspn(s, delim);
+	if (*end) { *end++ = '\0'; }
+	if (saveptr) *saveptr = end;
+	return s;
+}
+long long strtoll(const char *s, char **endp, int base) {
+	while (*s && isspace((uint8_t)*s)) s++;
+	int neg = 0; if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;
+	if (base == 0) { if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; } else if (s[0] == '0') base = 8; else base = 10; }
+	else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+	unsigned long long v = 0ull;
+	for (; *s; s++) {
+		int d = isdigit((uint8_t)*s) ? (*s - '0') : (*s >= 'a' && *s <= 'f') ? (*s - 'a' + 10) : (*s >= 'A' && *s <= 'F') ? (*s - 'A' + 10) : 99;
+		if (d >= base) break;
+		v = v * (unsigned long long)base + (unsigned long long)d;
+	}
+	if (endp) *endp = (char *)s;
+	return neg ? (long long)(0ull - v) : (long long)v;
+}
+unsigned long long ios18_strtoull_exact(const char *s, char **endp, int base) {
+	while (*s && isspace((uint8_t)*s)) s++;
+	if (*s == '+') s++;
+	if (base == 0) { if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; } else if (s[0] == '0') base = 8; else base = 10; }
+	else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+	unsigned long long v = 0ull;
+	for (; *s; s++) {
+		int d = isdigit((uint8_t)*s) ? (*s - '0') : (*s >= 'a' && *s <= 'f') ? (*s - 'a' + 10) : (*s >= 'A' && *s <= 'F') ? (*s - 'A' + 10) : 99;
+		if (d >= base) break;
+		v = v * (unsigned long long)base + (unsigned long long)d;
+	}
+	if (endp) *endp = (char *)s;
+	return v;
+}
+
+/* Pure IEEE-754 libm core (uses AArch64 fsqrt/fabs/frint* emulated bit-exact by arm64run_fp.h) */
+double fabs(double x) { double r; __asm__("fabs %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double sqrt(double x) { double r; __asm__("fsqrt %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double floor(double x) { double r; __asm__("frintm %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double ceil(double x) { double r; __asm__("frintp %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double trunc(double x) { double r; __asm__("frintz %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double round(double x) { double r; __asm__("frinta %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double fmod(double x, double y) { return (y == 0.0) ? 0.0 : (x - trunc(x / y) * y); }
+double ldexp(double x, int e) {
+	if (x == 0.0 || e == 0) return x;
+	double step = (e > 0) ? 2.0 : 0.5;
+	int n = (e > 0) ? e : -e;
+	if (n > 1024) n = 1024;
+	while (n--) x *= step;
+	return x;
+}
+double sin(double x) {
+	const double pi = 3.14159265358979323846, two_pi = 6.28318530717958647692;
+	x = fmod(x, two_pi);
+	if (x > pi) x -= two_pi; else if (x < -pi) x += two_pi;
+	double x2 = x * x, term = x, sum = x;
+	for (int k = 1; k <= 9; k++) { term *= -x2 / (double)((2 * k) * (2 * k + 1)); sum += term; }
+	return sum;
+}
+double cos(double x) { return sin(x + 1.57079632679489661923); }
+double tan(double x) { double c = cos(x); return (fabs(c) < 1e-15) ? 0.0 : (sin(x) / c); }
+double exp(double x) {
+	const double ln2 = 0.69314718055994530942, inv_ln2 = 1.44269504088896340736;
+	if (x > 700.0) return 1e308;
+	if (x < -700.0) return 0.0;
+	int k = (int)round(x * inv_ln2);
+	double r = x - (double)k * ln2;
+	double term = 1.0, sum = 1.0;
+	for (int i = 1; i <= 14; i++) { term *= r / (double)i; sum += term; }
+	return ldexp(sum, k);
+}
+double log(double x) {
+	const double ln2 = 0.69314718055994530942, s2 = 1.41421356237309504880, hs2 = 0.70710678118654752440;
+	if (x <= 0.0) return -1e308;
+	int k = 0;
+	while (x > s2) { x *= 0.5; k++; }
+	while (x < hs2) { x *= 2.0; k--; }
+	double t = (x - 1.0) / (x + 1.0), t2 = t * t, p = t, sum = t;
+	for (int i = 1; i <= 8; i++) { p *= t2; sum += p / (double)(2 * i + 1); }
+	return 2.0 * sum + (double)k * ln2;
+}
+double pow(double x, double y) {
+	if (y == 0.0) return 1.0;
+	if (x == 0.0) return (y > 0.0) ? 0.0 : 1e308;
+	double yi = trunc(y);
+	if (yi == y && fabs(y) < 1024.0) {
+		int n = (int)fabs(yi); double b = (yi < 0.0) ? (1.0 / x) : x, r = 1.0;
+		while (n > 0) { if (n & 1) r *= b; b *= b; n >>= 1; }
+		return r;
+	}
+	if (x < 0.0) return 0.0;
+	return exp(y * log(x));
+}
+
+/* Real POSIX-backed stdio (FILE*, Darwin open flags: O_CREAT=0x200, O_TRUNC=0x400, O_APPEND=0x008) */
+typedef struct ios18_file {
+	int fd;
+	uint8_t used;
+	uint8_t eof;
+	uint8_t err;
+	uint8_t unget_v;
+	int unget_c;
+} FILE;
+static FILE g_files[16];
+static FILE g_std_in = { 0, 1, 0, 0, 0, 0 };
+static FILE g_std_out = { 1, 1, 0, 0, 0, 0 };
+static FILE g_std_err = { 2, 1, 0, 0, 0, 0 };
+FILE *__stdinp = &g_std_in;
+FILE *__stdoutp = &g_std_out;
+FILE *__stderrp = &g_std_err;
+static os_unfair_lock g_file_lk = { 0u };
+
+FILE *fopen(const char *path, const char *mode) {
+	if (!path || !mode) return (FILE *)0;
+	int plus = (strchr(mode, '+') != (char *)0);
+	int fl = 0;
+	if (mode[0] == 'r') fl = plus ? 2 : 0;
+	else if (mode[0] == 'w') fl = (plus ? 2 : 1) | 0x0200 | 0x0400;
+	else if (mode[0] == 'a') fl = (plus ? 2 : 1) | 0x0200 | 0x0008;
+	else return (FILE *)0;
+	int fd = sys_open(path, fl, 0644);
+	if (fd < 0) return (FILE *)0;
+	os_unfair_lock_lock(&g_file_lk);
+	FILE *fp = (FILE *)0;
+	for (uint32_t i = 0u; i < 16u; i++) {
+		if (!g_files[i].used) { fp = &g_files[i]; ios18_memset(fp, 0, sizeof(*fp)); fp->used = 1u; fp->fd = fd; break; }
+	}
+	os_unfair_lock_unlock(&g_file_lk);
+	if (!fp) { (void)sys_close(fd); return (FILE *)0; }
+	return fp;
+}
+int fclose(FILE *fp) {
+	if (!fp) return -1;
+	int r = sys_close(fp->fd);
+	if (fp != &g_std_in && fp != &g_std_out && fp != &g_std_err) {
+		os_unfair_lock_lock(&g_file_lk); fp->used = 0u; fp->fd = -1; os_unfair_lock_unlock(&g_file_lk);
+	}
+	return r;
+}
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp) {
+	if (!fp || !ptr || size == 0 || nmemb == 0) return 0;
+	size_t want = size * nmemb, got = 0; uint8_t *dst = (uint8_t *)ptr;
+	if (fp->unget_v && want > 0) { dst[got++] = (uint8_t)fp->unget_c; fp->unget_v = 0u; }
+	while (got < want) {
+		long r = sys_read(fp->fd, dst + got, want - got);
+		if (r < 0) { fp->err = 1u; break; }
+		if (r == 0) { fp->eof = 1u; break; }
+		got += (size_t)r;
+	}
+	return got / size;
+}
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *fp) {
+	if (!fp || !ptr || size == 0 || nmemb == 0) return 0;
+	size_t want = size * nmemb, done = 0; const uint8_t *src = (const uint8_t *)ptr;
+	while (done < want) {
+		long w = sys_write(fp->fd, src + done, want - done);
+		if (w <= 0) { fp->err = 1u; break; }
+		done += (size_t)w;
+	}
+	return done / size;
+}
+int fgetc(FILE *fp) {
+	uint8_t ch = 0u;
+	return (fread(&ch, 1ul, 1ul, fp) == 1ul) ? (int)ch : -1;
+}
+int fputc(int c, FILE *fp) {
+	uint8_t ch = (uint8_t)c;
+	return (fwrite(&ch, 1ul, 1ul, fp) == 1ul) ? (int)ch : -1;
+}
+char *fgets(char *buf, int size, FILE *fp) {
+	if (!buf || size <= 0 || !fp) return (char *)0;
+	int i = 0;
+	while (i + 1 < size) {
+		int c = fgetc(fp);
+		if (c < 0) break;
+		buf[i++] = (char)c;
+		if (c == '\n') break;
+	}
+	if (i == 0) return (char *)0;
+	buf[i] = '\0'; return buf;
+}
+int fputs(const char *s, FILE *fp) {
+	if (!s || !fp) return -1;
+	size_t l = ios18_strlen(s);
+	return (fwrite(s, 1ul, l, fp) == l) ? 0 : -1;
+}
+int fseek(FILE *fp, long off, int whence) {
+	if (!fp) return -1;
+	long r = sys_lseek(fp->fd, (int64_t)off, whence);
+	if (r < 0) { fp->err = 1u; return -1; }
+	fp->eof = 0u; fp->unget_v = 0u; return 0;
+}
+long ftell(FILE *fp) { return fp ? sys_lseek(fp->fd, 0ll, 1) : -1; }
+void rewind(FILE *fp) { if (fp) { (void)fseek(fp, 0, 0); fp->err = 0u; } }
+int fflush(FILE *fp) { (void)fp; return 0; }
+int feof(FILE *fp) { return fp ? (int)fp->eof : 1; }
+int ferror(FILE *fp) { return fp ? (int)fp->err : 1; }
+void clearerr(FILE *fp) { if (fp) { fp->eof = 0u; fp->err = 0u; } }
+int vfprintf(FILE *fp, const char *fmt, va_list ap) {
+	char buf[512]; int n = ios18_vsnprintf(buf, sizeof(buf), fmt, ap);
+	if (n > 0) { size_t wl = (size_t)n < sizeof(buf) ? (size_t)n : (sizeof(buf) - 1ul); (void)fwrite(buf, 1ul, wl, fp); }
+	return n;
+}
+int fprintf(FILE *fp, const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt); int n = vfprintf(fp, fmt, ap); va_end(ap); return n;
+}
+int unlink(const char *p) { return sys_unlink(p); }
+int sys_rename(const char *a, const char *b) { int e = 0; return (int)sc6(128, (long)a, (long)b, 0, 0, 0, 0, &e); }
+int rename(const char *a, const char *b) { return sys_rename(a, b); }
+int remove(const char *p) { int r = sys_unlink(p); return (r == 0) ? 0 : sys_rmdir(p); }
+
+/* dyld & dlopen/dladdr/dlerror bridge */
+static char g_dl_err[96];
+static int g_dl_err_set = 0;
 uint32_t ios18_dyld_image_count(void) { int e = 0; return (uint32_t)sc6(A64_HC_IMAGE_COUNT, 0, 0, 0, 0, 0, 0, &e); }
 const void *ios18_dyld_get_image_header(uint32_t idx) { int e = 0; return (const void *)sc6(A64_HC_IMAGE_HEADER, (long)idx, 0, 0, 0, 0, 0, &e); }
+const char *_dyld_get_image_name(uint32_t idx) { int e = 0; return (const char *)sc6(A64_HC_IMAGE_NAME, (long)idx, 0, 0, 0, 0, 0, &e); }
+long _dyld_get_image_vmaddr_slide(uint32_t idx) { int e = 0; return sc6(A64_HC_IMAGE_SLIDE, (long)idx, 0, 0, 0, 0, 0, &e); }
+uint32_t _dyld_image_count(void) { return ios18_dyld_image_count(); }
+const void *_dyld_get_image_header(uint32_t idx) { return ios18_dyld_get_image_header(idx); }
 void ios18_objc_register_image_notifier(void (*fn)(const void *mh)) { g_objc_notify_fn = fn; }
 void ios18_register_objc_retain_release(void *(*ret_fn)(void *), void (*rel_fn)(void *)) {
 	g_objc_retain_hook = ret_fn; g_objc_release_hook = rel_fn;
@@ -536,13 +796,24 @@ void *ios18_dlopen(const char *path, int mode) {
 	int err = 0;
 	uint32_t before = ios18_dyld_image_count();
 	long h = sc6(A64_HC_DLOPEN, (long)path, (long)mode, 0, 0, 0, 0, &err);
-	if (h > 0 && g_objc_notify_fn) {
+	if (h == 0) { ios18_strlcpy(g_dl_err, "dlopen: image not found", sizeof(g_dl_err)); g_dl_err_set = 1; }
+	else if (h > 0 && g_objc_notify_fn) {
 		uint32_t after = ios18_dyld_image_count();
 		for (uint32_t i = before; i < after; i++) g_objc_notify_fn(ios18_dyld_get_image_header(i));
 	}
 	return (void *)h;
 }
-void *ios18_dlsym(void *handle, const char *sym) { int e = 0; return (void *)sc6(A64_HC_DLSYM, (long)handle, (long)sym, 0, 0, 0, 0, &e); }
+__attribute__((noinline)) void *ios18_dlsym(void *handle, const char *sym) {
+	int e = 0;
+	void *p = (void *)sc6(A64_HC_DLSYM, (long)handle, (long)sym, (long)__builtin_return_address(0), 0, 0, 0, &e);
+	if (!p) { ios18_strlcpy(g_dl_err, "dlsym: symbol not found", sizeof(g_dl_err)); g_dl_err_set = 1; }
+	return p;
+}
+const char *ios18_dlerror(void) {
+	if (!g_dl_err_set) return (const char *)0;
+	g_dl_err_set = 0;
+	return g_dl_err;
+}
 int ios18_dlclose(void *handle) { int e = 0; return (int)sc6(A64_HC_DLCLOSE, (long)handle, 0, 0, 0, 0, 0, &e); }
 int ios18_dladdr(const void *addr, Dl_info *info) { int e = 0; return (int)sc6(A64_HC_DLADDR, (long)addr, (long)info, 0, 0, 0, 0, &e); }
 
@@ -849,7 +1120,24 @@ int ios18_pthread_cond_wait(ios18_cond_t *c, ios18_mutex_t *m) {
 	return 0;
 }
 int ios18_pthread_cond_timedwait(ios18_cond_t *c, ios18_mutex_t *m, const int64_t absts[2]) {
-	(void)absts; return ios18_pthread_cond_wait(c, m);
+	if (!absts) return ios18_pthread_cond_wait(c, m);
+	uint32_t s = __atomic_load_n(&c->seq, __ATOMIC_ACQUIRE);
+	os_unfair_lock_unlock(&m->lk);
+	int rc = 0;
+	for (;;) {
+		int64_t tv[2] = { 0, 0 };
+		int e = 0;
+		(void)sc6(116, (long)tv, 0, 0, 0, 0, 0, &e);
+		int64_t now_us = tv[0] * 1000000ll + (int64_t)(int32_t)tv[1];
+		int64_t end_us = absts[0] * 1000000ll + (absts[1] / 1000ll);
+		int64_t rem_us = end_us - now_us;
+		if (rem_us <= 0ll) { rc = 60 /* ETIMEDOUT */; break; }
+		long slice = (rem_us > 50000ll) ? 50000l : (long)rem_us;
+		(void)sc6(515, 1, (long)&c->seq, (long)s, slice, 0, 0, &e);
+		if (__atomic_load_n(&c->seq, __ATOMIC_ACQUIRE) != s) { rc = 0; break; }
+	}
+	os_unfair_lock_lock(&m->lk);
+	return rc;
 }
 typedef struct { os_unfair_lock lk; volatile int32_t readers; volatile int32_t writer; } ios18_rwlock_t;
 int ios18_pthread_rwlock_init(ios18_rwlock_t *rw, const void *a) { (void)a; ios18_memset(rw, 0, sizeof(*rw)); return 0; }

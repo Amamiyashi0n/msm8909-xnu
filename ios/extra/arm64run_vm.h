@@ -754,13 +754,72 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 			vm->pc = next_pc; return 0;
 		}
 	}
-	/* AdvSIMD TBL (1-reg table lookup): 0Q001110000 Rm 000000 Rn Rd */
-	if ((insn & 0xbfe0fc00u) == 0x0e000000u) {
+	/* AdvSIMD TBL / TBX (1-reg table lookup): 0Q001110000 Rm 000 T 00 Rn Rd */
+	if ((insn & 0xbfe0ec00u) == 0x0e000000u) {
 		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u;
+		uint32_t is_tbx = (insn >> 12) & 1u;
 		uint8_t tmp[16]; a64_zero(tmp, 16u);
 		for (uint32_t i = 0u; i < bytes; i++) {
 			uint8_t idx = vm->v[rm][i];
-			tmp[i] = (idx < 16u) ? vm->v[rn][idx] : 0u;
+			tmp[i] = (idx < 16u) ? vm->v[rn][idx] : (is_tbx ? vm->v[rd][i] : 0u);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	/* AdvSIMD PMULL / PMULL2 (8b->8h / 16b->8h): 0Q001110001 Rm 111000 Rn Rd */
+	if ((insn & 0xbfe0fc00u) == 0x0e20e000u) {
+		uint32_t part = ((insn >> 30) & 1u) ? 8u : 0u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < 8u; i++) {
+			uint32_t a = vm->v[rn][part + i], b = vm->v[rm][part + i], r = 0u;
+			for (uint32_t bit = 0u; bit < 8u; bit++) if ((b >> bit) & 1u) r ^= (a << bit);
+			a64_st16(tmp + i * 2u, (uint16_t)r);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	/* AdvSIMD XTN / XTN2, SQXTN / SQXTN2, UQXTN / UQXTN2 */
+	if ((insn & 0xbf3ffc00u) == 0x0e212800u || (insn & 0xbf3ffc00u) == 0x0e214800u || (insn & 0xbf3ffc00u) == 0x2e214800u) {
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, size = (insn >> 22) & 3u;
+		uint32_t is_sat = ((insn >> 14) & 1u) != 0u;
+		if (size > 2u) return a64_fault(vm, -65, vm->pc, insn);
+		uint32_t dsz = 1u << size, ssz = dsz * 2u, n = 8u / dsz;
+		uint8_t tmp[16]; a64_copy(tmp, vm->v[rd], 16u);
+		if (!q) a64_zero(tmp, 16u);
+		uint32_t dst_off = q ? 8u : 0u;
+		for (uint32_t i = 0u; i < n; i++) {
+			uint64_t raw = a64_vread_elem(vm->v[rn], i * ssz, ssz);
+			uint64_t out = raw;
+			if (is_sat) {
+				if (u) {
+					uint64_t mx = (dsz == 1u) ? 0xffull : (dsz == 2u) ? 0xffffull : 0xffffffffull;
+					out = (raw > mx) ? mx : raw;
+				} else {
+					int64_t sv = (ssz == 2u) ? (int64_t)(int16_t)raw : (ssz == 4u) ? (int64_t)(int32_t)raw : (int64_t)raw;
+					int64_t mn = (dsz == 1u) ? -128ll : (dsz == 2u) ? -32768ll : -2147483648ll;
+					int64_t mx = (dsz == 1u) ? 127ll : (dsz == 2u) ? 32767ll : 2147483647ll;
+					if (sv < mn) sv = mn; else if (sv > mx) sv = mx;
+					out = (uint64_t)sv;
+				}
+			}
+			a64_vwrite_elem(tmp, dst_off + i * dsz, dsz, out);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	/* AdvSIMD SHRN / SHRN2 (shift right narrow by immediate): 0Q0011110 immh immb 100001 Rn Rd */
+	if ((insn & 0xbf80fc00u) == 0x0f008400u) {
+		uint32_t q = (insn >> 30) & 1u, immh = (insn >> 19) & 0xfu, immb = (insn >> 16) & 7u;
+		uint32_t dsz = (immh & 4u) ? 4u : (immh & 2u) ? 2u : (immh & 1u) ? 1u : 0u;
+		if (dsz == 0u || (immh & 8u)) return a64_fault(vm, -65, vm->pc, insn);
+		uint32_t ssz = dsz * 2u, shift = (dsz * 16u) - ((immh << 3) | immb), n = 8u / dsz;
+		uint8_t tmp[16]; a64_copy(tmp, vm->v[rd], 16u);
+		if (!q) a64_zero(tmp, 16u);
+		uint32_t dst_off = q ? 8u : 0u;
+		for (uint32_t i = 0u; i < n; i++) {
+			uint64_t raw = a64_vread_elem(vm->v[rn], i * ssz, ssz);
+			uint64_t out = (shift >= 64u) ? 0ull : (raw >> shift);
+			a64_vwrite_elem(tmp, dst_off + i * dsz, dsz, out);
 		}
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
@@ -800,19 +859,44 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		uint32_t q = (insn >> 30) & 1u, op = (insn >> 29) & 1u;
 		uint32_t imm8 = (((insn >> 16) & 7u) << 5) | ((insn >> 5) & 0x1fu);
 		uint32_t cmode = (insn >> 12) & 0xfu, bytes = q ? 16u : 8u;
-		a64_zero(vm->v[rd], 16u);
 		if (op == 1u && cmode == 0xeu) {
+			a64_zero(vm->v[rd], 16u);
 			uint64_t m64 = 0ull;
 			for (uint32_t i = 0u; i < 8u; i++) if ((imm8 >> i) & 1u) m64 |= 0xffull << (i * 8u);
 			for (uint32_t i = 0u; i < bytes; i += 8u) a64_st64(vm->v[rd] + i, m64);
 		} else if (op == 0u && cmode == 0xeu) {
+			a64_zero(vm->v[rd], 16u);
 			for (uint32_t i = 0u; i < bytes; i++) vm->v[rd][i] = (uint8_t)imm8;
-		} else if (op == 0u && (cmode & 0x9u) == 0x0u) {
+		} else if ((cmode & 0x9u) == 0x0u) { /* MOVI / MVNI 32-bit shifted */
 			uint32_t v32 = imm8 << (((cmode >> 1) & 3u) * 8u);
+			if (op) v32 = ~v32;
+			a64_zero(vm->v[rd], 16u);
 			for (uint32_t i = 0u; i < bytes; i += 4u) a64_st32(vm->v[rd] + i, v32);
-		} else if (op == 0u && (cmode & 0xdu) == 0x8u) {
+		} else if ((cmode & 0x9u) == 0x1u) { /* ORR / BIC 32-bit shifted */
+			uint32_t v32 = imm8 << (((cmode >> 1) & 3u) * 8u);
+			for (uint32_t i = 0u; i < bytes; i += 4u) {
+				uint32_t cur = a64_ld32(vm->v[rd] + i);
+				a64_st32(vm->v[rd] + i, op ? (cur & ~v32) : (cur | v32));
+			}
+			if (!q) a64_zero(vm->v[rd] + 8u, 8u);
+		} else if ((cmode & 0xdu) == 0x8u) { /* MOVI / MVNI 16-bit shifted */
 			uint16_t v16 = (uint16_t)(imm8 << (((cmode >> 1) & 1u) * 8u));
+			if (op) v16 = (uint16_t)~v16;
+			a64_zero(vm->v[rd], 16u);
 			for (uint32_t i = 0u; i < bytes; i += 2u) a64_st16(vm->v[rd] + i, v16);
+		} else if ((cmode & 0xdu) == 0x9u) { /* ORR / BIC 16-bit shifted */
+			uint16_t v16 = (uint16_t)(imm8 << (((cmode >> 1) & 1u) * 8u));
+			for (uint32_t i = 0u; i < bytes; i += 2u) {
+				uint16_t cur = a64_ld16(vm->v[rd] + i);
+				a64_st16(vm->v[rd] + i, (uint16_t)(op ? (cur & (uint16_t)~v16) : (cur | v16)));
+			}
+			if (!q) a64_zero(vm->v[rd] + 8u, 8u);
+		} else if ((cmode & 0xeu) == 0xcu) { /* MOVI / MVNI 32-bit MSL ones */
+			uint32_t sh = (cmode & 1u) ? 16u : 8u;
+			uint32_t v32 = (imm8 << sh) | ((1u << sh) - 1u);
+			if (op) v32 = ~v32;
+			a64_zero(vm->v[rd], 16u);
+			for (uint32_t i = 0u; i < bytes; i += 4u) a64_st32(vm->v[rd] + i, v32);
 		} else return a64_fault(vm, -65, vm->pc, insn);
 		vm->pc = next_pc; return 0;
 	}
@@ -1417,6 +1501,56 @@ static inline int a64_step(struct arm64_vm *vm) {
 					a64_copy(hp + (i * 2u) * esz, vm->v[rt] + i * esz, esz);
 					a64_copy(hp + (i * 2u + 1u) * esz, vm->v[(rt + 1u) & 31u] + i * esz, esz);
 				}
+			}
+			if (post) {
+				uint64_t inc = (rm == 31u) ? (uint64_t)total : a64_get_x(vm, rm);
+				a64_set_xsp(vm, rn, base + inc, 1);
+			}
+			vm->pc = next_pc; return 0;
+		}
+		/* AdvSIMD LD3 / ST3 interleaved 3-register structures (opcode=0x4) */
+		if (is_vec && ((insn & 0xbf9ff000u) == 0x0c004000u || (insn & 0xbf80f000u) == 0x0c804000u ||
+		               (insn & 0xbf9ff000u) == 0x0c404000u || (insn & 0xbf80f000u) == 0x0cc04000u)) {
+			uint32_t q = (insn >> 30) & 1u, l = (insn >> 22) & 1u, post = (insn >> 23) & 1u;
+			uint32_t size = (insn >> 10) & 3u, esz = 1u << size, bytes = q ? 16u : 8u;
+			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u, rm = (insn >> 16) & 31u;
+			uint32_t total = bytes * 3u, n_elem = bytes / esz;
+			uint64_t base = a64_get_xsp(vm, rn);
+			uint8_t *hp = a64_g2h(vm, base, total, !l);
+			if (!hp) return a64_fault(vm, -34, base, insn);
+			if (l) {
+				uint8_t t[3][16]; a64_zero(t, sizeof(t));
+				for (uint32_t i = 0u; i < n_elem; i++)
+					for (uint32_t k = 0u; k < 3u; k++) a64_copy(t[k] + i * esz, hp + (i * 3u + k) * esz, esz);
+				for (uint32_t k = 0u; k < 3u; k++) a64_copy(vm->v[(rt + k) & 31u], t[k], 16u);
+			} else {
+				for (uint32_t i = 0u; i < n_elem; i++)
+					for (uint32_t k = 0u; k < 3u; k++) a64_copy(hp + (i * 3u + k) * esz, vm->v[(rt + k) & 31u] + i * esz, esz);
+			}
+			if (post) {
+				uint64_t inc = (rm == 31u) ? (uint64_t)total : a64_get_x(vm, rm);
+				a64_set_xsp(vm, rn, base + inc, 1);
+			}
+			vm->pc = next_pc; return 0;
+		}
+		/* AdvSIMD LD4 / ST4 interleaved 4-register structures (opcode=0x0) */
+		if (is_vec && ((insn & 0xbf9ff000u) == 0x0c000000u || (insn & 0xbf80f000u) == 0x0c800000u ||
+		               (insn & 0xbf9ff000u) == 0x0c400000u || (insn & 0xbf80f000u) == 0x0cc00000u)) {
+			uint32_t q = (insn >> 30) & 1u, l = (insn >> 22) & 1u, post = (insn >> 23) & 1u;
+			uint32_t size = (insn >> 10) & 3u, esz = 1u << size, bytes = q ? 16u : 8u;
+			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u, rm = (insn >> 16) & 31u;
+			uint32_t total = bytes * 4u, n_elem = bytes / esz;
+			uint64_t base = a64_get_xsp(vm, rn);
+			uint8_t *hp = a64_g2h(vm, base, total, !l);
+			if (!hp) return a64_fault(vm, -34, base, insn);
+			if (l) {
+				uint8_t t[4][16]; a64_zero(t, sizeof(t));
+				for (uint32_t i = 0u; i < n_elem; i++)
+					for (uint32_t k = 0u; k < 4u; k++) a64_copy(t[k] + i * esz, hp + (i * 4u + k) * esz, esz);
+				for (uint32_t k = 0u; k < 4u; k++) a64_copy(vm->v[(rt + k) & 31u], t[k], 16u);
+			} else {
+				for (uint32_t i = 0u; i < n_elem; i++)
+					for (uint32_t k = 0u; k < 4u; k++) a64_copy(hp + (i * 4u + k) * esz, vm->v[(rt + k) & 31u] + i * esz, esz);
 			}
 			if (post) {
 				uint64_t inc = (rm == 31u) ? (uint64_t)total : a64_get_x(vm, rm);
