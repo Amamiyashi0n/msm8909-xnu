@@ -31,6 +31,9 @@ extern void  ios18_register_objc_retain_release(void *(*ret_fn)(void *), void (*
 extern void  os_unfair_lock_lock(os_unfair_lock *lk);
 extern void  os_unfair_lock_unlock(os_unfair_lock *lk);
 extern void *_Block_copy(const void *b);
+extern int   ios18_pthread_key_create(uint32_t *out_key, void (*dtor)(void *));
+extern int   ios18_pthread_setspecific(uint32_t key, const void *val);
+extern void *ios18_pthread_getspecific(uint32_t key);
 
 struct objc_class;
 typedef struct objc_class *Class;
@@ -71,9 +74,10 @@ void *_objc_empty_cache[2] = { (void *)0, (void *)0 };
 #define MAX_OBJC_CLASSES 96u
 #define MAX_OBJC_DYNMETH 128u
 #define MAX_OBJC_SELS    192u
-#define MAX_RC_ENTRIES   256u
+#define MAX_RC_ENTRIES   512u
 #define MAX_WEAK_ENTRIES 128u
-#define MAX_POOL_ITEMS   256u
+#define MAX_POOL_ITEMS   128u
+#define MAX_ASSOC_ENTS   128u
 #define OBJC_CACHE_SIZE  128u
 
 static os_unfair_lock g_objc_lock = { 0u };
@@ -93,8 +97,25 @@ static struct rc_ent g_rc[MAX_RC_ENTRIES];
 struct weak_ent { id *loc; id target; };
 static struct weak_ent g_weak[MAX_WEAK_ENTRIES];
 struct pool_state { id items[MAX_POOL_ITEMS]; uint32_t top; };
-static struct pool_state g_pool;
+static uint32_t g_pool_key = 0u;
+static struct pool_state g_main_pool;
+struct assoc_ent { id obj; const void *key; id val; uint32_t policy; };
+static struct assoc_ent g_assoc[MAX_ASSOC_ENTS];
+static Class g_inited_cls[MAX_OBJC_CLASSES];
+static uint32_t g_ninited_cls = 0u;
 static os_unfair_lock g_sync_lock = { 0u };
+
+static struct pool_state *cur_pool(void) {
+	if (g_pool_key == 0u) return &g_main_pool;
+	struct pool_state *ps = (struct pool_state *)ios18_pthread_getspecific(g_pool_key);
+	if (!ps) {
+		ps = (struct pool_state *)ios18_malloc(sizeof(*ps));
+		if (!ps) return &g_main_pool;
+		ios18_memset(ps, 0, sizeof(*ps));
+		(void)ios18_pthread_setspecific(g_pool_key, ps);
+	}
+	return ps;
+}
 
 static const void *g_loaded_imgs[32];
 static uint32_t g_nloaded_imgs = 0u;
@@ -252,6 +273,14 @@ static void objc_scan_image_header(const void *mh_ptr) {
 						if (!cat || !cat->cls) continue;
 						add_method_list_locked(cat->cls, cat->instance_methods);
 						add_method_list_locked(cat->cls->isa, cat->class_methods);
+						if (cat->class_methods) {
+							IMP climp = lookup_method_exact_locked(cat->cls->isa, "load");
+							if (climp && n_loads < 32u) {
+								int dup = 0;
+								for (uint32_t k = 0u; k < n_loads; k++) if (pending_imps[k] == climp) { dup = 1; break; }
+								if (!dup) { pending_loads[n_loads] = cat->cls; pending_imps[n_loads] = climp; n_loads++; }
+							}
+						}
 					}
 				}
 			}
@@ -319,21 +348,26 @@ void objc_release(id obj) {
 		for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
 			if (g_rc[i].obj == obj) { g_rc[i].obj = (id)0; g_rc[i].count = 0; g_rc[i].deallocating = 0u; break; }
 		}
+		for (uint32_t a = 0u; a < MAX_ASSOC_ENTS; a++) {
+			if (g_assoc[a].obj == obj) { g_assoc[a].obj = (id)0; g_assoc[a].key = (const void *)0; g_assoc[a].val = (id)0; g_assoc[a].policy = 0u; }
+		}
 		os_unfair_lock_unlock(&g_objc_lock);
 	}
 }
-void *objc_autoreleasePoolPush(void) { return (void *)(size_t)g_pool.top; }
+void *objc_autoreleasePoolPush(void) { return (void *)(size_t)cur_pool()->top; }
 void objc_autoreleasePoolPop(void *token) {
+	struct pool_state *ps = cur_pool();
 	uint32_t mark = (uint32_t)(size_t)token;
-	while (g_pool.top > mark) {
-		id o = g_pool.items[--g_pool.top];
-		g_pool.items[g_pool.top] = (id)0;
+	while (ps->top > mark) {
+		id o = ps->items[--ps->top];
+		ps->items[ps->top] = (id)0;
 		objc_release(o);
 	}
 }
 id objc_autorelease(id obj) {
 	if (!obj) return (id)0;
-	if (g_pool.top < MAX_POOL_ITEMS) g_pool.items[g_pool.top++] = obj;
+	struct pool_state *ps = cur_pool();
+	if (ps->top < MAX_POOL_ITEMS) ps->items[ps->top++] = obj;
 	return obj;
 }
 id objc_retainAutorelease(id obj) { return objc_autorelease(objc_retain(obj)); }
@@ -365,11 +399,22 @@ id objc_storeWeak(id *loc, id obj) {
 id objc_initWeak(id *loc, id obj) { *loc = (id)0; return objc_storeWeak(loc, obj); }
 id objc_loadWeakRetained(id *loc) {
 	if (!loc) return (id)0;
+	os_unfair_lock_lock(&g_objc_lock);
 	id o = *loc;
-	return o ? objc_retain(o) : (id)0;
+	if (o) {
+		for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
+			if (g_rc[i].obj == o) { if (g_rc[i].deallocating) o = (id)0; else g_rc[i].count++; break; }
+		}
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return o;
 }
 void objc_destroyWeak(id *loc) { (void)objc_storeWeak(loc, (id)0); }
-void objc_copyWeak(id *dst, id *src) { (void)objc_initWeak(dst, objc_loadWeakRetained(src)); objc_release(*dst); }
+void objc_copyWeak(id *dst, id *src) {
+	id o = objc_loadWeakRetained(src);
+	(void)objc_initWeak(dst, o);
+	objc_release(o);
+}
 void objc_moveWeak(id *dst, id *src) { (void)objc_initWeak(dst, *src); objc_destroyWeak(src); }
 int objc_sync_enter(id obj) { (void)obj; os_unfair_lock_lock(&g_sync_lock); return 0; }
 int objc_sync_exit(id obj) { (void)obj; os_unfair_lock_unlock(&g_sync_lock); return 0; }
@@ -395,6 +440,7 @@ static void *blk_ret_wrap(void *o) { return (void *)objc_retain((id)o); }
 static void  blk_rel_wrap(void *o) { objc_release((id)o); }
 
 __attribute__((constructor)) static void libobjc64_init(void) {
+	(void)ios18_pthread_key_create(&g_pool_key, (void (*)(void *))0);
 	ios18_register_objc_retain_release(blk_ret_wrap, blk_rel_wrap);
 	ios18_objc_register_image_notifier(objc_scan_image_header);
 	objc_scan_all_images();
@@ -419,9 +465,67 @@ Class objc_getClass(const char *name) {
 	return (Class)0;
 }
 Class object_getClass(id obj) { return obj ? obj->isa : (Class)0; }
+Class object_setClass(id obj, Class cls) { if (!obj) return (Class)0; Class old = obj->isa; obj->isa = cls; return old; }
+Class objc_getMetaClass(const char *name) { Class c = objc_getClass(name); return c ? c->isa : (Class)0; }
 const char *class_getName(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return (ro && ro->name) ? ro->name : ""; }
 Class class_getSuperclass(Class cls) { return cls ? cls->superclass : (Class)0; }
 size_t class_getInstanceSize(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return ro ? (size_t)ro->instance_size : 0ul; }
+void objc_enumerationMutation(id obj) { (void)obj; }
+
+void objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy) {
+	if (!obj || !key) return;
+	id stored = (policy == 1u || policy == 769u) ? objc_retain(val) : val;
+	id old = (id)0; uint32_t old_pol = 0u;
+	os_unfair_lock_lock(&g_objc_lock);
+	int slot = -1;
+	for (uint32_t i = 0u; i < MAX_ASSOC_ENTS; i++) {
+		if (g_assoc[i].obj == obj && g_assoc[i].key == key) { old = g_assoc[i].val; old_pol = g_assoc[i].policy; slot = (int)i; break; }
+		if (!g_assoc[i].obj && slot < 0) slot = (int)i;
+	}
+	if (slot >= 0) {
+		if (val) { g_assoc[slot].obj = obj; g_assoc[slot].key = key; g_assoc[slot].val = stored; g_assoc[slot].policy = policy; }
+		else { g_assoc[slot].obj = (id)0; g_assoc[slot].key = (const void *)0; g_assoc[slot].val = (id)0; g_assoc[slot].policy = 0u; }
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	if (old && (old_pol == 1u || old_pol == 769u)) objc_release(old);
+}
+id objc_getAssociatedObject(id obj, const void *key) {
+	if (!obj || !key) return (id)0;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < MAX_ASSOC_ENTS; i++) {
+		if (g_assoc[i].obj == obj && g_assoc[i].key == key) { id v = g_assoc[i].val; os_unfair_lock_unlock(&g_objc_lock); return v; }
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return (id)0;
+}
+void method_exchangeImplementations(Class cls, SEL s1, SEL s2) {
+	if (!cls || !s1 || !s2) return;
+	os_unfair_lock_lock(&g_objc_lock);
+	IMP i1 = lookup_method_exact_locked(cls, s1);
+	IMP i2 = lookup_method_exact_locked(cls, s2);
+	if (i1 && i2 && g_ndynmeth + 2u <= MAX_OBJC_DYNMETH) {
+		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(s1); g_dynmeth[g_ndynmeth].imp = i2; g_ndynmeth++;
+		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(s2); g_dynmeth[g_ndynmeth].imp = i1; g_ndynmeth++;
+		cache_flush_locked();
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+}
+static void maybe_call_initialize(Class cls) {
+	if (!cls) return;
+	struct objc_class_ro *ro = cls_ro(cls);
+	if (!ro || (ro->flags & 1u)) return; /* skip metaclass recursion */
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < g_ninited_cls; i++) if (g_inited_cls[i] == cls) { os_unfair_lock_unlock(&g_objc_lock); return; }
+	if (g_ninited_cls >= MAX_OBJC_CLASSES) { os_unfair_lock_unlock(&g_objc_lock); return; }
+	g_inited_cls[g_ninited_cls++] = cls;
+	IMP iimp = lookup_method_exact_locked(cls->isa, "initialize");
+	os_unfair_lock_unlock(&g_objc_lock);
+	if (iimp) {
+		SEL isel = sel_registerName("initialize");
+		void (*ifn)(Class, SEL) = (void (*)(Class, SEL))iimp;
+		ifn(cls, isel);
+	}
+}
 
 static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
 	if (!start_cls || !sel_name) return (IMP)0;
@@ -441,11 +545,26 @@ static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
 	return (IMP)0;
 }
 
-IMP objc_lookup_imp(id self, SEL sel) { return (self && sel) ? lookup_imp_on_class(self->isa, sel) : (IMP)0; }
+IMP objc_lookup_imp(id self, SEL sel) {
+	if (!self || !sel) return (IMP)0;
+	if (ios18_strcmp(sel, "alloc") == 0) maybe_call_initialize((Class)self);
+	return lookup_imp_on_class(self->isa, sel);
+}
 IMP objc_lookup_super_imp(struct objc_super *sup, SEL sel) {
 	return (sup && sup->super_class && sup->super_class->superclass && sel) ? lookup_imp_on_class(sup->super_class->superclass, sel) : (IMP)0;
 }
 int class_respondsToSelector(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel) != (IMP)0; }
+IMP class_replaceMethod(Class cls, SEL sel, IMP imp, const char *types) {
+	(void)types; if (!cls || !sel || !imp) return (IMP)0;
+	os_unfair_lock_lock(&g_objc_lock);
+	IMP old = lookup_method_exact_locked(cls, sel);
+	if (g_ndynmeth < MAX_OBJC_DYNMETH) {
+		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(sel);
+		g_dynmeth[g_ndynmeth].imp = imp; g_ndynmeth++; cache_flush_locked();
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return old;
+}
 int class_addMethod(Class cls, SEL sel, IMP imp, const char *types) {
 	(void)types; if (!cls || !sel || !imp) return 0;
 	os_unfair_lock_lock(&g_objc_lock);
@@ -479,6 +598,7 @@ void objc_registerClassPair(Class cls) {
 
 id objc_alloc(Class cls) { return cls ? objc_msgSend((id)cls, sel_registerName("alloc")) : (id)0; }
 id objc_alloc_init(Class cls) { id o = objc_alloc(cls); return o ? objc_msgSend(o, sel_registerName("init")) : (id)0; }
+id objc_opt_new(Class cls) { return objc_alloc_init(cls); }
 Class objc_opt_class(id obj) { return obj ? obj->isa : (Class)0; }
 int objc_opt_isKindOfClass(id obj, Class cls) {
 	if (!obj || !cls) return 0;

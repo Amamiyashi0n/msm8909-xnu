@@ -60,8 +60,10 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_THREAD_JOIN      0x180008u
 #define A64_HC_YIELD            0x180009u
 #define A64_HC_TLV_TEMPLATE     0x18000au
+#define A64_HC_THREAD_DETACH    0x18000bu
 
-#define A64_MAX_THREADS         4u
+#define A64_MAX_THREADS         8u
+#define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
 #define A64_DLADDR_BUF_SZ       4096u
 
@@ -81,6 +83,7 @@ static int g_con_fd = -1;
 struct a64_thr_slot {
 	struct arm64_vm vm;
 	volatile uint32_t active;
+	volatile uint32_t detached;
 	volatile uint32_t done;
 	uint64_t retval;
 	uint32_t seg_idx;
@@ -92,6 +95,7 @@ static volatile uint32_t g_thr_lock = 0u;
 static volatile uint32_t g_thr_reg_done = 0u;
 static volatile uint32_t g_spawn_slot = 0u;
 static volatile uint32_t g_spawn_ack = 0u;
+static uint32_t g_next_thr_slot = 0u;
 
 static inline void host_swtch_pri(void) {
 	register int32_t r0 __asm__("r0") = 0;
@@ -296,6 +300,7 @@ void host_syscall64(struct arm64_vm *vm) {
 
 	switch (num) {
 	case A64_HC_DLOPEN: {
+		if (vm->x[0] == 0ull) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = A64_RTLD_DEFAULT; return; }
 		const char *path = (const char *)a64_g2h(vm, vm->x[0], 1u, 0);
 		if (!path) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
 		uint64_t h = a64_dlopen_runtime(vm, path, &g_main_img, g_dylib_imgs, g_img_arena, sizeof(g_img_arena), &g_arena_used, g_dylib_bufs, 65536u);
@@ -350,7 +355,7 @@ void host_syscall64(struct arm64_vm *vm) {
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = (ok == 0) ? 1ull : 0ull; return;
 	}
 	case A64_HC_THREAD_CREATE: {
-		uint64_t entry_pc = vm->x[0], arg = vm->x[1], tcb = vm->x[2];
+		uint64_t entry_pc = vm->x[0], arg = vm->x[1], tcb = vm->x[2], flags = vm->x[3];
 		a64_spin_lock(&g_thr_lock);
 		if (!g_thr_reg_done) {
 			int re = 0;
@@ -358,8 +363,13 @@ void host_syscall64(struct arm64_vm *vm) {
 			g_thr_reg_done = 1u;
 		}
 		int slot = -1;
-		for (uint32_t i = 0u; i < A64_MAX_THREADS; i++) {
-			if (!g_threads[i].active) { slot = (int)i; break; }
+		for (uint32_t k = 0u; k < A64_MAX_THREADS; k++) {
+			uint32_t i = (g_next_thr_slot + k) % A64_MAX_THREADS;
+			if (!g_threads[i].active || (g_threads[i].detached && g_threads[i].done)) {
+				slot = (int)i;
+				g_next_thr_slot = (i + 1u) % A64_MAX_THREADS;
+				break;
+			}
 		}
 		if (slot < 0) { a64_spin_unlock(&g_thr_lock); a64_ret_bsd(vm, -1, 35 /* EAGAIN */); return; }
 		struct a64_thr_slot *ts = &g_threads[slot];
@@ -384,7 +394,7 @@ void host_syscall64(struct arm64_vm *vm) {
 		ts->vm.x[30] = A64_RET_SENTINEL;
 		ts->vm.sp = (sbase + A64_STACK_SIZE - 256ull) & ~15ull;
 		ts->vm.tpidr_el0 = tcb;
-		ts->retval = 0ull; ts->done = 0u; ts->active = 1u;
+		ts->retval = 0ull; ts->done = 0u; ts->detached = (flags & 1ull) ? 1u : 0u; ts->active = 1u;
 		g_spawn_slot = (uint32_t)slot; g_spawn_ack = 0u;
 		a64_dmb();
 		int se = 0;
@@ -394,6 +404,14 @@ void host_syscall64(struct arm64_vm *vm) {
 		}
 		a64_spin_unlock(&g_thr_lock);
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = (uint64_t)(slot + 2u); return;
+	}
+	case A64_HC_THREAD_DETACH: {
+		uint32_t tid = (uint32_t)vm->x[0];
+		if (tid < 2u || tid >= 2u + A64_MAX_THREADS) { a64_ret_bsd(vm, -1, 3); return; }
+		a64_spin_lock(&g_thr_lock);
+		g_threads[tid - 2u].detached = 1u;
+		a64_spin_unlock(&g_thr_lock);
+		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
 	}
 	case A64_HC_THREAD_JOIN: {
 		uint32_t tid = (uint32_t)vm->x[0];

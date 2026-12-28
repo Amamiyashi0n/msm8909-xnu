@@ -4,6 +4,7 @@
  * NSNumber, NSArray, NSMutableArray, NSMutableDictionary, NSData, NSNotificationCenter,
  * NSJSONSerialization (real parser), and kqueue/kevent64-backed NSRunLoop (EVFILT_USER & TIMER).
  */
+#include <stdarg.h>
 typedef unsigned int uint32_t;
 typedef int int32_t;
 typedef short int16_t;
@@ -30,6 +31,8 @@ extern size_t ios18_strlen(const char *s);
 extern int   ios18_strcmp(const char *a, const char *b);
 extern int   ios18_strncmp(const char *a, const char *b, size_t n);
 extern char *ios18_strstr(const char *h, const char *n);
+extern int   ios18_vsnprintf(char *out, size_t cap, const char *fmt, va_list ap);
+extern int   ios18_snprintf(char *out, size_t cap, const char *fmt, ...);
 extern uint32_t ios18_fnv1a(const uint8_t *buf, uint32_t len);
 extern int   sys_kqueue(void);
 extern int   sys_kevent64(int kq, const void *cl, int nch, void *el, int nev, uint32_t flags, const void *ts);
@@ -37,13 +40,29 @@ extern int   sys_kevent64(int kq, const void *cl, int nch, void *el, int nev, ui
 extern Class  objc_getClass(const char *name);
 extern Class  object_getClass(id obj);
 extern Class  class_getSuperclass(Class cls);
+extern const char *class_getName(Class cls);
 extern size_t class_getInstanceSize(Class cls);
 extern int    class_respondsToSelector(Class cls, SEL sel);
+extern SEL    sel_registerName(const char *name);
+extern int    objc_sync_enter(id obj);
+extern int    objc_sync_exit(id obj);
 extern void   objc_track_alloc(id obj);
 extern id     objc_retain(id obj);
 extern void   objc_release(id obj);
 extern id     objc_autorelease(id obj);
 extern id     objc_msgSend(id self, SEL sel, ...);
+
+Class NSClassFromString(id name) {
+	if (!name) return (Class)0;
+	const char *s = (const char *)objc_msgSend(name, sel_registerName("UTF8String"));
+	return s ? objc_getClass(s) : (Class)0;
+}
+SEL NSSelectorFromString(id name) {
+	if (!name) return (SEL)0;
+	const char *s = (const char *)objc_msgSend(name, sel_registerName("UTF8String"));
+	return s ? sel_registerName(s) : (SEL)0;
+}
+id NSStringFromClass(Class cls);
 
 uint64_t __CFConstantStringClassReference[8] = { 0 };
 
@@ -98,6 +117,7 @@ __attribute__((objc_root_class))
 	uint64_t _len;
 }
 + (NSString *)stringWithUTF8String:(const char *)cstr;
++ (NSString *)stringWithFormat:(NSString *)fmt, ...;
 - (const char *)UTF8String;
 - (NSUInteger)length;
 - (BOOL)isEqualToString:(NSString *)other;
@@ -119,6 +139,14 @@ __attribute__((objc_root_class))
 	s->_flags = 0x7c8ull; s->_utf8 = cp; s->_len = (uint64_t)l;
 	return s;
 }
++ (NSString *)stringWithFormat:(NSString *)fmt, ... {
+	if (!fmt) return (NSString *)0;
+	char buf[256]; va_list ap; va_start(ap, fmt);
+	(void)ios18_vsnprintf(buf, sizeof(buf), [fmt UTF8String], ap);
+	va_end(ap);
+	return [NSString stringWithUTF8String:buf];
+}
+id NSStringFromClass(Class cls) { return [NSString stringWithUTF8String:class_getName(cls)]; }
 - (const char *)UTF8String { return _utf8 ? _utf8 : ""; }
 - (NSUInteger)length { return (NSUInteger)_len; }
 - (BOOL)isEqualToString:(NSString *)other {
@@ -149,6 +177,7 @@ __attribute__((objc_root_class))
 	return neg ? -v : v;
 }
 - (uint32_t)fnv1a { return ios18_fnv1a((const uint8_t *)[self UTF8String], (uint32_t)_len); }
+- (void)dealloc { if (_utf8 && _flags == 0x7c8ull) ios18_free((void *)_utf8); [super dealloc]; }
 @end
 
 @interface NSNumber : NSObject {
@@ -189,6 +218,7 @@ __attribute__((objc_root_class))
 - (void)addObject:(id)obj;
 - (id)objectAtIndex:(NSUInteger)idx;
 - (NSUInteger)count;
+- (NSUInteger)countByEnumeratingWithState:(uint64_t *)state objects:(id *)stackbuf count:(NSUInteger)len;
 @end
 
 @implementation NSArray
@@ -196,6 +226,14 @@ __attribute__((objc_root_class))
 - (void)addObject:(id)obj { if (obj && _count < 24u) _items[_count++] = objc_retain(obj); }
 - (id)objectAtIndex:(NSUInteger)idx { return (idx < _count) ? _items[idx] : (id)0; }
 - (NSUInteger)count { return (NSUInteger)_count; }
+- (NSUInteger)countByEnumeratingWithState:(uint64_t *)state objects:(id *)stackbuf count:(NSUInteger)len {
+	(void)stackbuf; (void)len;
+	if (state[0] != 0ull) return 0ul;
+	state[0] = (uint64_t)_count;
+	state[1] = (uint64_t)(size_t)_items;
+	state[2] = (uint64_t)(size_t)&_count;
+	return (NSUInteger)_count;
+}
 - (void)dealloc {
 	for (uint32_t i = 0u; i < _count; i++) objc_release(_items[i]);
 	[super dealloc];
@@ -221,6 +259,7 @@ __attribute__((objc_root_class))
 + (NSMutableDictionary *)dictionary;
 - (void)setObject:(id)val forKey:(NSString *)key;
 - (id)objectForKey:(NSString *)key;
+- (NSArray *)allKeys;
 - (NSUInteger)count;
 @end
 
@@ -243,6 +282,11 @@ __attribute__((objc_root_class))
 	if (!key) return (id)0;
 	for (uint32_t i = 0u; i < _count; i++) if ([_keys[i] isEqualToString:key]) return _vals[i];
 	return (id)0;
+}
+- (NSArray *)allKeys {
+	NSArray *a = [NSArray array];
+	for (uint32_t i = 0u; i < _count; i++) [a addObject:_keys[i]];
+	return a;
 }
 - (NSUInteger)count { return (NSUInteger)_count; }
 - (void)dealloc {
@@ -283,7 +327,13 @@ static NSString *json_str(const char **p) {
 	if (**p != '"') return (NSString *)0;
 	(*p)++;
 	char buf[128]; size_t n = 0;
-	while (**p && **p != '"' && n + 1 < sizeof(buf)) { buf[n++] = *(*p)++; }
+	while (**p && **p != '"' && n + 1 < sizeof(buf)) {
+		if (**p == '\\' && (*p)[1]) {
+			(*p)++;
+			char esc = *(*p)++;
+			buf[n++] = (esc == 'n') ? '\n' : (esc == 't') ? '\t' : (esc == 'r') ? '\r' : esc;
+		} else buf[n++] = *(*p)++;
+	}
 	if (**p != '"') return (NSString *)0;
 	(*p)++; buf[n] = '\0';
 	return [NSString stringWithUTF8String:buf];
@@ -299,8 +349,8 @@ static id json_val(const char **p, int depth) {
 		for (;;) {
 			json_ws(p); NSString *k = json_str(p); if (!k) return (id)0;
 			json_ws(p); if (**p != ':') return (id)0; (*p)++;
-			id v = json_val(p, depth + 1); if (!v) return (id)0;
-			[d setObject:v forKey:k];
+			id v = json_val(p, depth + 1);
+			if (v) [d setObject:v forKey:k];
 			json_ws(p);
 			if (**p == ',') { (*p)++; continue; }
 			if (**p == '}') { (*p)++; return d; }
@@ -312,8 +362,8 @@ static id json_val(const char **p, int depth) {
 		json_ws(p);
 		if (**p == ']') { (*p)++; return a; }
 		for (;;) {
-			id v = json_val(p, depth + 1); if (!v) return (id)0;
-			[a addObject:v]; json_ws(p);
+			id v = json_val(p, depth + 1);
+			if (v) [a addObject:v]; json_ws(p);
 			if (**p == ',') { (*p)++; continue; }
 			if (**p == ']') { (*p)++; return a; }
 			return (id)0;
@@ -321,6 +371,7 @@ static id json_val(const char **p, int depth) {
 	}
 	if (ios18_strncmp(*p, "true", 4) == 0) { *p += 4; return [NSNumber numberWithBool:YES]; }
 	if (ios18_strncmp(*p, "false", 5) == 0) { *p += 5; return [NSNumber numberWithBool:NO]; }
+	if (ios18_strncmp(*p, "null", 4) == 0) { *p += 4; return (id)0; }
 	if ((**p >= '0' && **p <= '9') || **p == '-') {
 		int neg = 0, v = 0; if (**p == '-') { neg = 1; (*p)++; }
 		while (**p >= '0' && **p <= '9') { v = v * 10 + (*(*p)++ - '0'); }
@@ -329,14 +380,60 @@ static id json_val(const char **p, int depth) {
 	return (id)0;
 }
 
+static void jout_ch(char *b, size_t cap, size_t *pos, char c) { if (*pos + 1 < cap) b[*pos] = c; (*pos)++; }
+static void jout_str(char *b, size_t cap, size_t *pos, const char *s) {
+	jout_ch(b, cap, pos, '"');
+	for (; s && *s; s++) {
+		if (*s == '"' || *s == '\\') { jout_ch(b, cap, pos, '\\'); jout_ch(b, cap, pos, *s); }
+		else if (*s == '\n') { jout_ch(b, cap, pos, '\\'); jout_ch(b, cap, pos, 'n'); }
+		else if (*s == '\t') { jout_ch(b, cap, pos, '\\'); jout_ch(b, cap, pos, 't'); }
+		else jout_ch(b, cap, pos, *s);
+	}
+	jout_ch(b, cap, pos, '"');
+}
+static void jout_raw(char *b, size_t cap, size_t *pos, const char *s) { while (*s) jout_ch(b, cap, pos, *s++); }
+static void json_ser(id obj, char *b, size_t cap, size_t *pos, int depth) {
+	if (!obj || depth > 8) { jout_raw(b, cap, pos, "null"); return; }
+	if ([obj isKindOfClass:objc_getClass("NSString")]) { jout_str(b, cap, pos, [(NSString *)obj UTF8String]); return; }
+	if ([obj isKindOfClass:objc_getClass("NSNumber")]) {
+		char num[24]; ios18_snprintf(num, sizeof(num), "%d", [(NSNumber *)obj intValue]);
+		jout_raw(b, cap, pos, num); return;
+	}
+	if ([obj isKindOfClass:objc_getClass("NSArray")]) {
+		NSArray *a = (NSArray *)obj; NSUInteger n = [a count];
+		jout_ch(b, cap, pos, '[');
+		for (NSUInteger i = 0; i < n; i++) { if (i) jout_ch(b, cap, pos, ','); json_ser([a objectAtIndex:i], b, cap, pos, depth + 1); }
+		jout_ch(b, cap, pos, ']'); return;
+	}
+	if ([obj isKindOfClass:objc_getClass("NSMutableDictionary")]) {
+		NSMutableDictionary *d = (NSMutableDictionary *)obj; NSArray *ks = [d allKeys]; NSUInteger n = [ks count];
+		jout_ch(b, cap, pos, '{');
+		for (NSUInteger i = 0; i < n; i++) {
+			if (i) jout_ch(b, cap, pos, ',');
+			NSString *k = (NSString *)[ks objectAtIndex:i];
+			jout_str(b, cap, pos, [k UTF8String]); jout_ch(b, cap, pos, ':');
+			json_ser([d objectForKey:k], b, cap, pos, depth + 1);
+		}
+		jout_ch(b, cap, pos, '}'); return;
+	}
+	jout_raw(b, cap, pos, "null");
+}
+
 @interface NSJSONSerialization : NSObject
 + (id)JSONObjectWithString:(NSString *)json;
++ (NSString *)stringWithJSONObject:(id)obj;
 @end
 @implementation NSJSONSerialization
 + (id)JSONObjectWithString:(NSString *)json {
 	if (!json) return (id)0;
 	const char *p = [json UTF8String];
 	return json_val(&p, 0);
+}
++ (NSString *)stringWithJSONObject:(id)obj {
+	char buf[512]; size_t pos = 0;
+	json_ser(obj, buf, sizeof(buf), &pos, 0);
+	buf[(pos < sizeof(buf)) ? pos : (sizeof(buf) - 1)] = '\0';
+	return [NSString stringWithUTF8String:buf];
 }
 @end
 
@@ -358,19 +455,21 @@ static NSNotificationCenter *g_nc = (NSNotificationCenter *)0;
 	return g_nc;
 }
 - (void)addObserver:(id)obs selector:(SEL)sel name:(NSString *)name {
+	objc_sync_enter(self);
 	if (_count < 8u && obs && sel && name) {
 		_targets[_count] = obs; _sels[_count] = sel; _names[_count] = (NSString *)objc_retain(name); _count++;
 	}
+	objc_sync_exit(self);
 }
 - (int)postNotificationName:(NSString *)name object:(id)obj {
-	int fired = 0;
-	for (uint32_t i = 0u; i < _count; i++) {
-		if ([_names[i] isEqualToString:name]) {
-			(void)objc_msgSend(_targets[i], _sels[i], obj);
-			fired++;
-		}
+	id ts[8]; SEL ss[8]; uint32_t n = 0u;
+	objc_sync_enter(self);
+	for (uint32_t i = 0u; i < _count && n < 8u; i++) {
+		if ([_names[i] isEqualToString:name]) { ts[n] = _targets[i]; ss[n] = _sels[i]; n++; }
 	}
-	return fired;
+	objc_sync_exit(self);
+	for (uint32_t i = 0u; i < n; i++) (void)objc_msgSend(ts[i], ss[i], obj);
+	return (int)n;
 }
 @end
 

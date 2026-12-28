@@ -33,6 +33,7 @@ typedef long ssize_t;
 #define A64_HC_THREAD_JOIN   0x180008l
 #define A64_HC_YIELD         0x180009l
 #define A64_HC_TLV_TEMPLATE  0x18000al
+#define A64_HC_THREAD_DETACH 0x18000bl
 
 typedef struct { uint32_t _os_unfair_lock_opaque; } os_unfair_lock;
 typedef struct { uint64_t tid; void *keys[32]; void *tlv[16]; } a64_tcb_t;
@@ -218,8 +219,8 @@ static void sn_u64(char *out, size_t cap, size_t *pos, uint64_t v, unsigned base
 	while (n < width) { sn_emit(out, cap, pos, pad); width--; }
 	while (n > 0) sn_emit(out, cap, pos, tmp[--n]);
 }
-int ios18_snprintf(char *out, size_t cap, const char *fmt, ...) {
-	va_list ap; va_start(ap, fmt); size_t pos = 0;
+int ios18_vsnprintf(char *out, size_t cap, const char *fmt, va_list ap) {
+	size_t pos = 0;
 	for (const char *p = fmt; *p; p++) {
 		if (*p != '%') { sn_emit(out, cap, &pos, *p); continue; }
 		p++; char pad = ' '; int width = 0, is_long = 0;
@@ -232,12 +233,179 @@ int ios18_snprintf(char *out, size_t cap, const char *fmt, ...) {
 			if (v < 0) { sn_emit(out, cap, &pos, '-'); v = -v; }
 			sn_u64(out, cap, &pos, (uint64_t)v, 10u, width, pad);
 		} else if (*p == 'u') sn_u64(out, cap, &pos, is_long ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int), 10u, width, pad);
-		else if (*p == 'x' || *p == 'X') sn_u64(out, cap, &pos, is_long ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int), 16u, width, pad);
+		else if (*p == 'x' || *p == 'X' || *p == 'p') sn_u64(out, cap, &pos, (is_long || *p == 'p') ? va_arg(ap, uint64_t) : (uint64_t)va_arg(ap, unsigned int), 16u, width, pad);
 		else if (*p == 'c') sn_emit(out, cap, &pos, (char)va_arg(ap, int));
 		else if (*p == '%') sn_emit(out, cap, &pos, '%');
 	}
 	if (cap > 0) out[(pos < cap) ? pos : (cap - 1)] = '\0';
-	va_end(ap); return (int)pos;
+	return (int)pos;
+}
+int ios18_snprintf(char *out, size_t cap, const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt);
+	int r = ios18_vsnprintf(out, cap, fmt, ap);
+	va_end(ap); return r;
+}
+int snprintf(char *out, size_t cap, const char *fmt, ...) {
+	va_list ap; va_start(ap, fmt);
+	int r = ios18_vsnprintf(out, cap, fmt, ap);
+	va_end(ap); return r;
+}
+
+/* Standard libc, fortified _chk, stack protector & env/sleep/sort essentials */
+void  sys_exit(int c);
+int   sys_open(const char *p, int f, int m);
+long  sys_write(int fd, const void *b, size_t n);
+int   sys_close(int fd);
+void *ios18_malloc(size_t n);
+void *__dso_handle = (void *)0;
+uint64_t __stack_chk_guard = 0x000aff0d18526c93ull;
+void __stack_chk_fail(void) { sys_exit(0xfc); }
+void __assert_rtn(const char *fn, const char *file, int line, const char *msg) {
+	(void)fn; (void)file; (void)line; (void)msg; sys_exit(0xfb);
+}
+void abort(void) { sys_exit(0xfa); }
+void *memcpy(void *d, const void *s, size_t n) { return ios18_memcpy(d, s, n); }
+void *memset(void *d, int c, size_t n) { return ios18_memset(d, c, n); }
+void *memmove(void *d, const void *s, size_t n) { return ios18_memmove(d, s, n); }
+int   memcmp(const void *a, const void *b, size_t n) { return ios18_memcmp(a, b, n); }
+void *memchr(const void *s, int c, size_t n) {
+	const uint8_t *p = (const uint8_t *)s;
+	for (size_t i = 0; i < n; i++) if (p[i] == (uint8_t)c) return (void *)(p + i);
+	return (void *)0;
+}
+void bzero(void *d, size_t n) { (void)ios18_memset(d, 0, n); }
+void __bzero(void *d, size_t n) { (void)ios18_memset(d, 0, n); }
+size_t strlen(const char *s) { return ios18_strlen(s); }
+size_t strnlen(const char *s, size_t maxn) { size_t n = 0; while (s && n < maxn && s[n]) n++; return n; }
+int strcmp(const char *a, const char *b) { return ios18_strcmp(a, b); }
+int strncmp(const char *a, const char *b, size_t n) { return ios18_strncmp(a, b, n); }
+char *strchr(const char *s, int c) { return ios18_strchr(s, c); }
+char *strrchr(const char *s, int c) {
+	if (!s) return (char *)0;
+	const char *last = (const char *)0;
+	for (; *s; s++) if (*s == (char)c) last = s;
+	return (c == 0) ? (char *)s : (char *)last;
+}
+char *strstr(const char *h, const char *n) { return ios18_strstr(h, n); }
+char *strncpy(char *dst, const char *src, size_t n) {
+	size_t i = 0;
+	for (; i < n && src[i]; i++) dst[i] = src[i];
+	for (; i < n; i++) dst[i] = '\0';
+	return dst;
+}
+size_t strlcpy(char *d, const char *s, size_t cap) { return ios18_strlcpy(d, s, cap); }
+size_t strlcat(char *dst, const char *src, size_t cap) {
+	size_t dl = strnlen(dst, cap), sl = ios18_strlen(src);
+	if (dl == cap) return cap + sl;
+	size_t n = (sl < cap - dl - 1) ? sl : (cap - dl - 1);
+	ios18_memcpy(dst + dl, src, n); dst[dl + n] = '\0';
+	return dl + sl;
+}
+char *strdup(const char *s) {
+	if (!s) return (char *)0;
+	size_t l = ios18_strlen(s) + 1ul;
+	char *cp = (char *)ios18_malloc(l);
+	if (cp) ios18_memcpy(cp, s, l);
+	return cp;
+}
+void *__memcpy_chk(void *d, const void *s, size_t n, size_t dstlen) { if (n > dstlen) sys_exit(0xf9); return ios18_memcpy(d, s, n); }
+void *__memset_chk(void *d, int c, size_t n, size_t dstlen) { if (n > dstlen) sys_exit(0xf9); return ios18_memset(d, c, n); }
+void *__memmove_chk(void *d, const void *s, size_t n, size_t dstlen) { if (n > dstlen) sys_exit(0xf9); return ios18_memmove(d, s, n); }
+size_t __strlcpy_chk(char *d, const char *s, size_t n, size_t dstlen) { if (n > dstlen) sys_exit(0xf9); return ios18_strlcpy(d, s, n); }
+int __snprintf_chk(char *out, size_t cap, int flags, size_t dstlen, const char *fmt, ...) {
+	(void)flags; if (cap > dstlen) sys_exit(0xf9);
+	va_list ap; va_start(ap, fmt); int r = ios18_vsnprintf(out, cap, fmt, ap); va_end(ap); return r;
+}
+long strtol(const char *s, char **endp, int base) {
+	while (*s == ' ' || *s == '\t' || *s == '\n') s++;
+	int neg = 0; if (*s == '-') { neg = 1; s++; } else if (*s == '+') s++;
+	if (base == 0) { if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; } else if (s[0] == '0') base = 8; else base = 10; }
+	else if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+	long v = 0;
+	for (; *s; s++) {
+		int d = (*s >= '0' && *s <= '9') ? (*s - '0') : (*s >= 'a' && *s <= 'f') ? (*s - 'a' + 10) : (*s >= 'A' && *s <= 'F') ? (*s - 'A' + 10) : 99;
+		if (d >= base) break;
+		v = v * base + d;
+	}
+	if (endp) *endp = (char *)s;
+	return neg ? -v : v;
+}
+unsigned long strtoul(const char *s, char **endp, int base) { return (unsigned long)strtol(s, endp, base); }
+unsigned long long strtoull(const char *s, char **endp, int base) { return (unsigned long long)strtol(s, endp, base); }
+int atoi(const char *s) { return (int)strtol(s, (char **)0, 10); }
+long atol(const char *s) { return strtol(s, (char **)0, 10); }
+void qsort(void *base, size_t nmemb, size_t size, int (*cmp)(const void *, const void *)) {
+	if (!base || nmemb < 2 || size == 0 || !cmp) return;
+	uint8_t *b = (uint8_t *)base;
+	for (size_t i = 1; i < nmemb; i++) {
+		size_t j = i;
+		while (j > 0 && cmp(b + (j - 1) * size, b + j * size) > 0) {
+			uint8_t *pa = b + (j - 1) * size, *pb = b + j * size;
+			for (size_t k = 0; k < size; k++) { uint8_t t = pa[k]; pa[k] = pb[k]; pb[k] = t; }
+			j--;
+		}
+	}
+}
+void *bsearch(const void *key, const void *base, size_t nmemb, size_t size, int (*cmp)(const void *, const void *)) {
+	const uint8_t *b = (const uint8_t *)base; size_t lo = 0, hi = nmemb;
+	while (lo < hi) {
+		size_t mid = lo + (hi - lo) / 2;
+		int c = cmp(key, b + mid * size);
+		if (c == 0) return (void *)(b + mid * size);
+		if (c < 0) hi = mid; else lo = mid + 1;
+	}
+	return (void *)0;
+}
+struct env_ent { char k[32]; char v[96]; uint8_t used; };
+static struct env_ent g_env[16];
+static os_unfair_lock g_env_lk = { 0u };
+char *getenv(const char *name) {
+	if (!name) return (char *)0;
+	os_unfair_lock_lock(&g_env_lk);
+	for (uint32_t i = 0u; i < 16u; i++) if (g_env[i].used && ios18_strcmp(g_env[i].k, name) == 0) { os_unfair_lock_unlock(&g_env_lk); return g_env[i].v; }
+	os_unfair_lock_unlock(&g_env_lk); return (char *)0;
+}
+int setenv(const char *name, const char *val, int overwrite) {
+	if (!name || !val) return -1;
+	os_unfair_lock_lock(&g_env_lk);
+	int slot = -1;
+	for (uint32_t i = 0u; i < 16u; i++) {
+		if (g_env[i].used && ios18_strcmp(g_env[i].k, name) == 0) {
+			if (overwrite) ios18_strlcpy(g_env[i].v, val, sizeof(g_env[i].v));
+			os_unfair_lock_unlock(&g_env_lk); return 0;
+		}
+		if (!g_env[i].used && slot < 0) slot = (int)i;
+	}
+	if (slot >= 0) { g_env[slot].used = 1u; ios18_strlcpy(g_env[slot].k, name, sizeof(g_env[slot].k)); ios18_strlcpy(g_env[slot].v, val, sizeof(g_env[slot].v)); }
+	os_unfair_lock_unlock(&g_env_lk); return (slot >= 0) ? 0 : -1;
+}
+int unsetenv(const char *name) {
+	if (!name) return -1;
+	os_unfair_lock_lock(&g_env_lk);
+	for (uint32_t i = 0u; i < 16u; i++) if (g_env[i].used && ios18_strcmp(g_env[i].k, name) == 0) g_env[i].used = 0u;
+	os_unfair_lock_unlock(&g_env_lk); return 0;
+}
+int usleep(uint32_t usec) {
+	uint32_t dummy = 0u; int err = 0;
+	(void)sc6(515, 1, (long)&dummy, 0, (long)usec, 0, 0, &err);
+	return 0;
+}
+unsigned int sleep(unsigned int sec) { (void)usleep(sec * 1000000u); return 0u; }
+int nanosleep(const int64_t req[2], int64_t rem[2]) {
+	if (req) (void)usleep((uint32_t)(req[0] * 1000000 + req[1] / 1000));
+	if (rem) { rem[0] = 0; rem[1] = 0; }
+	return 0;
+}
+int puts(const char *s) {
+	int fd = sys_open("/dev/console", 2, 0);
+	if (fd < 0) return -1;
+	long w = s ? sys_write(fd, s, ios18_strlen(s)) : 0;
+	sys_close(fd); return (int)w;
+}
+int printf(const char *fmt, ...) {
+	char buf[256]; va_list ap; va_start(ap, fmt);
+	int n = ios18_vsnprintf(buf, sizeof(buf), fmt, ap); va_end(ap);
+	(void)puts(buf); return n;
 }
 
 /* dyld & dlopen/dladdr bridge */
@@ -341,21 +509,34 @@ uint64_t ios18_mach_absolute_time(void) {
 }
 int ios18_sched_yield(void) { int e = 0; return (int)sc6(A64_HC_YIELD, 0, 0, 0, 0, 0, 0, &e); }
 
-/* Thread-safe free-list allocator with block splitting & 16-byte alignment */
+/* Thread-safe coalescing free-list allocator with block splitting & 16-byte alignment */
+static void coalesce_free_locked(void) {
+	for (struct alloc_hdr *h = g_alloc_head; h; h = h->next) {
+		while (!h->used && h->next && !h->next->used &&
+		       h->magic == 0x414c3138u && h->next->magic == 0x414c3138u &&
+		       ((uint8_t *)(h + 1) + h->size) == (uint8_t *)h->next) {
+			h->size += sizeof(struct alloc_hdr) + h->next->size;
+			h->next = h->next->next;
+		}
+	}
+}
 static void *malloc_locked(size_t n) {
 	if (n == 0) n = 16;
 	size_t an = (n + 15ul) & ~15ul;
-	for (struct alloc_hdr *h = g_alloc_head; h; h = h->next) {
-		if (!h->used && h->magic == 0x414c3138u && h->size >= an) {
-			if (h->size >= an + sizeof(struct alloc_hdr) + 16ul) {
-				struct alloc_hdr *tail = (struct alloc_hdr *)((uint8_t *)(h + 1) + an);
-				tail->size = h->size - an - sizeof(struct alloc_hdr);
-				tail->used = 0u; tail->magic = 0x414c3138u; tail->_pad16 = 0ull;
-				tail->next = h->next; h->size = an; h->next = tail;
+	for (int pass = 0; pass < 2; pass++) {
+		for (struct alloc_hdr *h = g_alloc_head; h; h = h->next) {
+			if (!h->used && h->magic == 0x414c3138u && h->size >= an) {
+				if (h->size >= an + sizeof(struct alloc_hdr) + 16ul) {
+					struct alloc_hdr *tail = (struct alloc_hdr *)((uint8_t *)(h + 1) + an);
+					tail->size = h->size - an - sizeof(struct alloc_hdr);
+					tail->used = 0u; tail->magic = 0x414c3138u; tail->_pad16 = 0ull;
+					tail->next = h->next; h->size = an; h->next = tail;
+				}
+				h->used = 1u;
+				return (void *)(h + 1);
 			}
-			h->used = 1u;
-			return (void *)(h + 1);
 		}
+		if (pass == 0) coalesce_free_locked();
 	}
 	size_t total = sizeof(struct alloc_hdr) + an;
 	size_t chunk = (total > 65536ul) ? ((total + 4095ul) & ~4095ul) : 65536ul;
@@ -371,6 +552,11 @@ static void *malloc_locked(size_t n) {
 	} else h->next = g_alloc_head;
 	g_alloc_head = h;
 	return (void *)(h + 1);
+}
+size_t malloc_size(const void *p) {
+	if (!p) return 0ul;
+	const struct alloc_hdr *h = ((const struct alloc_hdr *)p) - 1;
+	return (h->magic == 0x414c3138u) ? h->size : 0ul;
 }
 void *ios18_malloc(size_t n) {
 	os_unfair_lock_lock(&g_alloc_lock);
@@ -400,22 +586,46 @@ void ios18_free(void *p) {
 	if (!p) return;
 	os_unfair_lock_lock(&g_alloc_lock);
 	struct alloc_hdr *h = ((struct alloc_hdr *)p) - 1;
-	if (h->magic == 0x414c3138u) h->used = 0u;
+	if (h->magic == 0x414c3138u) {
+		h->used = 0u;
+		while (h->next && !h->next->used && h->next->magic == 0x414c3138u &&
+		       ((uint8_t *)(h + 1) + h->size) == (uint8_t *)h->next) {
+			h->size += sizeof(struct alloc_hdr) + h->next->size;
+			h->next = h->next->next;
+		}
+	}
 	os_unfair_lock_unlock(&g_alloc_lock);
 }
 
-/* Real multi-core pthreads + TLS + TLV bootstrap */
+/* Real multi-core pthreads + TLS + TLV bootstrap + detached TCB pool */
 static uint32_t g_next_key = 1u;
-int ios18_pthread_create(uint64_t *out_tid, const void *attr, void *(*fn)(void *), void *arg) {
-	(void)attr;
-	a64_tcb_t *tcb = (a64_tcb_t *)ios18_calloc(1, sizeof(a64_tcb_t));
-	if (!tcb) return 12;
+static a64_tcb_t g_det_tcbs[8];
+static uint32_t g_det_idx = 0u;
+static os_unfair_lock g_det_lk = { 0u };
+static int pthread_create_flags(uint64_t *out_tid, void *(*fn)(void *), void *arg, int detached) {
+	a64_tcb_t *tcb;
+	if (detached) {
+		os_unfair_lock_lock(&g_det_lk);
+		tcb = &g_det_tcbs[g_det_idx & 7u];
+		g_det_idx++;
+		ios18_memset(tcb, 0, sizeof(*tcb));
+		os_unfair_lock_unlock(&g_det_lk);
+	} else {
+		tcb = (a64_tcb_t *)ios18_calloc(1, sizeof(a64_tcb_t));
+		if (!tcb) return 12;
+	}
 	int err = 0;
-	long tid = sc6(A64_HC_THREAD_CREATE, (long)fn, (long)arg, (long)tcb, 0, 0, 0, &err);
-	if (err != 0 || tid <= 0) { ios18_free(tcb); return err ? err : 11; }
+	long tid = sc6(A64_HC_THREAD_CREATE, (long)fn, (long)arg, (long)tcb, detached ? 1l : 0l, 0, 0, &err);
+	if (err != 0 || tid <= 0) { if (!detached) ios18_free(tcb); return err ? err : 11; }
 	tcb->tid = (uint64_t)tid;
 	if (out_tid) *out_tid = (uint64_t)tid;
 	return 0;
+}
+int ios18_pthread_create(uint64_t *out_tid, const void *attr, void *(*fn)(void *), void *arg) {
+	(void)attr; return pthread_create_flags(out_tid, fn, arg, 0);
+}
+int ios18_pthread_detach(uint64_t tid) {
+	int err = 0; return (int)sc6(A64_HC_THREAD_DETACH, (long)tid, 0, 0, 0, 0, 0, &err);
 }
 int ios18_pthread_join(uint64_t tid, void **out_ret) {
 	int err = 0;
@@ -452,6 +662,34 @@ int ios18_pthread_cond_wait(ios18_cond_t *c, ios18_mutex_t *m) {
 	int err = 0;
 	(void)sc6(515, 1, (long)&c->seq, (long)s, 100000, 0, 0, &err);
 	os_unfair_lock_lock(&m->lk);
+	return 0;
+}
+int ios18_pthread_cond_timedwait(ios18_cond_t *c, ios18_mutex_t *m, const int64_t absts[2]) {
+	(void)absts; return ios18_pthread_cond_wait(c, m);
+}
+typedef struct { os_unfair_lock lk; volatile int32_t readers; volatile int32_t writer; } ios18_rwlock_t;
+int ios18_pthread_rwlock_init(ios18_rwlock_t *rw, const void *a) { (void)a; ios18_memset(rw, 0, sizeof(*rw)); return 0; }
+int ios18_pthread_rwlock_destroy(ios18_rwlock_t *rw) { (void)rw; return 0; }
+int ios18_pthread_rwlock_rdlock(ios18_rwlock_t *rw) {
+	for (;;) {
+		os_unfair_lock_lock(&rw->lk);
+		if (!rw->writer) { rw->readers++; os_unfair_lock_unlock(&rw->lk); return 0; }
+		os_unfair_lock_unlock(&rw->lk);
+		(void)ios18_sched_yield();
+	}
+}
+int ios18_pthread_rwlock_wrlock(ios18_rwlock_t *rw) {
+	for (;;) {
+		os_unfair_lock_lock(&rw->lk);
+		if (!rw->writer && rw->readers == 0) { rw->writer = 1; os_unfair_lock_unlock(&rw->lk); return 0; }
+		os_unfair_lock_unlock(&rw->lk);
+		(void)ios18_sched_yield();
+	}
+}
+int ios18_pthread_rwlock_unlock(ios18_rwlock_t *rw) {
+	os_unfair_lock_lock(&rw->lk);
+	if (rw->writer) rw->writer = 0; else if (rw->readers > 0) rw->readers--;
+	os_unfair_lock_unlock(&rw->lk);
 	return 0;
 }
 int ios18_pthread_cond_signal(ios18_cond_t *c) {
@@ -633,9 +871,10 @@ void _Block_object_dispose(const void *obj, int flags) {
 	}
 }
 
-/* libdispatch subset backed by real multi-core guest pthreads */
+/* libdispatch subset backed by real multi-core guest pthreads (detached slot reuse) */
 struct dispatch_queue_s { uint32_t concurrent; };
-struct dispatch_group_s { volatile int32_t count; os_unfair_lock lk; uint64_t tids[4]; uint32_t ntids; };
+struct dispatch_group_s { volatile int32_t count; os_unfair_lock lk; uint64_t tids[8]; uint32_t ntids; };
+struct dispatch_sem_s { volatile int32_t count; };
 static struct dispatch_queue_s g_main_q = { 0u };
 static struct dispatch_queue_s g_global_q = { 1u };
 
@@ -682,9 +921,55 @@ void dispatch_async(void *q, void (^block)(void)) {
 	c->blk = _Block_copy((const void *)block);
 	c->grp = (struct dispatch_group_s *)0;
 	uint64_t tid = 0ull;
-	if (ios18_pthread_create(&tid, (void *)0, gcd_worker, c) != 0) gcd_worker(c);
+	if (pthread_create_flags(&tid, gcd_worker, c, 1) != 0) gcd_worker(c);
+}
+void dispatch_barrier_sync(void *q, void (^block)(void)) { (void)q; if (block) block(); }
+void dispatch_apply(size_t iterations, void *q, void (^block)(size_t)) {
+	(void)q; if (!block) return;
+	for (size_t i = 0; i < iterations; i++) block(i);
+}
+void dispatch_after(uint64_t when_ns, void *q, void (^block)(void)) {
+	(void)when_ns; dispatch_async(q, block);
+}
+void *dispatch_semaphore_create(long value) {
+	struct dispatch_sem_s *s = (struct dispatch_sem_s *)ios18_calloc(1, sizeof(*s));
+	if (s) s->count = (int32_t)value;
+	return s;
+}
+long dispatch_semaphore_signal(void *sem) {
+	struct dispatch_sem_s *s = (struct dispatch_sem_s *)sem;
+	if (!s) return 0;
+	int32_t nv = __atomic_add_fetch(&s->count, 1, __ATOMIC_ACQ_REL);
+	int e = 0; (void)sc6(516, 0x0101, (long)&s->count, 0, 0, 0, 0, &e);
+	return (nv <= 0) ? 1 : 0;
+}
+long dispatch_semaphore_wait(void *sem, uint64_t timeout) {
+	struct dispatch_sem_s *s = (struct dispatch_sem_s *)sem;
+	if (!s) return 0;
+	uint32_t spins = (timeout == 0ull) ? 1u : 2000u;
+	for (uint32_t i = 0u; i < spins; i++) {
+		int32_t c = __atomic_load_n(&s->count, __ATOMIC_ACQUIRE);
+		if (c > 0) {
+			if (__atomic_compare_exchange_n(&s->count, &c, c - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+			continue;
+		}
+		if (timeout == 0ull) return -1;
+		int e = 0; (void)sc6(515, 1, (long)&s->count, (long)c, 5000, 0, 0, &e);
+	}
+	return -1;
 }
 void *dispatch_group_create(void) { return ios18_calloc(1, sizeof(struct dispatch_group_s)); }
+void dispatch_group_enter(void *grp) {
+	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
+	if (g) __atomic_fetch_add(&g->count, 1, __ATOMIC_ACQ_REL);
+}
+void dispatch_group_leave(void *grp) {
+	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
+	if (!g) return;
+	if (__atomic_sub_fetch(&g->count, 1, __ATOMIC_ACQ_REL) <= 0) {
+		int e = 0; (void)sc6(516, 0x0101, (long)&g->count, 0, 0, 0, 0, &e);
+	}
+}
 void dispatch_group_async(void *grp, void *q, void (^block)(void)) {
 	(void)q;
 	struct dispatch_group_s *g = (struct dispatch_group_s *)grp;
@@ -695,9 +980,9 @@ void dispatch_group_async(void *grp, void *q, void (^block)(void)) {
 	c->blk = _Block_copy((const void *)block);
 	c->grp = g;
 	uint64_t tid = 0ull;
-	if (ios18_pthread_create(&tid, (void *)0, gcd_worker, c) == 0) {
+	if (pthread_create_flags(&tid, gcd_worker, c, 0) == 0) {
 		os_unfair_lock_lock(&g->lk);
-		if (g->ntids < 4u) g->tids[g->ntids++] = tid;
+		if (g->ntids < 8u) g->tids[g->ntids++] = tid;
 		os_unfair_lock_unlock(&g->lk);
 	} else {
 		gcd_worker(c);
@@ -736,6 +1021,9 @@ void __cxa_pure_virtual(void) { sys_exit(0xee); }
 int __gxx_personality_v0(void) { return 0; }
 int __objc_personality_v0(void) { return 0; }
 void _Unwind_Resume(void *exc) { (void)exc; sys_exit(0xef); }
+void _ZSt9terminatev(void) { sys_exit(0xed); }
+void *__cxa_begin_catch(void *e) { return e; }
+void __cxa_end_catch(void) {}
 void *_Znwm(size_t n) { return ios18_malloc(n); }
 void *_Znam(size_t n) { return ios18_malloc(n); }
 void _ZdlPv(void *p) { ios18_free(p); }

@@ -17,6 +17,8 @@
 #include "arm64run_vm.h"
 
 #define A64_EXP_FLAG_REEXPORT 0x08u
+#define A64_EXP_FLAG_STUB_RES 0x10u
+#define A64_LC_VER_MIN_IPHONE 0x25u
 
 struct a64_loaded_img {
 	uint64_t slide;
@@ -293,6 +295,11 @@ static inline int a64_map_image(
 			sh->bv_platform = a64_ld32(file + off + 8);
 			sh->bv_minos = a64_ld32(file + off + 12);
 			sh->bv_sdk = a64_ld32(file + off + 16);
+		} else if (cmd == A64_LC_VER_MIN_IPHONE && cmdsize >= 16u && is_main && !sh->has_build_ver) {
+			sh->has_build_ver = 1u;
+			sh->bv_platform = A64_PLATFORM_IOS;
+			sh->bv_minos = a64_ld32(file + off + 8);
+			sh->bv_sdk = a64_ld32(file + off + 12);
 		} else if (cmd == A64_LC_MAIN && cmdsize >= 24u && is_main) {
 			entry_off = a64_ld64(file + off + 8); have_entry_off = 1;
 		} else if (cmd == A64_LC_UNIXTHREAD && cmdsize >= 16u + 34u * 8u && is_main) {
