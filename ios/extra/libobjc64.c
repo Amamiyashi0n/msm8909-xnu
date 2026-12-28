@@ -132,6 +132,13 @@ static struct pool_state *cur_pool(void) {
 	return ps;
 }
 
+struct objc_ivar_raw { int32_t *offset; const char *name; const char *type; uint32_t align_raw, size; };
+struct objc_ivar_list_raw { uint32_t entsize, count; };
+struct reconciled_ent { Class cls; size_t inst_size; uint32_t ivars_slid; };
+static struct reconciled_ent g_reconciled[MAX_OBJC_CLASSES];
+static uint32_t g_nreconciled = 0u;
+static size_t reconcile_class_ivars_locked(Class cls, uint32_t depth);
+
 static const void *g_loaded_imgs[32];
 static uint32_t g_nloaded_imgs = 0u;
 
@@ -263,6 +270,7 @@ static void objc_scan_image_header(const void *mh_ptr) {
 					uint32_t cnt = (uint32_t)(sc[s].size / 8u);
 					for (uint32_t i = 0u; i < cnt; i++) {
 						objc_register_class_locked(list[i]);
+						(void)reconcile_class_ivars_locked(list[i], 0u);
 						IMP limp = lookup_method_exact_locked(list[i]->isa, "load");
 						if (limp && n_loads < 32u) { pending_loads[n_loads] = list[i]; pending_imps[n_loads] = limp; n_loads++; }
 					}
@@ -388,9 +396,11 @@ id objc_autorelease(id obj) {
 	return obj;
 }
 id objc_retainAutorelease(id obj) { return objc_autorelease(objc_retain(obj)); }
+id objc_retainAutoreleaseReturnValue(id obj) { return objc_autorelease(objc_retain(obj)); }
 id objc_retainAutoreleasedReturnValue(id obj) { return objc_retain(obj); }
 id objc_autoreleaseReturnValue(id obj) { return objc_autorelease(obj); }
 id objc_claimAutoreleasedReturnValue(id obj) { return objc_retain(obj); }
+id objc_unsafeClaimAutoreleasedReturnValue(id obj) { return obj; }
 id objc_retainBlock(id blk) { return (id)_Block_copy(blk); }
 void objc_storeStrong(id *loc, id obj) {
 	id old = *loc;
@@ -455,19 +465,48 @@ int objc_sync_exit(id obj) {
 	os_unfair_lock_unlock(&st->guard);
 	return 0;
 }
+static os_unfair_lock g_prop_lock = { 0u };
+static IMP lookup_imp_on_class(Class start_cls, const char *sel_name);
+id objc_loadWeak(id *loc) { return objc_autorelease(objc_loadWeakRetained(loc)); }
 id objc_getProperty(id self, SEL cmd, long offset, signed char atomic) {
-	(void)cmd; (void)atomic;
-	id val = *(id *)((uint8_t *)self + offset);
-	return objc_retainAutorelease(val);
+	(void)cmd;
+	id *slot = (id *)((uint8_t *)self + offset);
+	if (!atomic) return objc_retainAutorelease(*slot);
+	os_unfair_lock_lock(&g_prop_lock);
+	id val = objc_retain(*slot);
+	os_unfair_lock_unlock(&g_prop_lock);
+	return objc_autorelease(val);
 }
 void objc_setProperty_nonatomic(id self, SEL cmd, id val, long offset) {
 	(void)cmd; objc_storeStrong((id *)((uint8_t *)self + offset), val);
 }
 void objc_setProperty_nonatomic_copy(id self, SEL cmd, id val, long offset) {
-	(void)cmd; objc_storeStrong((id *)((uint8_t *)self + offset), val);
+	(void)cmd;
+	if (val && lookup_imp_on_class(val->isa, sel_registerName("copy"))) {
+		id cp = objc_msgSend(val, sel_registerName("copy"));
+		objc_storeStrong((id *)((uint8_t *)self + offset), cp);
+		objc_release(cp);
+	} else {
+		objc_storeStrong((id *)((uint8_t *)self + offset), val);
+	}
 }
 void objc_setProperty_atomic(id self, SEL cmd, id val, long offset) {
-	(void)cmd; objc_storeStrong((id *)((uint8_t *)self + offset), val);
+	(void)cmd;
+	id *slot = (id *)((uint8_t *)self + offset);
+	id nval = objc_retain(val);
+	os_unfair_lock_lock(&g_prop_lock);
+	id old = *slot; *slot = nval;
+	os_unfair_lock_unlock(&g_prop_lock);
+	objc_release(old);
+}
+void objc_setProperty_atomic_copy(id self, SEL cmd, id val, long offset) {
+	(void)cmd;
+	id cp = (val && lookup_imp_on_class(val->isa, sel_registerName("copy"))) ? objc_msgSend(val, sel_registerName("copy")) : objc_retain(val);
+	id *slot = (id *)((uint8_t *)self + offset);
+	os_unfair_lock_lock(&g_prop_lock);
+	id old = *slot; *slot = cp;
+	os_unfair_lock_unlock(&g_prop_lock);
+	objc_release(old);
 }
 void objc_copyStruct(void *dst, const void *src, long size, signed char atomic, signed char has_strong) {
 	(void)atomic; (void)has_strong; if (dst && src && size > 0) ios18_memcpy(dst, src, (size_t)size);
@@ -506,7 +545,60 @@ Class object_setClass(id obj, Class cls) { if (!obj) return (Class)0; Class old 
 Class objc_getMetaClass(const char *name) { Class c = objc_getClass(name); return c ? c->isa : (Class)0; }
 const char *class_getName(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return (ro && ro->name) ? ro->name : ""; }
 Class class_getSuperclass(Class cls) { return cls ? cls->superclass : (Class)0; }
-size_t class_getInstanceSize(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return ro ? (size_t)ro->instance_size : 0ul; }
+static size_t reconcile_class_ivars_locked(Class cls, uint32_t depth) {
+	if (!cls || depth > 32u) return 0ul;
+	struct objc_class_ro *ro = cls_ro(cls);
+	if (!ro) return 8ul;
+	if (ro->flags & 1u) return (size_t)ro->instance_size;
+	for (uint32_t i = 0u; i < g_nreconciled; i++) {
+		if (g_reconciled[i].cls == cls) return g_reconciled[i].inst_size;
+	}
+	size_t own_start = (size_t)ro->instance_start;
+	size_t own_sz = (size_t)ro->instance_size;
+	size_t real_sz = own_sz ? own_sz : 8ul;
+	uint32_t slid = 0u;
+	if (cls->superclass) {
+		size_t sup_sz = reconcile_class_ivars_locked(cls->superclass, depth + 1u);
+		if (own_start < sup_sz) {
+			size_t max_align = 1ul;
+			const struct objc_ivar_list_raw *il = (const struct objc_ivar_list_raw *)ro->ivars;
+			if (il && il->count > 0u && il->count <= 128u && il->entsize >= 24u) {
+				const uint8_t *base = (const uint8_t *)(il + 1);
+				for (uint32_t i = 0u; i < il->count; i++) {
+					const struct objc_ivar_raw *iv = (const struct objc_ivar_raw *)(base + i * il->entsize);
+					size_t al = 1ul << (iv->align_raw & 15u);
+					if (al > max_align && al <= 16ul) max_align = al;
+				}
+			}
+			size_t new_start = (sup_sz + max_align - 1ul) & ~(max_align - 1ul);
+			size_t delta = new_start - own_start;
+			if (il && il->count > 0u && il->count <= 128u && il->entsize >= 24u && delta > 0ul) {
+				const uint8_t *base = (const uint8_t *)(il + 1);
+				for (uint32_t i = 0u; i < il->count; i++) {
+					const struct objc_ivar_raw *iv = (const struct objc_ivar_raw *)(base + i * il->entsize);
+					if (iv->offset) *iv->offset += (int32_t)delta;
+				}
+				slid = 1u;
+			}
+			size_t extra = (own_sz > own_start) ? (own_sz - own_start) : 0ul;
+			real_sz = new_start + extra;
+		}
+	}
+	if (g_nreconciled < MAX_OBJC_CLASSES) {
+		g_reconciled[g_nreconciled].cls = cls;
+		g_reconciled[g_nreconciled].inst_size = real_sz;
+		g_reconciled[g_nreconciled].ivars_slid = slid;
+		g_nreconciled++;
+	}
+	return real_sz;
+}
+size_t class_getInstanceSize(Class cls) {
+	if (!cls) return 0ul;
+	os_unfair_lock_lock(&g_objc_lock);
+	size_t sz = reconcile_class_ivars_locked(cls, 0u);
+	os_unfair_lock_unlock(&g_objc_lock);
+	return sz;
+}
 void objc_enumerationMutation(id obj) { (void)obj; }
 
 void objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy) {
@@ -616,6 +708,9 @@ IMP class_getMethodImplementation(Class cls, SEL sel) { return lookup_imp_on_cla
 IMP objc_lookup_super_imp(struct objc_super *sup, SEL sel) {
 	return (sup && sup->super_class && sup->super_class->superclass && sel) ? lookup_imp_on_class(sup->super_class->superclass, sel) : (IMP)0;
 }
+IMP objc_lookup_super1_imp(struct objc_super *sup, SEL sel) {
+	return (sup && sup->super_class && sel) ? lookup_imp_on_class(sup->super_class, sel) : (IMP)0;
+}
 int class_respondsToSelector(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel) != (IMP)0; }
 IMP class_replaceMethod(Class cls, SEL sel, IMP imp, const char *types) {
 	(void)types; if (!cls || !sel || !imp) return (IMP)0;
@@ -717,6 +812,119 @@ Class *objc_copyClassList(uint32_t *outCount) {
 	return arr;
 }
 
+/* Full runtime method/ivar/property/protocol introspection (#529) */
+struct objc_method_handle { SEL sel; const char *types; IMP imp; Class cls; };
+static struct objc_method_handle g_mhandles[256];
+static uint32_t g_nmhandles = 0u;
+struct objc_prop_raw { const char *name; const char *attrs; };
+struct objc_prop_list_raw { uint32_t entsize, count; };
+
+static struct objc_method_handle *alloc_mhandle_locked(Class cls, SEL sel, const char *types, IMP imp) {
+	for (uint32_t i = 0u; i < g_nmhandles; i++) {
+		if (g_mhandles[i].cls == cls && ios18_strcmp(g_mhandles[i].sel, sel) == 0) {
+			g_mhandles[i].imp = imp; if (types) g_mhandles[i].types = types; return &g_mhandles[i];
+		}
+	}
+	if (g_nmhandles >= 256u) return (struct objc_method_handle *)0;
+	struct objc_method_handle *mh = &g_mhandles[g_nmhandles++];
+	mh->cls = cls; mh->sel = sel; mh->types = types ? types : ""; mh->imp = imp;
+	return mh;
+}
+struct objc_method_handle **class_copyMethodList(Class cls, uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	if (!cls) return (struct objc_method_handle **)0;
+	os_unfair_lock_lock(&g_objc_lock);
+	struct objc_class_ro *ro = cls_ro(cls);
+	const struct objc_method_list *ml = ro ? ro->base_methods : (const struct objc_method_list *)0;
+	uint32_t n = ml ? ml->count : 0u;
+	if (n == 0u || n > 128u) { os_unfair_lock_unlock(&g_objc_lock); return (struct objc_method_handle **)0; }
+	struct objc_method_handle **arr = (struct objc_method_handle **)ios18_malloc((size_t)(n + 1u) * sizeof(void *));
+	if (!arr) { os_unfair_lock_unlock(&g_objc_lock); return arr; }
+	uint32_t es = ml->entsize_and_flags & 0xffffu;
+	int is_rel = (ml->entsize_and_flags & 0x80000000u) != 0u;
+	const uint8_t *base = (const uint8_t *)(ml + 1);
+	uint32_t out = 0u;
+	for (uint32_t i = 0u; i < n; i++) {
+		const uint8_t *ep = base + i * es;
+		const char *nm = (const char *)0; const char *ty = ""; IMP imp = (IMP)0;
+		if (is_rel && es >= 12u) {
+			const struct objc_method_rel *rm = (const struct objc_method_rel *)ep;
+			const char **selref = (const char **)(ep + rm->name_off);
+			nm = selref ? *selref : (const char *)0;
+			ty = (const char *)(ep + 4 + rm->types_off);
+			imp = (IMP)(ep + 8 + rm->imp_off);
+		} else if (!is_rel && es >= 24u) {
+			const struct objc_method_abs *am = (const struct objc_method_abs *)ep;
+			nm = am->name; ty = am->types ? am->types : ""; imp = am->imp;
+		}
+		if (nm) {
+			struct objc_method_handle *mh = alloc_mhandle_locked(cls, sel_register_locked(nm), ty, imp);
+			if (mh) arr[out++] = mh;
+		}
+	}
+	arr[out] = (struct objc_method_handle *)0;
+	if (outCount) *outCount = out;
+	os_unfair_lock_unlock(&g_objc_lock);
+	return arr;
+}
+SEL method_getName(const struct objc_method_handle *m) { return m ? m->sel : (SEL)0; }
+const char *method_getTypeEncoding(const struct objc_method_handle *m) { return (m && m->types) ? m->types : ""; }
+IMP method_getImplementation(const struct objc_method_handle *m) { return m ? m->imp : (IMP)0; }
+IMP method_setImplementation(struct objc_method_handle *m, IMP imp) {
+	if (!m || !imp) return (IMP)0;
+	IMP old = m->imp;
+	(void)class_replaceMethod(m->cls, m->sel, imp, m->types);
+	m->imp = imp;
+	return old;
+}
+const struct objc_ivar_raw **class_copyIvarList(Class cls, uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	if (!cls) return (const struct objc_ivar_raw **)0;
+	struct objc_class_ro *ro = cls_ro(cls);
+	const struct objc_ivar_list_raw *il = ro ? (const struct objc_ivar_list_raw *)ro->ivars : (const struct objc_ivar_list_raw *)0;
+	uint32_t n = il ? il->count : 0u;
+	if (n == 0u || n > 128u || il->entsize < 24u) return (const struct objc_ivar_raw **)0;
+	const struct objc_ivar_raw **arr = (const struct objc_ivar_raw **)ios18_malloc((size_t)(n + 1u) * sizeof(void *));
+	if (!arr) return arr;
+	const uint8_t *base = (const uint8_t *)(il + 1);
+	for (uint32_t i = 0u; i < n; i++) arr[i] = (const struct objc_ivar_raw *)(base + i * il->entsize);
+	arr[n] = (const struct objc_ivar_raw *)0;
+	if (outCount) *outCount = n;
+	return arr;
+}
+const char *ivar_getName(const struct objc_ivar_raw *iv) { return (iv && iv->name) ? iv->name : ""; }
+long ivar_getOffset(const struct objc_ivar_raw *iv) { return (iv && iv->offset) ? (long)(*iv->offset) : 0l; }
+const struct objc_prop_raw **class_copyPropertyList(Class cls, uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	if (!cls) return (const struct objc_prop_raw **)0;
+	struct objc_class_ro *ro = cls_ro(cls);
+	const struct objc_prop_list_raw *pl = ro ? (const struct objc_prop_list_raw *)ro->base_properties : (const struct objc_prop_list_raw *)0;
+	uint32_t n = pl ? pl->count : 0u;
+	if (n == 0u || n > 128u || pl->entsize < 16u) return (const struct objc_prop_raw **)0;
+	const struct objc_prop_raw **arr = (const struct objc_prop_raw **)ios18_malloc((size_t)(n + 1u) * sizeof(void *));
+	if (!arr) return arr;
+	const uint8_t *base = (const uint8_t *)(pl + 1);
+	for (uint32_t i = 0u; i < n; i++) arr[i] = (const struct objc_prop_raw *)(base + i * pl->entsize);
+	arr[n] = (const struct objc_prop_raw *)0;
+	if (outCount) *outCount = n;
+	return arr;
+}
+const char *property_getName(const struct objc_prop_raw *pr) { return (pr && pr->name) ? pr->name : ""; }
+const void **class_copyProtocolList(Class cls, uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	if (!cls) return (const void **)0;
+	struct objc_class_ro *ro = cls_ro(cls);
+	const struct objc_protocol_list_raw *pl = ro ? (const struct objc_protocol_list_raw *)ro->base_protocols : (const struct objc_protocol_list_raw *)0;
+	if (!pl || pl->count == 0ull || pl->count > 32ull) return (const void **)0;
+	uint32_t n = (uint32_t)pl->count;
+	const void **arr = (const void **)ios18_malloc((size_t)(n + 1u) * sizeof(void *));
+	if (!arr) return arr;
+	for (uint32_t i = 0u; i < n; i++) arr[i] = pl->list[i];
+	arr[n] = (const void *)0;
+	if (outCount) *outCount = n;
+	return arr;
+}
+
 id objc_alloc(Class cls) { return cls ? objc_msgSend((id)cls, sel_registerName("alloc")) : (id)0; }
 id objc_alloc_init(Class cls) { id o = objc_alloc(cls); return o ? objc_msgSend(o, sel_registerName("init")) : (id)0; }
 id objc_opt_new(Class cls) { return objc_alloc_init(cls); }
@@ -795,6 +1003,40 @@ __asm__(
 	"    cbz x16, L_sup_nil\n"
 	"    br x16\n"
 	"L_sup_nil:\n"
+	"    mov x0, #0\n"
+	"    mov x1, #0\n"
+	"    ret\n"
+	"\n"
+	".align 4\n"
+	".globl _objc_msgSendSuper\n"
+	"_objc_msgSendSuper:\n"
+	"    cbz x0, L_sup1_nil\n"
+	"    sub sp, sp, #208\n"
+	"    stp x0, x1, [sp, #0]\n"
+	"    stp x2, x3, [sp, #16]\n"
+	"    stp x4, x5, [sp, #32]\n"
+	"    stp x6, x7, [sp, #48]\n"
+	"    stp x8, x30, [sp, #64]\n"
+	"    stp q0, q1, [sp, #80]\n"
+	"    stp q2, q3, [sp, #112]\n"
+	"    stp q4, q5, [sp, #144]\n"
+	"    stp q6, q7, [sp, #176]\n"
+	"    bl _objc_lookup_super1_imp\n"
+	"    mov x16, x0\n"
+	"    ldp q6, q7, [sp, #176]\n"
+	"    ldp q4, q5, [sp, #144]\n"
+	"    ldp q2, q3, [sp, #112]\n"
+	"    ldp q0, q1, [sp, #80]\n"
+	"    ldp x8, x30, [sp, #64]\n"
+	"    ldp x6, x7, [sp, #48]\n"
+	"    ldp x4, x5, [sp, #32]\n"
+	"    ldp x2, x3, [sp, #16]\n"
+	"    ldp x0, x1, [sp, #0]\n"
+	"    add sp, sp, #208\n"
+	"    ldr x0, [x0, #0]\n"
+	"    cbz x16, L_sup1_nil\n"
+	"    br x16\n"
+	"L_sup1_nil:\n"
 	"    mov x0, #0\n"
 	"    mov x1, #0\n"
 	"    ret\n"

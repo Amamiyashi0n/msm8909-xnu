@@ -1317,6 +1317,56 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
+	if ((insn & 0xdfbffc00u) == 0x5ea1b800u) { /* Scalar AdvSIMD FCVTZS / FCVTZU (s/d) */
+		uint32_t is_u = (insn >> 29) & 1u, is_d = (insn >> 22) & 1u;
+		if (is_d) {
+			uint64_t dv = a64_vget_u64(vm, rn, 0u);
+			a64_vset_d(vm, rd, is_u ? a64_f64_to_u64(dv) : (uint64_t)a64_f64_to_i64(dv));
+		} else {
+			uint64_t dv = a64_f32_to_f64(a64_vget_u32(vm, rn, 0u));
+			int64_t iv = is_u ? (int64_t)a64_f64_to_u64(dv) : a64_f64_to_i64(dv);
+			a64_vset_s(vm, rd, (uint32_t)(is_u ? (uint32_t)(iv < 0 ? 0u : ((uint64_t)iv > 0xffffffffull ? 0xffffffffu : (uint32_t)iv))
+			                                   : (uint32_t)(iv < -2147483648ll ? -2147483648 : (iv > 2147483647ll ? 2147483647 : (int32_t)iv))));
+		}
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xdfbffc00u) == 0x5e21d800u) { /* Scalar AdvSIMD SCVTF / UCVTF (s/d) */
+		uint32_t is_u = (insn >> 29) & 1u, is_d = (insn >> 22) & 1u;
+		if (is_d) {
+			uint64_t iv = a64_vget_u64(vm, rn, 0u);
+			a64_vset_d(vm, rd, is_u ? a64_u64_to_f64(iv) : a64_i64_to_f64((int64_t)iv));
+		} else {
+			uint32_t iv = a64_vget_u32(vm, rn, 0u);
+			uint64_t dv = is_u ? a64_u64_to_f64((uint64_t)iv) : a64_i64_to_f64((int64_t)(int32_t)iv);
+			a64_vset_s(vm, rd, a64_f64_to_f32(dv));
+		}
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9f20fc00u) == 0x0e204400u || (insn & 0xdf20fc00u) == 0x5e204400u) { /* Vector & scalar SSHL / USHL */
+		int is_sc = (insn & 0xdf20fc00u) == 0x5e204400u;
+		uint32_t u = (insn >> 29) & 1u, sz = (insn >> 22) & 3u;
+		uint32_t esz = is_sc ? 8u : (1u << sz), bytes = is_sc ? 8u : (((insn >> 30) & 1u) ? 16u : 8u);
+		uint32_t bits = esz * 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t val = a64_vread_elem(vm->v[rn], off, esz);
+			int32_t sh = (int32_t)(signed char)(a64_vread_elem(vm->v[rm], off, esz) & 0xffu);
+			uint64_t out = 0ull;
+			if (sh >= 0) {
+				out = ((uint32_t)sh >= bits) ? 0ull : (val << sh);
+			} else {
+				uint32_t rs = (uint32_t)(-sh);
+				if (u) out = (rs >= bits) ? 0ull : (val >> rs);
+				else {
+					int64_t sv = (int64_t)a64_sext(val, bits);
+					out = (rs >= bits) ? (uint64_t)(sv < 0 ? -1ll : 0ll) : (uint64_t)(sv >> rs);
+				}
+			}
+			a64_vwrite_elem(tmp, off, esz, out);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
 	return a64_fault(vm, -69, vm->pc, insn);
 }
 

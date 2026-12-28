@@ -202,6 +202,18 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_apps64"
 echo "  /extra/ios18_apps64: $(wc -c < "${EXTRA_STAGE}/ios18_apps64") bytes (arm64 stdio/libm/FS/ISA ObjC++20)"
+
+# Full libc/libm/dirent/bplist00/Foundation/UIKit64 VC+Nav+Controls ObjC++20 app (#529)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fstack-protector-strong -fno-exceptions -fno-rtti -mno-outline-atomics -Wno-objc-root-class \
+  -c "${IOS_DIR}/extra/ios18_fw64.mm" -o "${STAGE_DIR}/ios18_fw64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_fw64" "${STAGE_DIR}/ios18_fw64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_fw64"
+echo "  /extra/ios18_fw64: $(wc -c < "${EXTRA_STAGE}/ios18_fw64") bytes (arm64 libc/bplist00/UIKit64 VC)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

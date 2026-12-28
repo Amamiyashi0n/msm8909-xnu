@@ -24,7 +24,11 @@ extern uint32_t ios18_fnv1a(const uint8_t *buf, uint32_t len);
 extern int sys_open(const char *path, int flags, int mode);
 extern int sys_close(int fd);
 extern int sys_ioctl(int fd, unsigned long req, void *arg);
+extern int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
 extern id objc_msgSend(id self, SEL sel);
+static inline void uik_msg1(id target, SEL sel, id arg) {
+	(void)((id (*)(id, SEL, id))objc_msgSend)(target, sel, arg);
+}
 
 @interface NSObject { void *_isa; }
 + (id)alloc;
@@ -102,11 +106,125 @@ static void glyph_5x7(char c, uint8_t rows[7]) {
 
 @interface UIColor : NSObject { uint16_t _rgb565; }
 + (UIColor *)colorWithRGB565:(uint16_t)c;
++ (UIColor *)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a;
++ (UIColor *)blackColor;
++ (UIColor *)whiteColor;
++ (UIColor *)redColor;
++ (UIColor *)greenColor;
++ (UIColor *)blueColor;
++ (UIColor *)grayColor;
++ (UIColor *)systemBlueColor;
++ (UIColor *)systemGreenColor;
 - (uint16_t)rgb565;
 @end
 @implementation UIColor
 + (UIColor *)colorWithRGB565:(uint16_t)c { UIColor *u = [[UIColor alloc] init]; if (u) u->_rgb565 = c; return u; }
++ (UIColor *)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a {
+	(void)a;
+	if (r < 0.0) r = 0.0; else if (r > 1.0) r = 1.0;
+	if (g < 0.0) g = 0.0; else if (g > 1.0) g = 1.0;
+	if (b < 0.0) b = 0.0; else if (b > 1.0) b = 1.0;
+	uint16_t r5 = (uint16_t)(r * 31.0), g6 = (uint16_t)(g * 63.0), b5 = (uint16_t)(b * 31.0);
+	return [UIColor colorWithRGB565:(uint16_t)((r5 << 11) | (g6 << 5) | b5)];
+}
++ (UIColor *)blackColor { return [UIColor colorWithRGB565:0x0000u]; }
++ (UIColor *)whiteColor { return [UIColor colorWithRGB565:0xffffu]; }
++ (UIColor *)redColor { return [UIColor colorWithRGB565:0xf800u]; }
++ (UIColor *)greenColor { return [UIColor colorWithRGB565:0x07e0u]; }
++ (UIColor *)blueColor { return [UIColor colorWithRGB565:0x001fu]; }
++ (UIColor *)grayColor { return [UIColor colorWithRGB565:0x8410u]; }
++ (UIColor *)systemBlueColor { return [UIColor colorWithRGB565:0x03dfu]; }
++ (UIColor *)systemGreenColor { return [UIColor colorWithRGB565:0x3666u]; }
 - (uint16_t)rgb565 { return _rgb565; }
+@end
+
+@interface UIScreen : NSObject
++ (UIScreen *)mainScreen;
+- (int)width;
+- (int)height;
+- (double)scale;
+@end
+static UIScreen *g_screen = (UIScreen *)0;
+@implementation UIScreen
++ (UIScreen *)mainScreen { if (!g_screen) g_screen = [[UIScreen alloc] init]; return g_screen; }
+- (int)width { return 240; }
+- (int)height { return 320; }
+- (double)scale { return 1.0; }
+@end
+
+@interface UIDevice : NSObject
++ (UIDevice *)currentDevice;
+- (NSString *)systemName;
+- (NSString *)systemVersion;
+- (NSString *)model;
+- (NSString *)name;
+@end
+static UIDevice *g_dev = (UIDevice *)0;
+@implementation UIDevice
++ (UIDevice *)currentDevice { if (!g_dev) g_dev = [[UIDevice alloc] init]; return g_dev; }
+- (NSString *)systemName { return [NSString stringWithUTF8String:"iOS"]; }
+- (NSString *)systemVersion {
+	char pv[32]; size_t len = sizeof(pv); ios18_memset(pv, 0, sizeof(pv));
+	if (sysctlbyname("kern.osproductversion", pv, &len, (void *)0, 0ul) != 0) return [NSString stringWithUTF8String:"18.0"];
+	return [NSString stringWithUTF8String:pv];
+}
+- (NSString *)model { return [NSString stringWithUTF8String:"MSM8909"]; }
+- (NSString *)name { return [NSString stringWithUTF8String:"Ctyon A3+"]; }
+@end
+
+@interface CALayer : NSObject {
+	UIColor *_bgColor;
+	UIColor *_borderColor;
+	int _borderWidth;
+	int _cornerRadius;
+	BOOL _hidden;
+}
+- (void)setBackgroundColor:(UIColor *)c;
+- (UIColor *)backgroundColor;
+- (void)setBorderColor:(UIColor *)c;
+- (void)setBorderWidth:(int)w;
+- (int)borderWidth;
+- (void)setCornerRadius:(int)r;
+- (int)cornerRadius;
+- (void)setHidden:(BOOL)h;
+- (BOOL)hidden;
+@end
+@implementation CALayer
+- (void)setBackgroundColor:(UIColor *)c { _bgColor = c; }
+- (UIColor *)backgroundColor { return _bgColor; }
+- (void)setBorderColor:(UIColor *)c { _borderColor = c; }
+- (void)setBorderWidth:(int)w { _borderWidth = w; }
+- (int)borderWidth { return _borderWidth; }
+- (void)setCornerRadius:(int)r { _cornerRadius = r; }
+- (int)cornerRadius { return _cornerRadius; }
+- (void)setHidden:(BOOL)h { _hidden = h; }
+- (BOOL)hidden { return _hidden; }
+@end
+
+@interface UIGestureRecognizer : NSObject {
+	id _target;
+	SEL _action;
+	BOOL _enabled;
+}
+- (id)initWithTarget:(id)target action:(SEL)action;
+- (void)setEnabled:(BOOL)e;
+- (BOOL)enabled;
+- (int)fire;
+@end
+@implementation UIGestureRecognizer
+- (id)initWithTarget:(id)target action:(SEL)action {
+	self = [super init]; if (self) { _target = target; _action = action; _enabled = YES; } return self;
+}
+- (void)setEnabled:(BOOL)e { _enabled = e; }
+- (BOOL)enabled { return _enabled; }
+- (int)fire {
+	if (_enabled && _target && _action) { uik_msg1(_target, _action, self); return 1; }
+	return 0;
+}
+@end
+@interface UITapGestureRecognizer : UIGestureRecognizer
+@end
+@implementation UITapGestureRecognizer
 @end
 
 @interface UITouch : NSObject { int _x, _y, _phase; }
@@ -129,6 +247,7 @@ static void glyph_5x7(char c, uint8_t rows[7]) {
 - (void)fillRectX:(int)x y:(int)y w:(int)w h:(int)h color:(uint16_t)c;
 - (void)strokeRectX:(int)x y:(int)y w:(int)w h:(int)h color:(uint16_t)c;
 - (void)drawText:(const char *)s x:(int)x y:(int)y color:(uint16_t)fg scale:(int)sc;
+- (void)blitRGB565:(const uint16_t *)px x:(int)x y:(int)y w:(int)w h:(int)h maxW:(int)mw maxH:(int)mh;
 - (int)presentAndVerify;
 @end
 @implementation CGContext
@@ -158,6 +277,12 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 		cx += 6 * sc;
 	}
 }
+- (void)blitRGB565:(const uint16_t *)px x:(int)x y:(int)y w:(int)w h:(int)h maxW:(int)mw maxH:(int)mh {
+	if (!px) return;
+	for (int yy = 0; yy < h && yy < mh; yy++)
+		for (int xx = 0; xx < w && xx < mw; xx++)
+			put_px(_buf, x + xx, y + yy, px[yy * w + xx]);
+}
 - (int)presentAndVerify {
 	int fb = sys_open("/dev/fb0", 2, 0); if (fb < 0) return -1;
 	struct fb0_user_row row;
@@ -185,9 +310,18 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	NSInteger _tag;
 	BOOL _hidden;
 	UIColor *_bg;
+	CALayer *_layer;
 	NSArray *_subviews;
+	NSArray *_gestures;
 }
 - (void)setFrameX:(int)x y:(int)y w:(int)w h:(int)h;
+- (int)frameX;
+- (int)frameY;
+- (int)frameW;
+- (int)frameH;
+- (CALayer *)layer;
+- (void)addGestureRecognizer:(UIGestureRecognizer *)gr;
+- (int)fireGestures;
 - (void)setBackgroundColor:(UIColor *)c;
 - (void)setTag:(NSInteger)t;
 - (NSInteger)tag;
@@ -198,8 +332,23 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 - (void)drawInContext:(CGContext *)ctx;
 @end
 @implementation UIView
-- (id)init { self = [super init]; if (self) _subviews = [NSArray array]; return self; }
+- (id)init {
+	self = [super init];
+	if (self) { _subviews = [NSArray array]; _gestures = [NSArray array]; }
+	return self;
+}
 - (void)setFrameX:(int)x y:(int)y w:(int)w h:(int)h { _x = x; _y = y; _w = w; _h = h; }
+- (int)frameX { return _x; }
+- (int)frameY { return _y; }
+- (int)frameW { return _w; }
+- (int)frameH { return _h; }
+- (CALayer *)layer { if (!_layer) _layer = [[CALayer alloc] init]; return _layer; }
+- (void)addGestureRecognizer:(UIGestureRecognizer *)gr { if (gr) [_gestures addObject:gr]; }
+- (int)fireGestures {
+	int fired = 0; NSUInteger n = [_gestures count];
+	for (NSUInteger i = 0; i < n; i++) fired += [(UIGestureRecognizer *)[_gestures objectAtIndex:i] fire];
+	return fired;
+}
 - (void)setBackgroundColor:(UIColor *)c { _bg = c; }
 - (void)setTag:(NSInteger)t { _tag = t; }
 - (NSInteger)tag { return _tag; }
@@ -215,7 +364,7 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return (UIView *)0;
 }
 - (UIView *)hitTestX:(int)x y:(int)y {
-	if (_hidden || x < _x || x >= _x + _w || y < _y || y >= _y + _h) return (UIView *)0;
+	if (_hidden || (_layer && [_layer hidden]) || x < _x || x >= _x + _w || y < _y || y >= _y + _h) return (UIView *)0;
 	NSUInteger n = [_subviews count];
 	for (int i = (int)n - 1; i >= 0; i--) {
 		UIView *hit = [(UIView *)[_subviews objectAtIndex:(NSUInteger)i] hitTestX:x y:y];
@@ -224,8 +373,10 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return self;
 }
 - (void)drawInContext:(CGContext *)ctx {
-	if (_hidden) return;
-	if (_bg) [ctx fillRectX:_x y:_y w:_w h:_h color:[_bg rgb565]];
+	if (_hidden || (_layer && [_layer hidden])) return;
+	UIColor *bg = _bg ? _bg : (_layer ? [_layer backgroundColor] : (UIColor *)0);
+	if (bg) [ctx fillRectX:_x y:_y w:_w h:_h color:[bg rgb565]];
+	if (_layer && [_layer borderWidth] > 0) [ctx strokeRectX:_x y:_y w:_w h:_h color:0xffffu];
 	NSUInteger n = [_subviews count];
 	for (NSUInteger i = 0; i < n; i++) [(UIView *)[_subviews objectAtIndex:i] drawInContext:ctx];
 }
@@ -283,24 +434,229 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 }
 @end
 
-@interface UIWindow : UIView { UIView *_root; }
+@interface UIImage : NSObject { uint16_t *_pixels; int _w, _h; }
++ (UIImage *)imageWithRGB565Pixels:(const uint16_t *)px width:(int)w height:(int)h;
+- (int)width;
+- (int)height;
+- (const uint16_t *)pixels;
+@end
+@implementation UIImage
++ (UIImage *)imageWithRGB565Pixels:(const uint16_t *)px width:(int)w height:(int)h {
+	if (!px || w <= 0 || h <= 0 || w > 240 || h > 16) return (UIImage *)0;
+	UIImage *im = [[UIImage alloc] init]; if (!im) return im;
+	size_t nb = (size_t)(w * h) * 2ul;
+	im->_pixels = (uint16_t *)ios18_malloc(nb);
+	if (!im->_pixels) return (UIImage *)0;
+	ios18_memcpy(im->_pixels, px, nb); im->_w = w; im->_h = h;
+	return im;
+}
+- (int)width { return _w; }
+- (int)height { return _h; }
+- (const uint16_t *)pixels { return _pixels; }
+@end
+
+@interface UIImageView : UIView { UIImage *_image; }
+- (void)setImage:(UIImage *)img;
+@end
+@implementation UIImageView
+- (void)setImage:(UIImage *)img { _image = img; }
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	[super drawInContext:ctx];
+	if (_image && [_image pixels]) {
+		[ctx blitRGB565:[_image pixels] x:_x y:_y w:[_image width] h:[_image height] maxW:_w maxH:_h];
+	}
+}
+@end
+
+@interface UISwitch : UIControl { BOOL _on; }
+- (void)setOn:(BOOL)on;
+- (BOOL)isOn;
+@end
+@implementation UISwitch
+- (void)setOn:(BOOL)on { _on = on; }
+- (BOOL)isOn { return _on; }
+- (int)handleTapAtX:(int)x y:(int)y {
+	(void)x; (void)y; _on = _on ? NO : YES;
+	return [self sendActionsForControlEvents:0x1000u /* UIControlEventValueChanged */];
+}
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	[ctx fillRectX:_x y:_y w:_w h:_h color:(_on ? 0x3666u : 0x4208u)];
+	int kw = (_h > 4) ? (_h - 4) : 4, kx = _on ? (_x + _w - kw - 2) : (_x + 2);
+	[ctx fillRectX:kx y:_y + 2 w:kw h:kw color:0xffffu];
+}
+@end
+
+@interface UISlider : UIControl { double _value; }
+- (void)setValue:(double)v;
+- (double)value;
+@end
+@implementation UISlider
+- (void)setValue:(double)v { if (v < 0.0) v = 0.0; else if (v > 1.0) v = 1.0; _value = v; }
+- (double)value { return _value; }
+- (int)handleTapAtX:(int)x y:(int)y {
+	(void)y;
+	if (_w > 0) [self setValue:(double)(x - _x) / (double)_w];
+	return [self sendActionsForControlEvents:0x1000u];
+}
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	int cy = _y + _h / 2;
+	[ctx fillRectX:_x y:cy - 1 w:_w h:2 color:0x8410u];
+	int fw = (int)(_value * (double)_w);
+	[ctx fillRectX:_x y:cy - 1 w:fw h:2 color:0x03dfu];
+	[ctx fillRectX:_x + fw - 2 y:_y + 1 w:5 h:(_h > 2 ? _h - 2 : 2) color:0xffffu];
+}
+@end
+
+@interface UIProgressView : UIView { double _progress; }
+- (void)setProgress:(double)p;
+- (double)progress;
+@end
+@implementation UIProgressView
+- (void)setProgress:(double)p { if (p < 0.0) p = 0.0; else if (p > 1.0) p = 1.0; _progress = p; }
+- (double)progress { return _progress; }
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	[ctx fillRectX:_x y:_y w:_w h:_h color:0x2104u];
+	[ctx fillRectX:_x y:_y w:(int)(_progress * (double)_w) h:_h color:0x07ffu];
+}
+@end
+
+@class UINavigationController;
+@interface UIViewController : NSObject {
+	UIView *_view;
+	NSString *_title;
+	UINavigationController *_nav;
+	UIViewController *_presented;
+	BOOL _loaded;
+}
+- (UIView *)view;
+- (void)setTitle:(NSString *)t;
+- (NSString *)title;
+- (void)viewDidLoad;
+- (void)viewWillAppear:(BOOL)animated;
+- (void)viewDidAppear:(BOOL)animated;
+- (void)setNavigationController:(UINavigationController *)nav;
+- (UINavigationController *)navigationController;
+- (void)presentViewController:(UIViewController *)vc animated:(BOOL)anim completion:(id)comp;
+- (void)dismissViewControllerAnimated:(BOOL)anim completion:(id)comp;
+- (UIViewController *)presentedViewController;
+@end
+@implementation UIViewController
+- (UIView *)view {
+	if (!_view) {
+		_view = [[UIView alloc] init];
+		[_view setFrameX:0 y:0 w:240 h:16];
+		if (!_loaded) { _loaded = YES; [self viewDidLoad]; }
+	}
+	return _view;
+}
+- (void)setTitle:(NSString *)t { _title = t; }
+- (NSString *)title { return _title; }
+- (void)viewDidLoad {}
+- (void)viewWillAppear:(BOOL)animated { (void)animated; }
+- (void)viewDidAppear:(BOOL)animated { (void)animated; }
+- (void)setNavigationController:(UINavigationController *)nav { _nav = nav; }
+- (UINavigationController *)navigationController { return _nav; }
+- (void)presentViewController:(UIViewController *)vc animated:(BOOL)anim completion:(id)comp {
+	(void)comp; _presented = vc;
+	if (vc) { (void)[vc view]; [vc viewWillAppear:anim]; [vc viewDidAppear:anim]; }
+}
+- (void)dismissViewControllerAnimated:(BOOL)anim completion:(id)comp { (void)anim; (void)comp; _presented = (UIViewController *)0; }
+- (UIViewController *)presentedViewController { return _presented; }
+@end
+
+@interface UINavigationController : UIViewController {
+	NSArray *_stack;
+}
+- (id)initWithRootViewController:(UIViewController *)root;
+- (void)pushViewController:(UIViewController *)vc animated:(BOOL)anim;
+- (UIViewController *)popViewControllerAnimated:(BOOL)anim;
+- (UIViewController *)topViewController;
+- (NSArray *)viewControllers;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UINavigationController
+- (id)initWithRootViewController:(UIViewController *)root {
+	self = [super init];
+	if (self) {
+		_stack = [NSArray array];
+		if (root) [self pushViewController:root animated:NO];
+	}
+	return self;
+}
+- (void)pushViewController:(UIViewController *)vc animated:(BOOL)anim {
+	if (!vc) return;
+	[vc setNavigationController:self];
+	[_stack addObject:vc];
+	(void)[vc view]; [vc viewWillAppear:anim]; [vc viewDidAppear:anim];
+}
+- (UIViewController *)popViewControllerAnimated:(BOOL)anim {
+	NSUInteger n = [_stack count];
+	if (n <= 1ul) return (UIViewController *)0;
+	UIViewController *top = (UIViewController *)[_stack objectAtIndex:n - 1ul];
+	NSArray *ns = [NSArray array];
+	for (NSUInteger i = 0; i + 1ul < n; i++) [ns addObject:[_stack objectAtIndex:i]];
+	_stack = ns;
+	UIViewController *nt = [self topViewController];
+	if (nt) { [nt viewWillAppear:anim]; [nt viewDidAppear:anim]; }
+	return top;
+}
+- (UIViewController *)topViewController {
+	NSUInteger n = [_stack count];
+	return n ? (UIViewController *)[_stack objectAtIndex:n - 1ul] : (UIViewController *)0;
+}
+- (NSArray *)viewControllers { return _stack; }
+- (void)drawInContext:(CGContext *)ctx {
+	UIViewController *top = [self topViewController];
+	if (top) [[top view] drawInContext:ctx];
+	[ctx fillRectX:0 y:0 w:240 h:9 color:0x0015u];
+	if (top && [top title]) [ctx drawText:[[top title] UTF8String] x:4 y:1 color:0xffffu scale:1];
+}
+@end
+
+@interface UIWindow : UIView { UIView *_root; UIViewController *_rootVC; }
 - (void)setRootView:(UIView *)v;
+- (void)setRootViewController:(UIViewController *)vc;
 - (int)dispatchTouch:(UITouch *)touch;
 - (int)renderAndVerifyOnFB0;
 @end
 @implementation UIWindow
 - (void)setRootView:(UIView *)v { _root = v; }
+- (void)setRootViewController:(UIViewController *)vc {
+	_rootVC = vc;
+	if (vc) { [vc viewWillAppear:NO]; _root = [vc view]; [vc viewDidAppear:NO]; }
+}
 - (int)dispatchTouch:(UITouch *)touch {
-	if (!_root || !touch) return 0;
-	UIView *hit = [_root hitTestX:[touch locationX] y:[touch locationY]];
+	UIView *root = _root;
+	if (_rootVC && ((int (*)(id, SEL, SEL))objc_msgSend)(_rootVC, (SEL)"respondsToSelector:", (SEL)"topViewController")) {
+		UIViewController *top = (UIViewController *)objc_msgSend(_rootVC, (SEL)"topViewController");
+		if (top) root = [top view];
+	}
+	if (!root || !touch) return 0;
+	int tx = [touch locationX], ty = [touch locationY];
+	UIView *hit = [root hitTestX:tx y:ty];
 	if (!hit) return 0;
-	return [((UIControl *)hit) sendActionsForControlEvents:0x40u /* UIControlEventTouchUpInside */];
+	int total = [hit fireGestures];
+	SEL tapSel = (SEL)"handleTapAtX:y:";
+	if (((int (*)(id, SEL, SEL))objc_msgSend)(hit, (SEL)"respondsToSelector:", tapSel)) {
+		total += (int)(size_t)((id (*)(id, SEL, int, int))objc_msgSend)(hit, tapSel, tx, ty);
+	} else {
+		total += [((UIControl *)hit) sendActionsForControlEvents:0x40u /* UIControlEventTouchUpInside */];
+	}
+	return total;
 }
 - (int)renderAndVerifyOnFB0 {
 	CGContext *ctx = [[CGContext alloc] init]; if (!ctx) return -1;
 	[ctx clear:0x0008u];
 	[ctx strokeRectX:0 y:0 w:240 h:16 color:0x07ffu];
-	if (_root) [_root drawInContext:ctx];
+	if (_rootVC && ((int (*)(id, SEL, SEL))objc_msgSend)(_rootVC, (SEL)"respondsToSelector:", (SEL)"drawInContext:")) {
+		((void (*)(id, SEL, CGContext *))objc_msgSend)(_rootVC, (SEL)"drawInContext:", ctx);
+	} else if (_root) {
+		[_root drawInContext:ctx];
+	}
 	return [ctx presentAndVerify];
 }
 @end

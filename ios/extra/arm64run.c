@@ -64,7 +64,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_IMAGE_NAME       0x18000cu
 #define A64_HC_IMAGE_SLIDE      0x18000du
 
-#define A64_DYLIB_BUF_STRIDE    98304u /* 96 KB per dylib */
+#define A64_DYLIB_BUF_STRIDE    131072u /* 128 KB per dylib */
 #define A64_MAX_THREADS         8u
 #define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
@@ -76,7 +76,7 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[1572864]; /* 1.5 MB */
+static uint8_t g_img_arena[2097152]; /* 2.0 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
 static uint8_t g_mmap_pool[1048576]; /* 1 MB */
@@ -274,7 +274,7 @@ static void a64_ret_bsd(struct arm64_vm *vm, int32_t rc, int err) {
 	else { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = (uint64_t)(int64_t)rc; }
 }
 
-static void stat32_to_64(const uint8_t s32[96], uint8_t s64[144]) {
+static void stat32_to_64(const uint8_t s32[128], uint8_t s64[144]) {
 	a64_zero(s64, 144u);
 	a64_st32(s64 + 0, a64_ld32(s32 + 0));
 	a64_st16(s64 + 4, a64_ld16(s32 + 4));
@@ -291,10 +291,12 @@ static void stat32_to_64(const uint8_t s32[96], uint8_t s64[144]) {
 	a64_st64(s64 + 72, (uint64_t)a64_ld32(s32 + 48));
 	a64_st64(s64 + 80, (uint64_t)a64_ld32(s32 + 52));
 	a64_st64(s64 + 88, (uint64_t)a64_ld32(s32 + 56));
-	a64_st64(s64 + 96, a64_ld64(s32 + 60));
-	a64_st64(s64 + 104, a64_ld64(s32 + 68));
-	a64_st32(s64 + 112, a64_ld32(s32 + 76));
-	a64_st32(s64 + 116, a64_ld32(s32 + 80));
+	/* Natural ARM AAPCS 4-byte pad sits at s32+60 before 8-byte aligned st_size */
+	a64_st64(s64 + 96, a64_ld64(s32 + 64));
+	a64_st64(s64 + 104, a64_ld64(s32 + 72));
+	a64_st32(s64 + 112, a64_ld32(s32 + 80));
+	a64_st32(s64 + 116, a64_ld32(s32 + 84));
+	a64_st32(s64 + 120, a64_ld32(s32 + 88));
 }
 
 void host_syscall64(struct arm64_vm *vm) {
@@ -680,6 +682,12 @@ void host_syscall64(struct arm64_vm *vm) {
 		rc = sys6_cf(133, (uint32_t)vm->x[0], (uint32_t)bp, len, (uint32_t)vm->x[3], (uint32_t)tp, tol, &err);
 		a64_ret_bsd(vm, rc, err); return;
 	}
+	case 135u: { /* socketpair(domain, type, protocol, int rsv[2]) */
+		uint8_t *rp = a64_g2h(vm, vm->x[3], 8u, 1);
+		if (!rp) { a64_ret_bsd(vm, -1, 14); return; }
+		rc = sys4_cf(135, (uint32_t)vm->x[0], (uint32_t)vm->x[1], (uint32_t)vm->x[2], (uint32_t)rp, &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
 	case 138u: { /* utimes */
 		uint8_t *p1 = a64_g2h(vm, vm->x[0], 1u, 0);
 		uint8_t tv32[16];
@@ -735,6 +743,12 @@ void host_syscall64(struct arm64_vm *vm) {
 	case 199u:
 		rc = sys5_cf(199, (uint32_t)vm->x[0], 0u, (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), (uint32_t)vm->x[2], &err);
 		a64_ret_bsd(vm, rc, err); return;
+	case 200u: { /* truncate(path, off_t length) — 32-bit ARM AAPCS r1=0 pad */
+		uint8_t *p1 = a64_g2h(vm, vm->x[0], 1u, 0);
+		if (!p1) { a64_ret_bsd(vm, -1, 14); return; }
+		rc = sys4_cf(200, (uint32_t)p1, 0u, (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
 	case 201u:
 		rc = sys4_cf(201, (uint32_t)vm->x[0], 0u, (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), &err);
 		a64_ret_bsd(vm, rc, err); return;
