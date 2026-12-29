@@ -1293,6 +1293,106 @@ const char **objc_copyImageNames(uint32_t *outCount) {
 	arr[n] = (const char *)0;
 	return arr;
 }
+
+/* Method type encoding & per-image class reflection (#536) */
+static void objc_copy_type_str(const char *src, char *dst, size_t cap) {
+	if (!dst || cap == 0ul) return;
+	if (!src || !src[0]) { dst[0] = '\0'; return; }
+	size_t i = 0ul;
+	while (src[i] && i + 1ul < cap) {
+		char c = src[i];
+		if (c >= '0' && c <= '9') { if (i > 0ul) break; i++; continue; }
+		dst[i++] = c;
+		if (c != '^' && c != 'r' && c != 'n' && c != 'N' && c != 'o' && c != 'O' && c != 'R' && c != 'V') break;
+	}
+	dst[i] = '\0';
+}
+void method_getReturnType(const struct objc_method_handle *m, char *dst, size_t dst_len) {
+	objc_copy_type_str((m && m->types) ? m->types : "", dst, dst_len);
+}
+void method_getArgumentType(const struct objc_method_handle *m, uint32_t index, char *dst, size_t dst_len) {
+	if (!dst || dst_len == 0ul) return;
+	dst[0] = '\0';
+	if (!m || !m->types) return;
+	const char *p = m->types;
+	uint32_t cur = 0u;
+	while (*p) {
+		const char *start = p;
+		while (*p && (*p == 'r' || *p == 'n' || *p == 'N' || *p == 'o' || *p == 'O' || *p == 'R' || *p == 'V' || *p == '^')) p++;
+		if (*p == '{') { int d = 1; p++; while (*p && d > 0) { if (*p == '{') d++; else if (*p == '}') d--; p++; } }
+		else if (*p == '(') { int d = 1; p++; while (*p && d > 0) { if (*p == '(') d++; else if (*p == ')') d--; p++; } }
+		else if (*p == '[') { int d = 1; p++; while (*p && d > 0) { if (*p == '[') d++; else if (*p == ']') d--; p++; } }
+		else if (*p) p++;
+		size_t tlen = (size_t)(p - start);
+		while (*p >= '0' && *p <= '9') p++;
+		if (cur == index + 1u) {
+			if (tlen >= dst_len) tlen = dst_len - 1ul;
+			ios18_memcpy(dst, start, tlen); dst[tlen] = '\0'; return;
+		}
+		cur++;
+	}
+}
+const char *class_getImageName(Class cls) {
+	if (!cls) return (const char *)0;
+	uint32_t n = ios18_dyld_image_count();
+	const char *best = (const char *)0;
+	uint64_t best_base = 0ull, addr = (uint64_t)(size_t)cls;
+	for (uint32_t i = 0u; i < n; i++) {
+		uint64_t base = (uint64_t)(size_t)ios18_dyld_get_image_header(i);
+		if (base && base <= addr && base >= best_base && (addr - base) < 0x1000000ull) {
+			best_base = base; best = _dyld_get_image_name(i);
+		}
+	}
+	return best;
+}
+const char **objc_copyClassNamesForImage(const char *image, uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	if (!image) return (const char **)0;
+	char want[160];
+	size_t wi = 0ul;
+	while (image[wi] && wi + 1ul < sizeof(want)) { want[wi] = image[wi]; wi++; }
+	want[wi] = '\0';
+	uint32_t nimg = ios18_dyld_image_count();
+	if (nimg > 32u) nimg = 32u;
+	uint64_t bases[32];
+	uint8_t match[32];
+	for (uint32_t k = 0u; k < nimg; k++) {
+		bases[k] = (uint64_t)(size_t)ios18_dyld_get_image_header(k);
+		const char *nm = _dyld_get_image_name(k);
+		match[k] = (nm && ios18_strcmp(nm, want) == 0) ? 1u : 0u;
+	}
+	os_unfair_lock_lock(&g_objc_lock);
+	uint32_t cnt = 0u;
+	for (uint32_t i = 0u; i < g_nclasses; i++) {
+		uint64_t addr = (uint64_t)(size_t)g_classes[i], best_base = 0ull;
+		uint8_t is_hit = 0u;
+		for (uint32_t k = 0u; k < nimg; k++) {
+			if (bases[k] && bases[k] <= addr && bases[k] >= best_base && (addr - bases[k]) < 0x1000000ull) {
+				best_base = bases[k]; is_hit = match[k];
+			}
+		}
+		if (is_hit) cnt++;
+	}
+	if (cnt == 0u) { os_unfair_lock_unlock(&g_objc_lock); return (const char **)0; }
+	const char **arr = (const char **)ios18_malloc((size_t)(cnt + 1u) * sizeof(char *));
+	uint32_t out = 0u;
+	if (arr) {
+		for (uint32_t i = 0u; i < g_nclasses && out < cnt; i++) {
+			uint64_t addr = (uint64_t)(size_t)g_classes[i], best_base = 0ull;
+			uint8_t is_hit = 0u;
+			for (uint32_t k = 0u; k < nimg; k++) {
+				if (bases[k] && bases[k] <= addr && bases[k] >= best_base && (addr - bases[k]) < 0x1000000ull) {
+					best_base = bases[k]; is_hit = match[k];
+				}
+			}
+			if (is_hit) arr[out++] = class_getName(g_classes[i]);
+		}
+		arr[out] = (const char *)0;
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	if (outCount) *outCount = out;
+	return arr;
+}
 id objc_opt_new(Class cls) { return objc_alloc_init(cls); }
 Class objc_opt_class(id obj) { return obj ? obj->isa : (Class)0; }
 int objc_opt_isKindOfClass(id obj, Class cls) {

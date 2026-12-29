@@ -200,6 +200,11 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_STDCXX64_KVO_OBJC_HTTP_OK!' in txt
     assert 'CON:IOS18_STDCXX64_UI_LAYOUT_FB0_OK!' in txt
     assert 'CON:IOS18_STDCXX64_KERNEL_OK!' in txt
+    assert 'CON:IOS18_CRYPTO64_KEX_KDF_SHA3_OK!' in txt
+    assert 'CON:IOS18_CRYPTO64_EXCPTR_OBJC_OK!' in txt
+    assert 'CON:IOS18_CRYPTO64_URLDL_PROG_OK!' in txt
+    assert 'CON:IOS18_CRYPTO64_CG2D_FB0_OK!' in txt
+    assert 'CON:IOS18_CRYPTO64_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -293,6 +298,11 @@ assert 'CON:IOS18_STDCXX64_CXXABI_OK!' in txt
 assert 'CON:IOS18_STDCXX64_KVO_OBJC_HTTP_OK!' in txt
 assert 'CON:IOS18_STDCXX64_UI_LAYOUT_FB0_OK!' in txt
 assert 'CON:IOS18_STDCXX64_KERNEL_OK!' in txt
+assert 'CON:IOS18_CRYPTO64_KEX_KDF_SHA3_OK!' in txt
+assert 'CON:IOS18_CRYPTO64_EXCPTR_OBJC_OK!' in txt
+assert 'CON:IOS18_CRYPTO64_URLDL_PROG_OK!' in txt
+assert 'CON:IOS18_CRYPTO64_CG2D_FB0_OK!' in txt
+assert 'CON:IOS18_CRYPTO64_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

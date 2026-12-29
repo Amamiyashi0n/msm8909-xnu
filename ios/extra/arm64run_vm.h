@@ -145,8 +145,8 @@ struct arm64_vm {
 	uint64_t fault_pc;
 	uint64_t fault_addr;
 	uint32_t fault_insn;
-	struct arm64_seg tlb[4];
-	uint32_t tlb_epoch[4];
+	struct arm64_seg tlb[8];
+	uint32_t tlb_epoch[8];
 	uint64_t last_vmaddr;
 	uint64_t last_vmsize;
 	uint8_t *last_host;
@@ -261,7 +261,7 @@ static inline uint8_t *a64_g2h(struct arm64_vm *vm, uint64_t gva, uint64_t len, 
 		if (want_w && (vm->last_prot & 2u) == 0u) return (uint8_t *)0;
 		return vm->last_host + (size_t)(gva - vm->last_vmaddr);
 	}
-	uint32_t slot = (uint32_t)((gva >> 20) ^ (gva >> 12)) & 3u;
+	uint32_t slot = (uint32_t)((gva >> 16) ^ (gva >> 22)) & 7u;
 	if (vm->tlb_epoch[slot] == ep && ep != 0u &&
 	    gva >= vm->tlb[slot].vmaddr && gva - vm->tlb[slot].vmaddr <= vm->tlb[slot].vmsize &&
 	    len <= vm->tlb[slot].vmsize - (gva - vm->tlb[slot].vmaddr)) {
@@ -407,7 +407,7 @@ static inline int a64_guest_mprotect(struct arm64_vm *vm, uint64_t gva, uint64_t
 	a64_spin_lock(&sh->vm_lock);
 	for (uint32_t i = 0u; i < sh->nsegs; i++) {
 		struct arm64_seg *s = &sh->segs[i];
-		if (gva >= s->vmaddr && gva - s->vmaddr <= s->vmsize) {
+		if (s->prot != 0u && gva >= s->vmaddr && gva - s->vmaddr < s->vmsize) {
 			s->prot = prot & 7u;
 			a64_dmb();
 			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
@@ -2949,23 +2949,119 @@ static inline int a64_run_until_halt(struct arm64_vm *vm) {
 	uint64_t pc_base = 0ull, pc_end = 0ull;
 	uint8_t *pc_host = (uint8_t *)0;
 	uint32_t pc_ep = 0u;
+	uint64_t stk_base = 0ull, stk_end = 0ull;
+	uint8_t *stk_host = (uint8_t *)0;
+	uint32_t stk_ep = 0u;
+	uint64_t d0_base = 0ull, d0_end = 0ull;
+	uint8_t *d0_host = (uint8_t *)0;
+	uint32_t d0_prot = 0u, d0_ep = 0u;
+	uint64_t pc = vm->pc;
+	uint64_t max_steps = vm->max_steps;
 	while (!vm->halted) {
-		if (vm->steps >= vm->max_steps) return a64_fault(vm, -99, vm->pc, 0u);
-		uint64_t pc = a64_strip_pac(vm, vm->pc);
-		if (pc == A64_RET_SENTINEL) return 0;
+		if (__builtin_expect(vm->steps >= max_steps, 0)) { vm->pc = pc; return a64_fault(vm, -99, pc, 0u); }
+		if (__builtin_expect((pc >> 48) != 0ull, 0)) pc = a64_strip_pac(vm, pc);
+		if (__builtin_expect(pc == A64_RET_SENTINEL, 0)) { vm->pc = pc; return 0; }
 		uint32_t ep = sh->vm_epoch;
-		if (ep != pc_ep || ep == 0u || pc < pc_base || pc + 4ull > pc_end) {
+		if (__builtin_expect(ep != pc_ep || ep == 0u || pc < pc_base || pc + 4ull > pc_end, 0)) {
+			vm->pc = pc;
 			uint8_t *hp = a64_g2h(vm, pc, 4u, 0);
-			if (!hp) return a64_fault(vm, -20, vm->pc, 0u);
+			if (!hp) return a64_fault(vm, -20, pc, 0u);
 			pc_base = vm->last_vmaddr;
 			pc_end = pc_base + vm->last_vmsize;
 			pc_host = vm->last_host;
 			pc_ep = vm->last_epoch;
+			ep = pc_ep;
 		}
 		uint32_t insn = a64_ld32(pc_host + (size_t)(pc - pc_base));
+		/* Fast-path top hot AArch64 instructions without entering giant decode cascade */
+		if ((insn & 0x7c000000u) == 0x14000000u) { /* B / BL */
+			vm->steps++;
+			if (insn >> 31) vm->x[30] = pc + 4ull;
+			pc = (uint64_t)((int64_t)pc + ((int64_t)a64_sext(insn & 0x03ffffffu, 26u) << 2));
+			continue;
+		}
+		if (insn == 0xd65f03c0u) { /* RET x30 */
+			vm->steps++;
+			pc = vm->x[30];
+			continue;
+		}
+		if ((insn & 0xfe000010u) == 0x54000000u) { /* B.cond */
+			vm->steps++;
+			if (a64_cond(vm->nzcv, insn & 0xfu))
+				pc = (uint64_t)((int64_t)pc + ((int64_t)a64_sext((insn >> 5) & 0x7ffffu, 19u) << 2));
+			else pc += 4ull;
+			continue;
+		}
+		if ((insn & 0x7e000000u) == 0x34000000u) { /* CBZ / CBNZ */
+			vm->steps++;
+			uint32_t rt = insn & 31u;
+			uint64_t v = (rt == 31u) ? 0ull : ((insn >> 31) ? vm->x[rt] : (uint64_t)(uint32_t)vm->x[rt]);
+			if ((v != 0ull) == (((insn >> 24) & 1u) != 0u))
+				pc = (uint64_t)((int64_t)pc + ((int64_t)a64_sext((insn >> 5) & 0x7ffffu, 19u) << 2));
+			else pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xffe0ffe0u) == 0xaa0003e0u) { /* MOV Xd, Xm */
+			uint32_t rd = insn & 31u, rm = (insn >> 16) & 31u;
+			vm->steps++;
+			if (rd < 31u) vm->x[rd] = (rm < 31u) ? vm->x[rm] : 0ull;
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xbf800000u) == 0x91000000u) { /* ADD/SUB Xd|SP, Xn|SP, #imm12{,lsl #12} (non-setf) */
+			uint32_t rn = (insn >> 5) & 31u, rd = insn & 31u;
+			uint64_t imm = (uint64_t)((insn >> 10) & 0xfffu) << (((insn >> 22) & 1u) ? 12u : 0u);
+			uint64_t a = (rn == 31u) ? vm->sp : vm->x[rn];
+			uint64_t r = ((insn >> 30) & 1u) ? (a - imm) : (a + imm);
+			vm->steps++;
+			if (rd == 31u) vm->sp = r; else vm->x[rd] = r;
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0x9f000000u) == 0x90000000u) { /* ADRP */
+			uint32_t rd = insn & 31u;
+			uint64_t imm = a64_sext((((insn >> 5) & 0x7ffffu) << 2) | ((insn >> 29) & 0x3u), 21u);
+			vm->steps++;
+			if (rd < 31u) vm->x[rd] = (pc & ~0xfffull) + (imm << 12);
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xbf800000u) == 0xb9000000u) { /* LDR/STR 32/64-bit unsigned imm (fast stack/d0 TLB) */
+			uint32_t is_64 = (insn >> 30) & 1u;
+			uint32_t is_ld = (insn >> 22) & 1u;
+			uint32_t sz = is_64 ? 8u : 4u;
+			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u;
+			uint64_t addr = ((rn == 31u) ? vm->sp : vm->x[rn]) + ((uint64_t)((insn >> 10) & 0xfffu) << (is_64 ? 3u : 2u));
+			uint8_t *hp = (uint8_t *)0;
+			if (rn == 31u && stk_ep == ep && addr >= stk_base && addr + sz <= stk_end) {
+				hp = stk_host + (size_t)(addr - stk_base);
+			} else if (d0_ep == ep && addr >= d0_base && addr + sz <= d0_end && (is_ld || (d0_prot & 2u))) {
+				hp = d0_host + (size_t)(addr - d0_base);
+			} else if (stk_ep == ep && addr >= stk_base && addr + sz <= stk_end) {
+				hp = stk_host + (size_t)(addr - stk_base);
+			} else {
+				vm->pc = pc;
+				hp = a64_g2h(vm, addr, sz, !is_ld);
+				if (!hp) return a64_fault(vm, -34, addr, insn);
+				if (rn == 31u) { stk_base = vm->last_vmaddr; stk_end = stk_base + vm->last_vmsize; stk_host = vm->last_host; stk_ep = vm->last_epoch; }
+				else { d0_base = vm->last_vmaddr; d0_end = d0_base + vm->last_vmsize; d0_host = vm->last_host; d0_prot = vm->last_prot; d0_ep = vm->last_epoch; }
+			}
+			vm->steps++;
+			if (is_ld) {
+				if (rt < 31u) vm->x[rt] = is_64 ? a64_ld64(hp) : (uint64_t)a64_ld32(hp);
+			} else {
+				uint64_t v = (rt < 31u) ? vm->x[rt] : 0ull;
+				if (is_64) a64_st64(hp, v); else a64_st32(hp, (uint32_t)v);
+			}
+			pc += 4ull;
+			continue;
+		}
+		vm->pc = pc;
 		int rc = a64_step_insn(vm, insn);
-		if (rc != 0) return rc;
+		if (__builtin_expect(rc != 0, 0)) return rc;
+		pc = vm->pc;
 	}
+	vm->pc = pc;
 	return vm->exit_code;
 }
 

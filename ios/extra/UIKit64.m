@@ -2256,12 +2256,16 @@ void CGContextDrawRadialGradient(void *c, CGPoint c0, double r0, CGPoint c1, dou
 	double mr = (r1 > r0) ? r1 : r0; if (mr < 1.0) mr = 1.0;
 	double minx = ((p0.x < p1.x) ? p0.x : p1.x) - mr, maxx = ((p0.x > p1.x) ? p0.x : p1.x) + mr;
 	double miny = ((p0.y < p1.y) ? p0.y : p1.y) - mr, maxy = ((p0.y > p1.y) ? p0.y : p1.y) + mr;
+	double r0sq = r0 * r0, r1sq = r1 * r1;
 	for (int y = (int)miny; y <= (int)maxy; y++) {
+		double dy = (double)y + 0.5 - p0.y, dy2 = dy * dy;
 		for (int x = (int)minx; x <= (int)maxx; x++) {
-			double dx = (double)x + 0.5 - p0.x, dy = (double)y + 0.5 - p0.y;
-			double d = sqrt(dx * dx + dy * dy);
-			double t = (r1 > r0) ? ((d - r0) / (r1 - r0)) : ((d <= r0) ? 0.0 : 1.0);
-			if (t < 0.0) t = 0.0; else if (t > 1.0) t = 1.0;
+			double dx = (double)x + 0.5 - p0.x;
+			double d2 = dx * dx + dy2;
+			double t;
+			if (d2 <= r0sq) t = 0.0;
+			else if (d2 >= r1sq) t = 1.0;
+			else t = (r1 > r0) ? ((sqrt(d2) - r0) / (r1 - r0)) : 1.0;
 			uint8_t col[4];
 			for (int k = 0; k < 4; k++) col[k] = (uint8_t)((double)col0[k] * (1.0 - t) + (double)col1[k] * t + 0.5);
 			cg_blend_px(ctx, x, y, col);
@@ -2363,5 +2367,70 @@ void CGContextDrawRadialGradient(void *c, CGPoint c0, double r0, CGPoint c1, dou
 	if (_target && _action && class_respondsToSelector(object_getClass(_target), _action)) {
 		((void (*)(id, SEL, id))objc_msgSend)(_target, _action, self);
 	}
+}
+@end
+
+/* ==== #536: CGContextStrokeEllipseInRect/AddArc/AddQuadCurveToPoint, sizeToFit/sizeThatFits:, scrollRectToVisible: ==== */
+void CGContextStrokeEllipseInRect(void *c, CGRect r) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	double cx = tr.origin.x + tr.size.width * 0.5, cy = tr.origin.y + tr.size.height * 0.5;
+	double rx = tr.size.width * 0.5, ry = tr.size.height * 0.5;
+	if (rx <= 0.0 || ry <= 0.0) return;
+	for (int i = 0; i < 36; i++) {
+		double a = (double)i * (6.283185307179586 / 36.0);
+		int px = (int)(cx + rx * cos(a) + 0.5), py = (int)(cy + ry * sin(a) + 0.5);
+		cg_blend_px(ctx, px, py, ctx->st.stroke);
+	}
+}
+void CGContextAddArc(void *c, double cx, double cy, double rad, double a0, double a1, int clockwise) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	if (clockwise && a1 > a0) a1 -= 6.283185307179586;
+	if (!clockwise && a1 < a0) a1 += 6.283185307179586;
+	for (int i = 0; i <= 16; i++) {
+		double t = (double)i / 16.0, a = a0 + (a1 - a0) * t;
+		double x = cx + rad * cos(a), y = cy + rad * sin(a);
+		if (i == 0 && ctx->npts == 0u) CGContextMoveToPoint(c, x, y);
+		else CGContextAddLineToPoint(c, x, y);
+	}
+}
+void CGContextAddQuadCurveToPoint(void *c, double cpx, double cpy, double x, double y) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx || ctx->npts == 0u) return;
+	double x0 = ctx->pts[ctx->npts - 1u].x, y0 = ctx->pts[ctx->npts - 1u].y;
+	for (int i = 1; i <= 8; i++) {
+		double t = (double)i / 8.0, u = 1.0 - t;
+		double px = u * u * x0 + 2.0 * u * t * cpx + t * t * x;
+		double py = u * u * y0 + 2.0 * u * t * cpy + t * t * y;
+		CGContextAddLineToPoint(c, px, py);
+	}
+}
+
+@interface UIView (LayoutFit536)
+- (CGSize)sizeThatFits:(CGSize)size;
+- (void)sizeToFit;
+@end
+@implementation UIView (LayoutFit536)
+- (CGSize)sizeThatFits:(CGSize)size {
+	(void)size;
+	return (CGSize){ (double)_w, (double)_h };
+}
+- (void)sizeToFit {
+	CGSize s = [self sizeThatFits:(CGSize){ (double)_w, (double)_h }];
+	if (s.width >= 0.0 && s.height >= 0.0) [self setFrame:(CGRect){ { (double)_x, (double)_y }, s }];
+}
+@end
+
+@interface UIScrollView (Scroll536)
+- (void)scrollRectToVisible:(CGRect)rect animated:(BOOL)animated;
+@end
+@implementation UIScrollView (Scroll536)
+- (void)scrollRectToVisible:(CGRect)rect animated:(BOOL)animated {
+	(void)animated;
+	int nx = _offsetX, ny = _offsetY;
+	if (rect.origin.x < (double)nx) nx = (int)rect.origin.x;
+	else if (rect.origin.x + rect.size.width > (double)(nx + _w)) nx = (int)(rect.origin.x + rect.size.width) - _w;
+	if (rect.origin.y < (double)ny) ny = (int)rect.origin.y;
+	else if (rect.origin.y + rect.size.height > (double)(ny + _h)) ny = (int)(rect.origin.y + rect.size.height) - _h;
+	[self setContentOffsetX:nx y:ny];
 }
 @end

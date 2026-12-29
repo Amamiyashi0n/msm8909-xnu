@@ -5014,3 +5014,160 @@ struct f64_undo_act { id target; SEL sel; id obj; };
 }
 - (void)dealloc { [self removeAllActions]; [super dealloc]; }
 @end
+
+/* ==== #536: NSHTTPURLResponse metadata, NSProgress, NSURLSessionUploadTask & NSURLSessionDownloadTask ==== */
+@interface NSHTTPURLResponse (Meta536)
+- (NSString *)MIMEType;
+- (NSString *)textEncodingName;
+- (long long)expectedContentLength;
+@end
+@implementation NSHTTPURLResponse (Meta536)
+- (NSString *)MIMEType {
+	NSString *ct = [self valueForHTTPHeaderField:@"Content-Type"];
+	if (!ct) return (NSString *)0;
+	const char *s = [ct UTF8String]; if (!s) return (NSString *)0;
+	while (*s == ' ' || *s == '\t') s++;
+	char buf[128]; size_t i = 0ul;
+	while (s[i] && s[i] != ';' && i + 1ul < sizeof(buf)) {
+		char c = s[i];
+		if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+		buf[i++] = c;
+	}
+	while (i > 0ul && (buf[i - 1ul] == ' ' || buf[i - 1ul] == '\t')) i--;
+	buf[i] = '\0';
+	return (i > 0ul) ? [NSString stringWithUTF8String:buf] : (NSString *)0;
+}
+- (NSString *)textEncodingName {
+	NSString *ct = [self valueForHTTPHeaderField:@"Content-Type"];
+	if (!ct) return (NSString *)0;
+	const char *s = [ct UTF8String]; if (!s) return (NSString *)0;
+	const char *p = s;
+	while (*p) {
+		if ((p[0] == 'c' || p[0] == 'C') && (p[1] == 'h' || p[1] == 'H') &&
+		    (p[2] == 'a' || p[2] == 'A') && (p[3] == 'r' || p[3] == 'R') &&
+		    (p[4] == 's' || p[4] == 'S') && (p[5] == 'e' || p[5] == 'E') &&
+		    (p[6] == 't' || p[6] == 'T') && p[7] == '=') {
+			p += 8;
+			while (*p == ' ' || *p == '\t' || *p == '"') p++;
+			char buf[64]; size_t i = 0ul;
+			while (p[i] && p[i] != ';' && p[i] != '"' && p[i] != ' ' && p[i] != '\t' && i + 1ul < sizeof(buf)) {
+				buf[i] = p[i]; i++;
+			}
+			buf[i] = '\0';
+			return (i > 0ul) ? [NSString stringWithUTF8String:buf] : (NSString *)0;
+		}
+		p++;
+	}
+	return (NSString *)0;
+}
+- (long long)expectedContentLength { return (long long)f64_parse_content_length(_headers); }
+@end
+
+@interface NSProgress : NSObject {
+	int64_t _total;
+	int64_t _completed;
+	volatile uint32_t _cancelled;
+}
++ (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
+- (int64_t)totalUnitCount;
+- (void)setTotalUnitCount:(int64_t)v;
+- (int64_t)completedUnitCount;
+- (void)setCompletedUnitCount:(int64_t)v;
+- (double)fractionCompleted;
+- (void)cancel;
+- (BOOL)isCancelled;
+- (BOOL)isFinished;
+@end
+@implementation NSProgress
++ (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount {
+	NSProgress *p = [[self alloc] init]; if (p) p->_total = unitCount; return p;
+}
+- (int64_t)totalUnitCount { return _total; }
+- (void)setTotalUnitCount:(int64_t)v { _total = v; }
+- (int64_t)completedUnitCount { return _completed; }
+- (void)setCompletedUnitCount:(int64_t)v { _completed = v; }
+- (double)fractionCompleted { return (_total <= 0ll) ? 0.0 : ((double)_completed / (double)_total); }
+- (void)cancel { __atomic_store_n(&_cancelled, 1u, __ATOMIC_RELEASE); }
+- (BOOL)isCancelled { return __atomic_load_n(&_cancelled, __ATOMIC_ACQUIRE) ? YES : NO; }
+- (BOOL)isFinished { return (_total > 0ll && _completed >= _total) ? YES : NO; }
+@end
+
+@interface NSURLSessionUploadTask : NSURLSessionDataTask
+@end
+@implementation NSURLSessionUploadTask
+@end
+
+@interface NSURLSessionDownloadTask : NSURLSessionDataTask {
+	NSURLSessionDataTask *_inner;
+}
+- (id)initWithURL:(NSURL *)url completion:(void (^)(NSURL *, NSHTTPURLResponse *, NSError *))comp;
+@end
+@implementation NSURLSessionDownloadTask
+- (id)initWithURL:(NSURL *)url completion:(void (^)(NSURL *, NSHTTPURLResponse *, NSError *))comp {
+	self = [super init];
+	if (self) {
+		void (^cb)(NSURL *, NSHTTPURLResponse *, NSError *) = comp ? (void (^)(NSURL *, NSHTTPURLResponse *, NSError *))_Block_copy((const void *)comp) : (void (^)(NSURL *, NSHTTPURLResponse *, NSError *))0;
+		NSURLSessionDownloadTask *me = self;
+		_inner = (NSURLSessionDataTask *)objc_retain([[NSURLSessionDataTask alloc] initWithRequest:[NSURLRequest requestWithURL:url] completion:^(NSData *data, NSHTTPURLResponse *resp, NSError *err) {
+			if (err || !data) {
+				if (cb) { cb((NSURL *)0, resp, err); _Block_release((const void *)cb); }
+				return;
+			}
+			char path[64];
+			ios18_snprintf(path, sizeof(path), "/tmp/nsdl_%lu", (unsigned long)[me taskIdentifier]);
+			NSString *nsPath = [NSString stringWithUTF8String:path];
+			int fd = sys_open(path, 1 | 0x0200 | 0x0400, 0644);
+			int ok = 0;
+			if (fd >= 0) {
+				const uint8_t *bp = (const uint8_t *)[data bytes]; size_t rem = [data length], off = 0ul;
+				ok = 1;
+				while (off < rem) {
+					long w = sys_write(fd, bp + off, rem - off);
+					if (w <= 0) { ok = 0; break; }
+					off += (size_t)w;
+				}
+				(void)sys_close(fd);
+			}
+			if (cb) {
+				if (ok) cb([NSURL fileURLWithPath:nsPath], resp, (NSError *)0);
+				else cb((NSURL *)0, resp, [NSError errorWithDomain:@"NSURLErrorDomain" code:-3000 userInfo:(id)0]);
+				_Block_release((const void *)cb);
+			}
+		}]);
+	}
+	return self;
+}
+- (void)resume { if (_inner) [_inner resume]; }
+- (void)cancel { [super cancel]; if (_inner) [_inner cancel]; }
+- (void)dealloc { objc_release(_inner); [super dealloc]; }
+@end
+
+@interface NSURLSession (Tasks536)
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)req fromData:(NSData *)bodyData completionHandler:(void (^)(NSData *, NSHTTPURLResponse *, NSError *))comp;
+- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSURL *, NSHTTPURLResponse *, NSError *))comp;
+@end
+@implementation NSURLSession (Tasks536)
+- (NSURLSessionUploadTask *)uploadTaskWithRequest:(NSURLRequest *)req fromData:(NSData *)bodyData completionHandler:(void (^)(NSData *, NSHTTPURLResponse *, NSError *))comp {
+	NSMutableURLRequest *mr = (NSMutableURLRequest *)[NSMutableURLRequest requestWithURL:req ? [req URL] : (NSURL *)0];
+	if (req) {
+		NSString *m = [req HTTPMethod];
+		if (m && strcasecmp([m UTF8String], "GET") != 0) [mr setHTTPMethod:m];
+		else [mr setHTTPMethod:@"POST"];
+		NSDictionary *hs = [req allHTTPHeaderFields];
+		if (hs) {
+			NSArray *ks = [hs allKeys];
+			for (NSUInteger i = 0; i < [ks count]; i++) {
+				NSString *k = (NSString *)[ks objectAtIndex:i];
+				[mr setValue:(NSString *)[hs objectForKey:k] forHTTPHeaderField:k];
+			}
+		}
+	} else {
+		[mr setHTTPMethod:@"POST"];
+	}
+	if (bodyData) [mr setHTTPBody:bodyData];
+	return [[NSURLSessionUploadTask alloc] initWithRequest:mr completion:comp];
+}
+- (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSURL *, NSHTTPURLResponse *, NSError *))comp {
+	return [[NSURLSessionDownloadTask alloc] initWithURL:url completion:comp];
+}
+@end
