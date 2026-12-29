@@ -35,6 +35,7 @@ extern int   ios18_pthread_key_create(uint32_t *out_key, void (*dtor)(void *));
 extern int   ios18_pthread_setspecific(uint32_t key, const void *val);
 extern void *ios18_pthread_getspecific(uint32_t key);
 extern uint64_t ios18_pthread_self(void);
+extern int   ios18_sched_yield(void);
 
 struct objc_class;
 typedef struct objc_class *Class;
@@ -72,14 +73,14 @@ struct objc_category {
 
 void *_objc_empty_cache[2] = { (void *)0, (void *)0 };
 
-#define MAX_OBJC_CLASSES 128u
-#define MAX_OBJC_DYNMETH 256u
-#define MAX_OBJC_SELS    256u
-#define MAX_RC_ENTRIES   1024u
-#define MAX_WEAK_ENTRIES 256u
-#define MAX_POOL_ITEMS   128u
-#define MAX_ASSOC_ENTS   256u
-#define OBJC_CACHE_SIZE  256u
+#define MAX_OBJC_CLASSES 256u
+#define MAX_OBJC_DYNMETH 512u
+#define MAX_OBJC_SELS    512u
+#define MAX_RC_ENTRIES   4096u
+#define MAX_WEAK_ENTRIES 512u
+#define MAX_POOL_ITEMS   512u
+#define MAX_ASSOC_ENTS   512u
+#define OBJC_CACHE_SIZE  512u
 
 static os_unfair_lock g_objc_lock = { 0u };
 static Class g_classes[MAX_OBJC_CLASSES];
@@ -97,11 +98,13 @@ struct rc_ent { id obj; int32_t count; uint32_t deallocating; };
 static struct rc_ent g_rc[MAX_RC_ENTRIES];
 struct weak_ent { id *loc; id target; };
 static struct weak_ent g_weak[MAX_WEAK_ENTRIES];
+static uint32_t g_nweak_active = 0u;
 struct pool_state { id items[MAX_POOL_ITEMS]; uint32_t top; };
 static uint32_t g_pool_key = 0u;
 static struct pool_state g_main_pool;
 struct assoc_ent { id obj; const void *key; id val; uint32_t policy; };
 static struct assoc_ent g_assoc[MAX_ASSOC_ENTS];
+static uint32_t g_nassoc_active = 0u;
 struct init_ent { Class cls; volatile uint32_t state; uint32_t _pad; volatile uint64_t owner_tid; };
 static struct init_ent g_inited_cls[MAX_OBJC_CLASSES];
 static uint32_t g_ninited_cls = 0u;
@@ -325,21 +328,54 @@ static void objc_scan_all_images(void) {
 	for (uint32_t i = 0u; i < n; i++) objc_scan_image_header(ios18_dyld_get_image_header(i));
 }
 
-/* Side-table ARC + zeroing weak references */
+/* Side-table ARC + zeroing weak references (O(1) open-addressing hash + backward-shift delete) */
+static uint32_t rc_hash(id obj) {
+	uint64_t x = (uint64_t)(size_t)obj >> 4;
+	x ^= x >> 16;
+	x *= 0x9e3779b1ull;
+	return (uint32_t)(x & (MAX_RC_ENTRIES - 1u));
+}
+static int rc_find_locked(id obj) {
+	uint32_t h = rc_hash(obj);
+	for (uint32_t p = 0u; p < MAX_RC_ENTRIES; p++) {
+		uint32_t idx = (h + p) & (MAX_RC_ENTRIES - 1u);
+		id cur = g_rc[idx].obj;
+		if (cur == obj) return (int)idx;
+		if (cur == (id)0) return -1;
+	}
+	return -1;
+}
+static void rc_erase_locked(uint32_t idx) {
+	g_rc[idx].obj = (id)0; g_rc[idx].count = 0; g_rc[idx].deallocating = 0u;
+	uint32_t hole = idx;
+	for (uint32_t step = 1u; step < MAX_RC_ENTRIES; step++) {
+		uint32_t cur = (idx + step) & (MAX_RC_ENTRIES - 1u);
+		if (g_rc[cur].obj == (id)0) break;
+		uint32_t want = rc_hash(g_rc[cur].obj);
+		if (((hole - want) & (MAX_RC_ENTRIES - 1u)) < ((cur - want) & (MAX_RC_ENTRIES - 1u))) {
+			g_rc[hole] = g_rc[cur];
+			g_rc[cur].obj = (id)0; g_rc[cur].count = 0; g_rc[cur].deallocating = 0u;
+			hole = cur;
+		}
+	}
+}
 void objc_track_alloc(id obj) {
 	if (!obj) return;
 	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
-		if (g_rc[i].obj == (id)0) { g_rc[i].obj = obj; g_rc[i].count = 1; g_rc[i].deallocating = 0u; break; }
+	uint32_t h = rc_hash(obj);
+	for (uint32_t p = 0u; p < MAX_RC_ENTRIES; p++) {
+		uint32_t idx = (h + p) & (MAX_RC_ENTRIES - 1u);
+		if (g_rc[idx].obj == (id)0 || g_rc[idx].obj == obj) {
+			g_rc[idx].obj = obj; g_rc[idx].count = 1; g_rc[idx].deallocating = 0u; break;
+		}
 	}
 	os_unfair_lock_unlock(&g_objc_lock);
 }
 id objc_retain(id obj) {
 	if (!obj) return (id)0;
 	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
-		if (g_rc[i].obj == obj) { if (!g_rc[i].deallocating) g_rc[i].count++; break; }
-	}
+	int idx = rc_find_locked(obj);
+	if (idx >= 0 && !g_rc[idx].deallocating) g_rc[idx].count++;
 	os_unfair_lock_unlock(&g_objc_lock);
 	return obj;
 }
@@ -347,44 +383,52 @@ size_t objc_get_retain_count(id obj) {
 	if (!obj) return 0ul;
 	size_t rc = 1ul;
 	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
-		if (g_rc[i].obj == obj) { rc = (g_rc[i].count > 0) ? (size_t)g_rc[i].count : 0ul; break; }
-	}
+	int idx = rc_find_locked(obj);
+	if (idx >= 0) rc = (g_rc[idx].count > 0) ? (size_t)g_rc[idx].count : 0ul;
 	os_unfair_lock_unlock(&g_objc_lock);
 	return rc;
 }
 void objc_release(id obj) {
 	if (!obj) return;
 	int do_dealloc = 0;
-	uint32_t rc_idx = 0u;
 	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
-		if (g_rc[i].obj == obj) {
-			if (g_rc[i].deallocating) break;
-			if (--g_rc[i].count <= 0) {
-				g_rc[i].deallocating = 1u;
+	int idx = rc_find_locked(obj);
+	if (idx >= 0 && !g_rc[idx].deallocating) {
+		if (--g_rc[idx].count <= 0) {
+			g_rc[idx].deallocating = 1u;
+			if (g_nweak_active > 0u) {
 				for (uint32_t w = 0u; w < MAX_WEAK_ENTRIES; w++) {
 					if (g_weak[w].target == obj) {
 						if (g_weak[w].loc) *g_weak[w].loc = (id)0;
 						g_weak[w].loc = (id *)0; g_weak[w].target = (id)0;
+						if (g_nweak_active > 0u) g_nweak_active--;
 					}
 				}
-				rc_idx = i;
-				do_dealloc = 1;
 			}
-			break;
+			do_dealloc = 1;
 		}
 	}
 	os_unfair_lock_unlock(&g_objc_lock);
 	if (do_dealloc) {
 		SEL dsel = sel_registerName("dealloc");
 		(void)objc_msgSend(obj, dsel);
+		id assoc_rel[32]; uint32_t nrel = 0u;
 		os_unfair_lock_lock(&g_objc_lock);
-		if (g_rc[rc_idx].obj == obj) { g_rc[rc_idx].obj = (id)0; g_rc[rc_idx].count = 0; g_rc[rc_idx].deallocating = 0u; }
-		for (uint32_t a = 0u; a < MAX_ASSOC_ENTS; a++) {
-			if (g_assoc[a].obj == obj) { g_assoc[a].obj = (id)0; g_assoc[a].key = (const void *)0; g_assoc[a].val = (id)0; g_assoc[a].policy = 0u; }
+		int idx2 = rc_find_locked(obj);
+		if (idx2 >= 0) rc_erase_locked((uint32_t)idx2);
+		if (g_nassoc_active > 0u) {
+			for (uint32_t a = 0u; a < MAX_ASSOC_ENTS; a++) {
+				if (g_assoc[a].obj == obj) {
+					uint32_t pol = g_assoc[a].policy;
+					id av = g_assoc[a].val;
+					g_assoc[a].obj = (id)0; g_assoc[a].key = (const void *)0; g_assoc[a].val = (id)0; g_assoc[a].policy = 0u;
+					if (g_nassoc_active > 0u) g_nassoc_active--;
+					if (av && (pol == 1u || pol == 769u || pol == 3u || pol == 771u) && nrel < 32u) assoc_rel[nrel++] = av;
+				}
+			}
 		}
 		os_unfair_lock_unlock(&g_objc_lock);
+		for (uint32_t r = 0u; r < nrel; r++) objc_release(assoc_rel[r]);
 		/* Free only after clearing side-table slots so another core cannot reuse obj mid-teardown. */
 		ios18_free(obj);
 	}
@@ -421,12 +465,17 @@ void objc_storeStrong(id *loc, id obj) {
 id objc_storeWeak(id *loc, id obj) {
 	if (!loc) return (id)0;
 	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t w = 0u; w < MAX_WEAK_ENTRIES; w++) {
-		if (g_weak[w].loc == loc) { g_weak[w].loc = (id *)0; g_weak[w].target = (id)0; }
+	if (g_nweak_active > 0u) {
+		for (uint32_t w = 0u; w < MAX_WEAK_ENTRIES; w++) {
+			if (g_weak[w].loc == loc) {
+				g_weak[w].loc = (id *)0; g_weak[w].target = (id)0;
+				if (g_nweak_active > 0u) g_nweak_active--;
+			}
+		}
 	}
 	if (obj) {
 		for (uint32_t w = 0u; w < MAX_WEAK_ENTRIES; w++) {
-			if (!g_weak[w].loc) { g_weak[w].loc = loc; g_weak[w].target = obj; break; }
+			if (!g_weak[w].loc) { g_weak[w].loc = loc; g_weak[w].target = obj; g_nweak_active++; break; }
 		}
 	}
 	*loc = obj;
@@ -439,9 +488,8 @@ id objc_loadWeakRetained(id *loc) {
 	os_unfair_lock_lock(&g_objc_lock);
 	id o = *loc;
 	if (o) {
-		for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
-			if (g_rc[i].obj == o) { if (g_rc[i].deallocating) o = (id)0; else g_rc[i].count++; break; }
-		}
+		int idx = rc_find_locked(o);
+		if (idx >= 0) { if (g_rc[idx].deallocating) o = (id)0; else g_rc[idx].count++; }
 	}
 	os_unfair_lock_unlock(&g_objc_lock);
 	return o;
@@ -465,6 +513,7 @@ int objc_sync_enter(id obj) {
 			return 0;
 		}
 		os_unfair_lock_unlock(&st->guard);
+		(void)ios18_sched_yield();
 	}
 }
 int objc_sync_exit(id obj) {
@@ -631,8 +680,14 @@ void objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy) 
 		if (!g_assoc[i].obj && slot < 0) slot = (int)i;
 	}
 	if (slot >= 0) {
-		if (val) { g_assoc[slot].obj = obj; g_assoc[slot].key = key; g_assoc[slot].val = stored; g_assoc[slot].policy = policy; }
-		else { g_assoc[slot].obj = (id)0; g_assoc[slot].key = (const void *)0; g_assoc[slot].val = (id)0; g_assoc[slot].policy = 0u; }
+		int was_used = (g_assoc[slot].obj != (id)0);
+		if (val) {
+			g_assoc[slot].obj = obj; g_assoc[slot].key = key; g_assoc[slot].val = stored; g_assoc[slot].policy = policy;
+			if (!was_used) g_nassoc_active++;
+		} else {
+			g_assoc[slot].obj = (id)0; g_assoc[slot].key = (const void *)0; g_assoc[slot].val = (id)0; g_assoc[slot].policy = 0u;
+			if (was_used && g_nassoc_active > 0u) g_nassoc_active--;
+		}
 	}
 	os_unfair_lock_unlock(&g_objc_lock);
 	if (old && (old_pol == 1u || old_pol == 769u || old_pol == 3u || old_pol == 771u)) objc_release(old);
@@ -640,11 +695,31 @@ void objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy) 
 id objc_getAssociatedObject(id obj, const void *key) {
 	if (!obj || !key) return (id)0;
 	os_unfair_lock_lock(&g_objc_lock);
-	for (uint32_t i = 0u; i < MAX_ASSOC_ENTS; i++) {
-		if (g_assoc[i].obj == obj && g_assoc[i].key == key) { id v = g_assoc[i].val; os_unfair_lock_unlock(&g_objc_lock); return v; }
+	if (g_nassoc_active > 0u) {
+		for (uint32_t i = 0u; i < MAX_ASSOC_ENTS; i++) {
+			if (g_assoc[i].obj == obj && g_assoc[i].key == key) { id v = g_assoc[i].val; os_unfair_lock_unlock(&g_objc_lock); return v; }
+		}
 	}
 	os_unfair_lock_unlock(&g_objc_lock);
 	return (id)0;
+}
+void objc_removeAssociatedObjects(id obj) {
+	if (!obj) return;
+	id rel[32]; uint32_t nrel = 0u;
+	os_unfair_lock_lock(&g_objc_lock);
+	if (g_nassoc_active > 0u) {
+		for (uint32_t a = 0u; a < MAX_ASSOC_ENTS; a++) {
+			if (g_assoc[a].obj == obj) {
+				uint32_t pol = g_assoc[a].policy;
+				id av = g_assoc[a].val;
+				g_assoc[a].obj = (id)0; g_assoc[a].key = (const void *)0; g_assoc[a].val = (id)0; g_assoc[a].policy = 0u;
+				if (g_nassoc_active > 0u) g_nassoc_active--;
+				if (av && (pol == 1u || pol == 769u || pol == 3u || pol == 771u) && nrel < 32u) rel[nrel++] = av;
+			}
+		}
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	for (uint32_t r = 0u; r < nrel; r++) objc_release(rel[r]);
 }
 void method_exchangeImplementations(Class cls, SEL s1, SEL s2) {
 	if (!cls || !s1 || !s2) return;
@@ -717,16 +792,20 @@ static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
 }
 
 static volatile uint32_t g_resolving_depth = 0u;
-IMP objc_lookup_imp(id self, SEL sel) {
-	if (!self || !sel) return (IMP)0;
+struct objc_dispatch_res { IMP imp; id target; };
+
+struct objc_dispatch_res objc_lookup_imp_ex(id self, SEL sel) {
+	struct objc_dispatch_res out = { (IMP)0, self };
+	if (!self || !sel) return out;
 	struct objc_class_ro *iro = cls_ro(self->isa);
 	int is_meta = (iro && (iro->flags & 1u));
 	if (is_meta && ios18_strcmp(sel, "load") != 0 && ios18_strcmp(sel, "initialize") != 0)
 		maybe_call_initialize((Class)self);
 	IMP found = lookup_imp_on_class(self->isa, sel);
-	if (found) return found;
+	if (found) { out.imp = found; return out; }
 	if (!is_meta && ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
 	    ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
+	    ios18_strcmp(sel, "forwardingTargetForSelector:") != 0 &&
 	    __atomic_load_n(&g_resolving_depth, __ATOMIC_ACQUIRE) == 0u) {
 		IMP res = lookup_imp_on_class(self->isa->isa, "resolveInstanceMethod:");
 		if (res) {
@@ -735,6 +814,19 @@ IMP objc_lookup_imp(id self, SEL sel) {
 			(void)rfn(self->isa, sel_registerName("resolveInstanceMethod:"), sel);
 			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
 			found = lookup_imp_on_class(self->isa, sel);
+			if (found) { out.imp = found; return out; }
+		}
+		/* Fast forwarding: -[self forwardingTargetForSelector:sel] */
+		IMP fwd_imp = lookup_imp_on_class(self->isa, "forwardingTargetForSelector:");
+		if (fwd_imp) {
+			__atomic_fetch_add(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
+			id (*ffn)(id, SEL, SEL) = (id (*)(id, SEL, SEL))fwd_imp;
+			id target = ffn(self, sel_registerName("forwardingTargetForSelector:"), sel);
+			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
+			if (target && target != self) {
+				IMP timp = lookup_imp_on_class(target->isa, sel);
+				if (timp) { out.imp = timp; out.target = target; return out; }
+			}
 		}
 	} else if (is_meta && ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
 	           ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
@@ -748,7 +840,11 @@ IMP objc_lookup_imp(id self, SEL sel) {
 			found = lookup_imp_on_class(self->isa, sel);
 		}
 	}
-	return found;
+	out.imp = found;
+	return out;
+}
+IMP objc_lookup_imp(id self, SEL sel) {
+	return objc_lookup_imp_ex(self, sel).imp;
 }
 IMP class_getMethodImplementation(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel); }
 IMP objc_lookup_super_imp(struct objc_super *sup, SEL sel) {
@@ -1060,8 +1156,9 @@ __asm__(
 	"    stp q2, q3, [sp, #112]\n"
 	"    stp q4, q5, [sp, #144]\n"
 	"    stp q6, q7, [sp, #176]\n"
-	"    bl _objc_lookup_imp\n"
+	"    bl _objc_lookup_imp_ex\n"
 	"    mov x16, x0\n"
+	"    mov x17, x1\n"
 	"    ldp q6, q7, [sp, #176]\n"
 	"    ldp q4, q5, [sp, #144]\n"
 	"    ldp q2, q3, [sp, #112]\n"
@@ -1073,10 +1170,17 @@ __asm__(
 	"    ldp x0, x1, [sp, #0]\n"
 	"    add sp, sp, #208\n"
 	"    cbz x16, L_msg_nil\n"
+	"    mov x0, x17\n"
 	"    br x16\n"
 	"L_msg_nil:\n"
 	"    mov x0, #0\n"
 	"    mov x1, #0\n"
+	"    mov x2, #0\n"
+	"    mov x3, #0\n"
+	"    movi v0.2d, #0\n"
+	"    movi v1.2d, #0\n"
+	"    movi v2.2d, #0\n"
+	"    movi v3.2d, #0\n"
 	"    ret\n"
 	"\n"
 	".align 4\n"
@@ -1111,6 +1215,12 @@ __asm__(
 	"L_sup_nil:\n"
 	"    mov x0, #0\n"
 	"    mov x1, #0\n"
+	"    mov x2, #0\n"
+	"    mov x3, #0\n"
+	"    movi v0.2d, #0\n"
+	"    movi v1.2d, #0\n"
+	"    movi v2.2d, #0\n"
+	"    movi v3.2d, #0\n"
 	"    ret\n"
 	"\n"
 	".align 4\n"
@@ -1145,5 +1255,11 @@ __asm__(
 	"L_sup1_nil:\n"
 	"    mov x0, #0\n"
 	"    mov x1, #0\n"
+	"    mov x2, #0\n"
+	"    mov x3, #0\n"
+	"    movi v0.2d, #0\n"
+	"    movi v1.2d, #0\n"
+	"    movi v2.2d, #0\n"
+	"    movi v3.2d, #0\n"
 	"    ret\n"
 );

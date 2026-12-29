@@ -538,6 +538,50 @@ static inline int a64_apply_bind_stream(
 	return 0;
 }
 
+static inline int a64_read_chained_import(
+	const uint8_t *base, uint32_t fix_sz, uint32_t imp_off, uint32_t syms_off,
+	uint32_t imp_cnt, uint32_t imp_fmt, uint32_t ord,
+	int *lib_ord_out, int *weak_out, const char **name_out, int64_t *addend_out)
+{
+	if (ord >= imp_cnt) return -14;
+	if (imp_fmt == 1u) { /* DYLD_CHAINED_IMPORT (4 B) */
+		if (imp_off + (ord + 1u) * 4u > fix_sz) return -14;
+		uint32_t imp = a64_ld32(base + imp_off + ord * 4u);
+		uint32_t lo = imp & 0xffu, noff = imp >> 9;
+		if (syms_off + noff >= fix_sz) return -14;
+		*lib_ord_out = (lo >= 0xf1u) ? (int)(signed char)lo : (int)lo;
+		*weak_out = ((imp >> 8) & 1u) != 0u;
+		*name_out = (const char *)(base + syms_off + noff);
+		*addend_out = 0;
+		return 0;
+	}
+	if (imp_fmt == 2u) { /* DYLD_CHAINED_IMPORT_ADDEND (8 B) */
+		if (imp_off + (ord + 1u) * 8u > fix_sz) return -14;
+		uint32_t imp = a64_ld32(base + imp_off + ord * 8u);
+		int32_t add = (int32_t)a64_ld32(base + imp_off + ord * 8u + 4u);
+		uint32_t lo = imp & 0xffu, noff = imp >> 9;
+		if (syms_off + noff >= fix_sz) return -14;
+		*lib_ord_out = (lo >= 0xf1u) ? (int)(signed char)lo : (int)lo;
+		*weak_out = ((imp >> 8) & 1u) != 0u;
+		*name_out = (const char *)(base + syms_off + noff);
+		*addend_out = (int64_t)add;
+		return 0;
+	}
+	if (imp_fmt == 3u) { /* DYLD_CHAINED_IMPORT_ADDEND64 (16 B) */
+		if (imp_off + (ord + 1u) * 16u > fix_sz) return -14;
+		uint64_t w0 = a64_ld64(base + imp_off + ord * 16u);
+		uint64_t w1 = a64_ld64(base + imp_off + ord * 16u + 8u);
+		uint32_t lo = (uint32_t)(w0 & 0xffffull), noff = (uint32_t)(w0 >> 32);
+		if (syms_off + noff >= fix_sz) return -14;
+		*lib_ord_out = (lo >= 0xfff1u) ? (int)(int16_t)lo : (int)lo;
+		*weak_out = ((w0 >> 16) & 1ull) != 0ull;
+		*name_out = (const char *)(base + syms_off + noff);
+		*addend_out = (int64_t)w1;
+		return 0;
+	}
+	return -12;
+}
+
 static inline int a64_apply_chained_fixups(
 	struct arm64_vm *vm, const struct a64_loaded_img *img,
 	const struct a64_loaded_img *dylibs, uint32_t ndylibs)
@@ -558,7 +602,7 @@ static inline int a64_apply_chained_fixups(
 	const uint8_t *base = img->file + img->fix_off;
 	uint32_t starts_off = a64_ld32(base + 4), imp_off = a64_ld32(base + 8);
 	uint32_t syms_off = a64_ld32(base + 12), imp_cnt = a64_ld32(base + 16), imp_fmt = a64_ld32(base + 20);
-	if (starts_off + 4u > img->fix_sz || imp_fmt != 1u) return -12;
+	if (starts_off + 4u > img->fix_sz || imp_fmt < 1u || imp_fmt > 3u) return -12;
 
 	const uint8_t *st = base + starts_off;
 	uint32_t seg_cnt = a64_ld32(st);
@@ -569,7 +613,7 @@ static inline int a64_apply_chained_fixups(
 		uint16_t pg_sz = a64_ld16(si_ptr + 4), ptr_fmt = a64_ld16(si_ptr + 6);
 		uint64_t seg_off = a64_ld64(si_ptr + 8);
 		uint16_t pg_cnt = a64_ld16(si_ptr + 20);
-		uint32_t stride = (ptr_fmt == 1u || ptr_fmt == 12u) ? 8u : 4u;
+		uint32_t stride = (ptr_fmt == 1u || ptr_fmt == 9u || ptr_fmt == 12u) ? 8u : 4u;
 		uint64_t seg_va = img->text_base + seg_off;
 		for (uint16_t pi = 0u; pi < pg_cnt; pi++) {
 			uint16_t pstart = a64_ld16(si_ptr + 22u + (uint32_t)pi * 2u);
@@ -585,43 +629,40 @@ static inline int a64_apply_chained_fixups(
 					next = (uint32_t)((raw >> 51) & 0xfffu);
 					if (is_bind) {
 						uint32_t ord = (uint32_t)(raw & 0xffffffull);
-						uint64_t addend = (raw >> 24) & 0xffull;
-						if (ord >= imp_cnt || imp_off + (ord + 1u) * 4u > img->fix_sz) return -14;
-						uint32_t imp = a64_ld32(base + imp_off + ord * 4u);
-						int lib_ord = (int)(imp & 0xffu), weak_imp = ((imp >> 8) & 1u) != 0u;
-						uint32_t noff = imp >> 9;
-						if (syms_off + noff >= img->fix_sz) return -14;
+						int64_t addend = (int64_t)((raw >> 24) & 0xffull), imp_add = 0;
+						int lib_ord = 0, weak_imp = 0; const char *sname = (const char *)0;
+						int irc = a64_read_chained_import(base, img->fix_sz, imp_off, syms_off, imp_cnt, imp_fmt, ord, &lib_ord, &weak_imp, &sname, &imp_add);
+						if (irc != 0) return irc;
 						uint64_t sym_va = 0ull;
-						if (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, (const char *)(base + syms_off + noff), &sym_va) != 0) {
+						if (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, sname, &sym_va) != 0) {
 							if (weak_imp) { a64_st64(hp, 0ull); sh->fixups_applied++; if (next == 0u) break; cur_va += (uint64_t)next * (uint64_t)stride; continue; }
 							return -15;
 						}
-						a64_st64(hp, sym_va + addend);
+						a64_st64(hp, (uint64_t)((int64_t)sym_va + addend + imp_add));
 					} else {
 						uint64_t tgt = raw & 0xfffffffffull, hi8 = (raw >> 36) & 0xffull;
 						a64_st64(hp, ((ptr_fmt == 6u) ? (img->text_base + tgt) : (img->slide + tgt)) | (hi8 << 56));
 					}
-				} else if (ptr_fmt == 1u || ptr_fmt == 12u) {
+				} else if (ptr_fmt == 1u || ptr_fmt == 9u || ptr_fmt == 12u) {
 					int is_auth = (raw >> 63) != 0ull, is_bind = ((raw >> 62) & 1ull) != 0ull;
 					next = (uint32_t)((raw >> 51) & 0x7ffu);
 					if (is_bind) {
 						uint32_t ord = (ptr_fmt == 12u) ? (uint32_t)(raw & 0xffffffull) : (uint32_t)(raw & 0xffffull);
-						if (ord >= imp_cnt || imp_off + (ord + 1u) * 4u > img->fix_sz) return -14;
-						uint32_t imp = a64_ld32(base + imp_off + ord * 4u);
-						int lib_ord = (int)(imp & 0xffu), weak_imp = ((imp >> 8) & 1u) != 0u;
-						uint32_t noff = imp >> 9;
-						if (syms_off + noff >= img->fix_sz) return -14;
+						int64_t inline_add = is_auth ? 0 : (int64_t)a64_sext((raw >> 32) & 0x7ffffull, 19u);
+						int64_t imp_add = 0; int lib_ord = 0, weak_imp = 0; const char *sname = (const char *)0;
+						int irc = a64_read_chained_import(base, img->fix_sz, imp_off, syms_off, imp_cnt, imp_fmt, ord, &lib_ord, &weak_imp, &sname, &imp_add);
+						if (irc != 0) return irc;
 						uint64_t sym_va = 0ull;
-						if (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, (const char *)(base + syms_off + noff), &sym_va) != 0) {
+						if (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, sname, &sym_va) != 0) {
 							if (weak_imp) { a64_st64(hp, 0ull); sh->fixups_applied++; if (next == 0u) break; cur_va += (uint64_t)next * (uint64_t)stride; continue; }
 							return -15;
 						}
-						a64_st64(hp, sym_va);
+						a64_st64(hp, (uint64_t)((int64_t)sym_va + inline_add + imp_add));
 					} else if (is_auth) {
 						a64_st64(hp, img->text_base + (raw & 0xffffffffull));
 					} else {
 						uint64_t tgt = raw & 0x7ffffffffffull, hi8 = (raw >> 43) & 0xffull;
-						a64_st64(hp, ((ptr_fmt == 12u) ? (img->text_base + tgt) : (img->slide + tgt)) | (hi8 << 56));
+						a64_st64(hp, ((ptr_fmt == 12u || ptr_fmt == 9u) ? (img->text_base + tgt) : (img->slide + tgt)) | (hi8 << 56));
 					}
 				} else return -16;
 				sh->fixups_applied++;

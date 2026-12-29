@@ -105,7 +105,7 @@ chmod 0755 "${EXTRA_STAGE}/libobjc64.dylib"
 echo "  /extra/libobjc64.dylib: $(wc -c < "${EXTRA_STAGE}/libobjc64.dylib") bytes (arm64 ObjC runtime iOS 18.0)"
 
 # Genuine 64-bit ARM64 iOS 18.0 Foundation.framework
-clang -target arm64-apple-ios18.0 -fPIC -Oz -fno-objc-arc -ffreestanding -fno-stack-protector -fno-builtin \
+clang -target arm64-apple-ios18.0 -fPIC -Oz -fblocks -fno-objc-arc -ffreestanding -fno-stack-protector -fno-builtin \
   -mno-outline-atomics -Wno-objc-root-class -c "${IOS_DIR}/extra/Foundation64.m" -o "${STAGE_DIR}/Foundation64.o"
 ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
   -install_name /System/Library/Frameworks/Foundation.framework/Foundation \
@@ -239,6 +239,19 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_eco64"
 echo "  /extra/ios18_eco64: $(wc -c < "${EXTRA_STAGE}/ios18_eco64") bytes (arm64 Crypto/zlib/CF/UIKit64 eco)"
+
+# Deep closure: ARMv8.3+FP16+CASP, AES-256/SHA-512/HMAC/PBKDF2, zlib BTYPE=2/gzip, NSCoder, NSURLSession HTTP/1.1, CoreGraphics (#532)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fstack-protector-strong -fno-exceptions -fno-rtti -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16 \
+  -c "${IOS_DIR}/extra/ios18_net64.mm" -o "${STAGE_DIR}/ios18_net64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_net64" "${STAGE_DIR}/ios18_net64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_net64"
+echo "  /extra/ios18_net64: $(wc -c < "${EXTRA_STAGE}/ios18_net64") bytes (arm64 FP16/CASP/HTTP/CG net64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

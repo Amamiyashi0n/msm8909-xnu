@@ -180,6 +180,11 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_ECO64_CF_FOUND_REGEX_OK!' in txt
     assert 'CON:IOS18_ECO64_UIKIT_MODAL_SEG_OK!' in txt
     assert 'CON:IOS18_ECO64_KERNEL_OK!' in txt
+    assert 'CON:IOS18_NET64_ISA_CRYPTO_ZLIB_OK!' in txt
+    assert 'CON:IOS18_NET64_OBJC_FOUND_CODER_OK!' in txt
+    assert 'CON:IOS18_NET64_URLSESSION_HTTP_OK!' in txt
+    assert 'CON:IOS18_NET64_CG_FB0_OK!' in txt
+    assert 'CON:IOS18_NET64_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -253,6 +258,11 @@ assert 'CON:IOS18_ECO64_ABI_CRYPTO_ZLIB_OK!' in txt
 assert 'CON:IOS18_ECO64_CF_FOUND_REGEX_OK!' in txt
 assert 'CON:IOS18_ECO64_UIKIT_MODAL_SEG_OK!' in txt
 assert 'CON:IOS18_ECO64_KERNEL_OK!' in txt
+assert 'CON:IOS18_NET64_ISA_CRYPTO_ZLIB_OK!' in txt
+assert 'CON:IOS18_NET64_OBJC_FOUND_CODER_OK!' in txt
+assert 'CON:IOS18_NET64_URLSESSION_HTTP_OK!' in txt
+assert 'CON:IOS18_NET64_CG_FB0_OK!' in txt
+assert 'CON:IOS18_NET64_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

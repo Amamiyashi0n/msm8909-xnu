@@ -39,6 +39,269 @@ extern Class object_getClass(id obj);
 extern int ios18_strcmp(const char *a, const char *b);
 extern void *ios18_memset(void *dst, int c, size_t n);
 extern size_t ios18_strlen(const char *s);
+extern double sin(double x);
+extern double cos(double x);
+extern double fabs(double x);
+
+/* ==== #532: CoreGraphics Geometry, Affine Transforms & Offscreen CGBitmapContext C API ==== */
+typedef struct { double x; double y; } CGPoint;
+typedef struct { double width; double height; } CGSize;
+typedef struct { CGPoint origin; CGSize size; } CGRect;
+typedef struct { double a, b, c, d, tx, ty; } CGAffineTransform;
+
+const CGPoint CGPointZero = { 0.0, 0.0 };
+const CGSize  CGSizeZero  = { 0.0, 0.0 };
+const CGRect  CGRectZero  = { { 0.0, 0.0 }, { 0.0, 0.0 } };
+const CGAffineTransform CGAffineTransformIdentity = { 1.0, 0.0, 0.0, 1.0, 0.0, 0.0 };
+
+CGRect CGRectInset(CGRect r, double dx, double dy) {
+	CGRect out = { { r.origin.x + dx, r.origin.y + dy }, { r.size.width - 2.0 * dx, r.size.height - 2.0 * dy } };
+	if (out.size.width < 0.0) out.size.width = 0.0;
+	if (out.size.height < 0.0) out.size.height = 0.0;
+	return out;
+}
+CGRect CGRectOffset(CGRect r, double dx, double dy) {
+	CGRect out = { { r.origin.x + dx, r.origin.y + dy }, r.size };
+	return out;
+}
+BOOL CGRectContainsPoint(CGRect r, CGPoint p) {
+	return (p.x >= r.origin.x && p.x < r.origin.x + r.size.width &&
+	        p.y >= r.origin.y && p.y < r.origin.y + r.size.height) ? YES : NO;
+}
+BOOL CGRectIntersectsRect(CGRect a, CGRect b) {
+	return (a.origin.x < b.origin.x + b.size.width && b.origin.x < a.origin.x + a.size.width &&
+	        a.origin.y < b.origin.y + b.size.height && b.origin.y < a.origin.y + a.size.height) ? YES : NO;
+}
+CGRect CGRectIntersection(CGRect a, CGRect b) {
+	if (!CGRectIntersectsRect(a, b)) return CGRectZero;
+	double x0 = (a.origin.x > b.origin.x) ? a.origin.x : b.origin.x;
+	double y0 = (a.origin.y > b.origin.y) ? a.origin.y : b.origin.y;
+	double x1 = (a.origin.x + a.size.width < b.origin.x + b.size.width) ? (a.origin.x + a.size.width) : (b.origin.x + b.size.width);
+	double y1 = (a.origin.y + a.size.height < b.origin.y + b.size.height) ? (a.origin.y + a.size.height) : (b.origin.y + b.size.height);
+	CGRect out = { { x0, y0 }, { x1 - x0, y1 - y0 } };
+	return out;
+}
+CGRect CGRectUnion(CGRect a, CGRect b) {
+	double x0 = (a.origin.x < b.origin.x) ? a.origin.x : b.origin.x;
+	double y0 = (a.origin.y < b.origin.y) ? a.origin.y : b.origin.y;
+	double x1 = (a.origin.x + a.size.width > b.origin.x + b.size.width) ? (a.origin.x + a.size.width) : (b.origin.x + b.size.width);
+	double y1 = (a.origin.y + a.size.height > b.origin.y + b.size.height) ? (a.origin.y + a.size.height) : (b.origin.y + b.size.height);
+	CGRect out = { { x0, y0 }, { x1 - x0, y1 - y0 } };
+	return out;
+}
+BOOL CGRectEqualToRect(CGRect a, CGRect b) {
+	return (a.origin.x == b.origin.x && a.origin.y == b.origin.y &&
+	        a.size.width == b.size.width && a.size.height == b.size.height) ? YES : NO;
+}
+CGAffineTransform CGAffineTransformMakeTranslation(double tx, double ty) {
+	CGAffineTransform t = { 1.0, 0.0, 0.0, 1.0, tx, ty }; return t;
+}
+CGAffineTransform CGAffineTransformMakeScale(double sx, double sy) {
+	CGAffineTransform t = { sx, 0.0, 0.0, sy, 0.0, 0.0 }; return t;
+}
+CGAffineTransform CGAffineTransformMakeRotation(double ang) {
+	double c = cos(ang), s = sin(ang);
+	CGAffineTransform t = { c, s, -s, c, 0.0, 0.0 }; return t;
+}
+CGAffineTransform CGAffineTransformConcat(CGAffineTransform t1, CGAffineTransform t2) {
+	CGAffineTransform r = {
+		t1.a * t2.a + t1.b * t2.c,
+		t1.a * t2.b + t1.b * t2.d,
+		t1.c * t2.a + t1.d * t2.c,
+		t1.c * t2.b + t1.d * t2.d,
+		t1.tx * t2.a + t1.ty * t2.c + t2.tx,
+		t1.tx * t2.b + t1.ty * t2.d + t2.ty
+	};
+	return r;
+}
+CGAffineTransform CGAffineTransformInvert(CGAffineTransform t) {
+	double det = t.a * t.d - t.b * t.c;
+	if (fabs(det) < 1e-12) return t;
+	double inv = 1.0 / det;
+	CGAffineTransform r = {
+		t.d * inv, -t.b * inv, -t.c * inv, t.a * inv,
+		(t.c * t.ty - t.d * t.tx) * inv,
+		(t.b * t.tx - t.a * t.ty) * inv
+	};
+	return r;
+}
+CGPoint CGPointApplyAffineTransform(CGPoint p, CGAffineTransform t) {
+	CGPoint r = { t.a * p.x + t.c * p.y + t.tx, t.b * p.x + t.d * p.y + t.ty }; return r;
+}
+CGRect CGRectApplyAffineTransform(CGRect r, CGAffineTransform t) {
+	CGPoint c[4] = {
+		CGPointApplyAffineTransform((CGPoint){ r.origin.x, r.origin.y }, t),
+		CGPointApplyAffineTransform((CGPoint){ r.origin.x + r.size.width, r.origin.y }, t),
+		CGPointApplyAffineTransform((CGPoint){ r.origin.x, r.origin.y + r.size.height }, t),
+		CGPointApplyAffineTransform((CGPoint){ r.origin.x + r.size.width, r.origin.y + r.size.height }, t)
+	};
+	double minx = c[0].x, maxx = c[0].x, miny = c[0].y, maxy = c[0].y;
+	for (int i = 1; i < 4; i++) {
+		if (c[i].x < minx) minx = c[i].x; if (c[i].x > maxx) maxx = c[i].x;
+		if (c[i].y < miny) miny = c[i].y; if (c[i].y > maxy) maxy = c[i].y;
+	}
+	CGRect out = { { minx, miny }, { maxx - minx, maxy - miny } }; return out;
+}
+
+struct cg_color_space { uint32_t kind; };
+struct cg_image { size_t w, h; uint8_t *rgba; };
+struct cg_gstate { CGAffineTransform ctm; uint8_t fill[4], stroke[4]; double line_w; };
+struct cg_bctx {
+	uint8_t *data;
+	int owns_data;
+	size_t w, h, bpr;
+	struct cg_gstate st;
+	struct cg_gstate stack[8];
+	uint32_t sp;
+	CGPoint pts[32];
+	uint32_t npts;
+};
+static struct cg_color_space g_cs_rgb = { 1u };
+void *CGColorSpaceCreateDeviceRGB(void) { return &g_cs_rgb; }
+void  CGColorSpaceRelease(void *cs) { (void)cs; }
+static uint8_t cg_clamp_u8(double v) { if (v <= 0.0) return 0u; if (v >= 1.0) return 255u; return (uint8_t)(v * 255.0 + 0.5); }
+static void cg_blend_px(struct cg_bctx *ctx, int x, int y, const uint8_t col[4]) {
+	if (x < 0 || y < 0 || (size_t)x >= ctx->w || (size_t)y >= ctx->h) return;
+	uint8_t *p = ctx->data + (size_t)y * ctx->bpr + (size_t)x * 4ul;
+	uint32_t a = col[3];
+	if (a == 255u) { p[0] = col[0]; p[1] = col[1]; p[2] = col[2]; p[3] = 255u; }
+	else if (a > 0u) {
+		uint32_t ia = 255u - a;
+		p[0] = (uint8_t)((col[0] * a + p[0] * ia) / 255u);
+		p[1] = (uint8_t)((col[1] * a + p[1] * ia) / 255u);
+		p[2] = (uint8_t)((col[2] * a + p[2] * ia) / 255u);
+		p[3] = (uint8_t)(a + (p[3] * ia) / 255u);
+	}
+}
+void *CGBitmapContextCreate(void *data, size_t w, size_t h, size_t bpc, size_t bpr, void *cs, uint32_t info) {
+	(void)bpc; (void)cs; (void)info;
+	if (w == 0ul || h == 0ul || w > 512ul || h > 512ul) return (void *)0;
+	if (bpr == 0ul) bpr = w * 4ul;
+	struct cg_bctx *ctx = (struct cg_bctx *)ios18_malloc(sizeof(*ctx));
+	if (!ctx) return (void *)0;
+	ios18_memset(ctx, 0, sizeof(*ctx));
+	if (data) { ctx->data = (uint8_t *)data; ctx->owns_data = 0; }
+	else {
+		ctx->data = (uint8_t *)ios18_malloc(bpr * h);
+		if (!ctx->data) { ios18_free(ctx); return (void *)0; }
+		ios18_memset(ctx->data, 0, bpr * h); ctx->owns_data = 1;
+	}
+	ctx->w = w; ctx->h = h; ctx->bpr = bpr;
+	ctx->st.ctm = CGAffineTransformIdentity;
+	ctx->st.fill[3] = 255u; ctx->st.stroke[3] = 255u; ctx->st.line_w = 1.0;
+	return ctx;
+}
+void *CGBitmapContextGetData(void *c) { return c ? ((struct cg_bctx *)c)->data : (void *)0; }
+size_t CGBitmapContextGetWidth(void *c) { return c ? ((struct cg_bctx *)c)->w : 0ul; }
+size_t CGBitmapContextGetHeight(void *c) { return c ? ((struct cg_bctx *)c)->h : 0ul; }
+void CGContextRelease(void *c) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (!ctx) return;
+	if (ctx->owns_data && ctx->data) ios18_free(ctx->data);
+	ios18_free(ctx);
+}
+void CGContextSaveGState(void *c) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx && ctx->sp < 8u) ctx->stack[ctx->sp++] = ctx->st;
+}
+void CGContextRestoreGState(void *c) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx && ctx->sp > 0u) ctx->st = ctx->stack[--ctx->sp];
+}
+void CGContextTranslateCTM(void *c, double tx, double ty) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) ctx->st.ctm = CGAffineTransformConcat(CGAffineTransformMakeTranslation(tx, ty), ctx->st.ctm);
+}
+void CGContextScaleCTM(void *c, double sx, double sy) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) ctx->st.ctm = CGAffineTransformConcat(CGAffineTransformMakeScale(sx, sy), ctx->st.ctm);
+}
+void CGContextConcatCTM(void *c, CGAffineTransform t) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) ctx->st.ctm = CGAffineTransformConcat(t, ctx->st.ctm);
+}
+CGAffineTransform CGContextGetCTM(void *c) {
+	return c ? ((struct cg_bctx *)c)->st.ctm : CGAffineTransformIdentity;
+}
+void CGContextSetRGBFillColor(void *c, double r, double g, double b, double a) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) { ctx->st.fill[0] = cg_clamp_u8(r); ctx->st.fill[1] = cg_clamp_u8(g); ctx->st.fill[2] = cg_clamp_u8(b); ctx->st.fill[3] = cg_clamp_u8(a); }
+}
+void CGContextSetRGBStrokeColor(void *c, double r, double g, double b, double a) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) { ctx->st.stroke[0] = cg_clamp_u8(r); ctx->st.stroke[1] = cg_clamp_u8(g); ctx->st.stroke[2] = cg_clamp_u8(b); ctx->st.stroke[3] = cg_clamp_u8(a); }
+}
+void CGContextSetLineWidth(void *c, double w) { struct cg_bctx *ctx = (struct cg_bctx *)c; if (ctx && w > 0.0) ctx->st.line_w = w; }
+void CGContextClearRect(void *c, CGRect r) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	int x0 = (int)tr.origin.x, y0 = (int)tr.origin.y, x1 = (int)(tr.origin.x + tr.size.width), y1 = (int)(tr.origin.y + tr.size.height);
+	for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+		if (x >= 0 && y >= 0 && (size_t)x < ctx->w && (size_t)y < ctx->h) ios18_memset(ctx->data + (size_t)y * ctx->bpr + (size_t)x * 4ul, 0, 4ul);
+	}
+}
+void CGContextFillRect(void *c, CGRect r) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	int x0 = (int)tr.origin.x, y0 = (int)tr.origin.y, x1 = (int)(tr.origin.x + tr.size.width), y1 = (int)(tr.origin.y + tr.size.height);
+	for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) cg_blend_px(ctx, x, y, ctx->st.fill);
+}
+static void cg_draw_line(struct cg_bctx *ctx, int x0, int y0, int x1, int y1) {
+	int dx = (x1 > x0) ? (x1 - x0) : (x0 - x1), sx = (x0 < x1) ? 1 : -1;
+	int dy = -((y1 > y0) ? (y1 - y0) : (y0 - y1)), sy = (y0 < y1) ? 1 : -1;
+	int err = dx + dy;
+	for (int guard = 0; guard < 2048; guard++) {
+		cg_blend_px(ctx, x0, y0, ctx->st.stroke);
+		if (x0 == x1 && y0 == y1) break;
+		int e2 = 2 * err;
+		if (e2 >= dy) { err += dy; x0 += sx; }
+		if (e2 <= dx) { err += dx; y0 += sy; }
+	}
+}
+void CGContextStrokeRect(void *c, CGRect r) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	int x0 = (int)tr.origin.x, y0 = (int)tr.origin.y, x1 = (int)(tr.origin.x + tr.size.width) - 1, y1 = (int)(tr.origin.y + tr.size.height) - 1;
+	if (x1 < x0 || y1 < y0) return;
+	cg_draw_line(ctx, x0, y0, x1, y0); cg_draw_line(ctx, x0, y1, x1, y1);
+	cg_draw_line(ctx, x0, y0, x0, y1); cg_draw_line(ctx, x1, y0, x1, y1);
+}
+void CGContextBeginPath(void *c) { struct cg_bctx *ctx = (struct cg_bctx *)c; if (ctx) ctx->npts = 0u; }
+void CGContextMoveToPoint(void *c, double x, double y) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) { ctx->pts[0] = CGPointApplyAffineTransform((CGPoint){ x, y }, ctx->st.ctm); ctx->npts = 1u; }
+}
+void CGContextAddLineToPoint(void *c, double x, double y) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx && ctx->npts < 32u) ctx->pts[ctx->npts++] = CGPointApplyAffineTransform((CGPoint){ x, y }, ctx->st.ctm);
+}
+void CGContextStrokePath(void *c) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (!ctx || ctx->npts < 2u) return;
+	for (uint32_t i = 0u; i + 1u < ctx->npts; i++)
+		cg_draw_line(ctx, (int)ctx->pts[i].x, (int)ctx->pts[i].y, (int)ctx->pts[i + 1u].x, (int)ctx->pts[i + 1u].y);
+	ctx->npts = 0u;
+}
+void *CGBitmapContextCreateImage(void *c) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (!ctx || !ctx->data) return (void *)0;
+	struct cg_image *im = (struct cg_image *)ios18_malloc(sizeof(*im));
+	if (!im) return (void *)0;
+	size_t nb = ctx->w * ctx->h * 4ul;
+	im->rgba = (uint8_t *)ios18_malloc(nb);
+	if (!im->rgba) { ios18_free(im); return (void *)0; }
+	for (size_t y = 0; y < ctx->h; y++) ios18_memcpy(im->rgba + y * ctx->w * 4ul, ctx->data + y * ctx->bpr, ctx->w * 4ul);
+	im->w = ctx->w; im->h = ctx->h;
+	return im;
+}
+size_t CGImageGetWidth(void *im) { return im ? ((struct cg_image *)im)->w : 0ul; }
+size_t CGImageGetHeight(void *im) { return im ? ((struct cg_image *)im)->h : 0ul; }
+void CGImageRelease(void *im) {
+	struct cg_image *ci = (struct cg_image *)im;
+	if (!ci) return;
+	if (ci->rgba) ios18_free(ci->rgba);
+	ios18_free(ci);
+}
 
 @interface NSObject { void *_isa; }
 + (id)alloc;
@@ -398,6 +661,8 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	NSArray *_gestures;
 }
 - (void)setFrameX:(int)x y:(int)y w:(int)w h:(int)h;
+- (void)setFrame:(CGRect)r;
+- (CGRect)frame;
 - (int)frameX;
 - (int)frameY;
 - (int)frameW;
@@ -430,6 +695,8 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return self;
 }
 - (void)setFrameX:(int)x y:(int)y w:(int)w h:(int)h { _x = x; _y = y; _w = w; _h = h; }
+- (void)setFrame:(CGRect)r { _x = (int)r.origin.x; _y = (int)r.origin.y; _w = (int)r.size.width; _h = (int)r.size.height; }
+- (CGRect)frame { CGRect r = { { (double)_x, (double)_y }, { (double)_w, (double)_h } }; return r; }
 - (int)frameX { return _x; }
 - (int)frameY { return _y; }
 - (int)frameW { return _w; }
@@ -564,6 +831,7 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 
 @interface UIImage : NSObject { uint16_t *_pixels; int _w, _h; }
 + (UIImage *)imageWithRGB565Pixels:(const uint16_t *)px width:(int)w height:(int)h;
++ (UIImage *)imageWithCGImage:(void *)cgImg;
 - (int)width;
 - (int)height;
 - (const uint16_t *)pixels;
@@ -576,6 +844,20 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	im->_pixels = (uint16_t *)ios18_malloc(nb);
 	if (!im->_pixels) return (UIImage *)0;
 	ios18_memcpy(im->_pixels, px, nb); im->_w = w; im->_h = h;
+	return im;
+}
++ (UIImage *)imageWithCGImage:(void *)cgImg {
+	struct cg_image *ci = (struct cg_image *)cgImg;
+	if (!ci || !ci->rgba || ci->w == 0ul || ci->h == 0ul || ci->w > 240ul || ci->h > 16ul) return (UIImage *)0;
+	UIImage *im = [[UIImage alloc] init]; if (!im) return im;
+	size_t n = ci->w * ci->h;
+	im->_pixels = (uint16_t *)ios18_malloc(n * 2ul);
+	if (!im->_pixels) return (UIImage *)0;
+	for (size_t i = 0; i < n; i++) {
+		uint8_t r = ci->rgba[i * 4ul + 0ul], g = ci->rgba[i * 4ul + 1ul], b = ci->rgba[i * 4ul + 2ul];
+		im->_pixels[i] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+	}
+	im->_w = (int)ci->w; im->_h = (int)ci->h;
 	return im;
 }
 - (int)width { return _w; }

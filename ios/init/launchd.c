@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of static, dynamic, ARM64e, ObjC/UIKit, FAT Universal, classic dyld, ObjC++20 ARC/MT, default-SSP std, RT64 closure, apps64, fw64, ui64, and eco64 iOS 18.0 binaries */
-	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[13] = {
+	/* Transparent kernel execve() of static, dynamic, ARM64e, ObjC/UIKit, FAT Universal, classic dyld, ObjC++20 ARC/MT, default-SSP std, RT64 closure, apps64, fw64, ui64, eco64, and net64 iOS 18.0 binaries */
+	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[14] = {
 		{ "/extra/ios18_hello64",   "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
 		{ "/extra/ios18_dyn64",     "IOS18_DYN64_KERNEL_OK!",      0x18u },
 		{ "/extra/ios18_arm64e",    "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
@@ -269,8 +269,9 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_fw64",      "IOS18_FW64_KERNEL_OK!",       0x18u },
 		{ "/extra/ios18_ui64",      "IOS18_UI64_KERNEL_OK!",       0x18u },
 		{ "/extra/ios18_eco64",     "IOS18_ECO64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_net64",     "IOS18_NET64_KERNEL_OK!",      0x18u },
 	};
-	for (uint32_t i = 0u; i < 13u; i++) {
+	for (uint32_t i = 0u; i < 14u; i++) {
 		int32_t ic64 = 0;
 		int p64 = sys_fork_pair(&ic64);
 		if (ic64) {
