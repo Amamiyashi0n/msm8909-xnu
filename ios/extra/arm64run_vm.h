@@ -98,6 +98,7 @@ struct a64_tlv_tmpl {
 struct arm64_shared {
 	volatile uint32_t vm_lock;
 	volatile uint32_t atomic_lock;
+	volatile uint32_t vm_epoch;
 	uint64_t excl_seq;
 	struct arm64_seg segs[A64_MAX_SEGS];
 	volatile uint32_t nsegs;
@@ -144,6 +145,13 @@ struct arm64_vm {
 	uint64_t fault_pc;
 	uint64_t fault_addr;
 	uint32_t fault_insn;
+	struct arm64_seg tlb[4];
+	uint32_t tlb_epoch[4];
+	uint64_t last_vmaddr;
+	uint64_t last_vmsize;
+	uint8_t *last_host;
+	uint32_t last_prot;
+	uint32_t last_epoch;
 	struct arm64_shared *sh;
 	struct arm64_shared inline_sh;
 };
@@ -246,11 +254,31 @@ static inline uint8_t *a64_g2h(struct arm64_vm *vm, uint64_t gva, uint64_t len, 
 	if (len == 0ull) return (uint8_t *)0;
 	struct arm64_shared *sh = a64_sh(vm);
 	gva = a64_strip_pac(vm, gva);
+	uint32_t ep = sh->vm_epoch;
+	if (vm->last_epoch == ep && ep != 0u &&
+	    gva >= vm->last_vmaddr && gva - vm->last_vmaddr <= vm->last_vmsize &&
+	    len <= vm->last_vmsize - (gva - vm->last_vmaddr)) {
+		if (want_w && (vm->last_prot & 2u) == 0u) return (uint8_t *)0;
+		return vm->last_host + (size_t)(gva - vm->last_vmaddr);
+	}
+	uint32_t slot = (uint32_t)((gva >> 20) ^ (gva >> 12)) & 3u;
+	if (vm->tlb_epoch[slot] == ep && ep != 0u &&
+	    gva >= vm->tlb[slot].vmaddr && gva - vm->tlb[slot].vmaddr <= vm->tlb[slot].vmsize &&
+	    len <= vm->tlb[slot].vmsize - (gva - vm->tlb[slot].vmaddr)) {
+		if (want_w && (vm->tlb[slot].prot & 2u) == 0u) return (uint8_t *)0;
+		vm->last_vmaddr = vm->tlb[slot].vmaddr; vm->last_vmsize = vm->tlb[slot].vmsize;
+		vm->last_host = vm->tlb[slot].host; vm->last_prot = vm->tlb[slot].prot; vm->last_epoch = ep;
+		return vm->tlb[slot].host + (size_t)(gva - vm->tlb[slot].vmaddr);
+	}
 	uint32_t ns = sh->nsegs;
 	for (uint32_t i = 0u; i < ns; i++) {
 		const struct arm64_seg *s = &sh->segs[i];
 		if (gva >= s->vmaddr && gva - s->vmaddr <= s->vmsize && len <= s->vmsize - (gva - s->vmaddr)) {
 			if (want_w && (s->prot & 2u) == 0u) return (uint8_t *)0;
+			if (ep == 0u) { sh->vm_epoch = 1u; ep = 1u; }
+			vm->tlb[slot] = *s; vm->tlb_epoch[slot] = ep;
+			vm->last_vmaddr = s->vmaddr; vm->last_vmsize = s->vmsize;
+			vm->last_host = s->host; vm->last_prot = s->prot; vm->last_epoch = ep;
 			return s->host + (size_t)(gva - s->vmaddr);
 		}
 	}
@@ -304,6 +332,8 @@ static inline uint64_t a64_guest_mmap(struct arm64_vm *vm, uint64_t len) {
 			a64_spin_unlock(&sh->vm_lock);
 			return (uint64_t)-1;
 		}
+		a64_dmb();
+		sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 		a64_spin_unlock(&sh->vm_lock);
 		return base;
 	}
@@ -323,6 +353,7 @@ static inline uint64_t a64_guest_mmap(struct arm64_vm *vm, uint64_t len) {
 	sh->segs[si].host = host;
 	a64_dmb();
 	sh->nsegs = si + 1u;
+	sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 	struct a64_mmap_blk *b = &sh->mmap_blks[sh->nmmap_blks++];
 	b->off = off; b->size = need; b->used = 1u; b->seg_idx = si;
 	a64_spin_unlock(&sh->vm_lock);
@@ -340,6 +371,28 @@ static inline int a64_guest_munmap(struct arm64_vm *vm, uint64_t gva, uint64_t l
 		if (b->used && (uint64_t)b->off == rel) {
 			b->used = 0u;
 			if (b->seg_idx < sh->nsegs) sh->segs[b->seg_idx].prot = 0u;
+			/* Coalesce adjacent free blocks to eliminate fragmentation */
+			int merged = 1;
+			while (merged) {
+				merged = 0;
+				for (uint32_t j = 0u; j < sh->nmmap_blks; j++) {
+					if (j == i || sh->mmap_blks[j].used || sh->mmap_blks[j].size == 0u) continue;
+					struct a64_mmap_blk *o = &sh->mmap_blks[j];
+					if (b->off + b->size == o->off) {
+						b->size += o->size;
+						if (o->seg_idx < sh->nsegs) sh->segs[o->seg_idx].prot = 0u;
+						o->size = 0u; o->off = 0xffffffffu; o->seg_idx = 0xffffffffu;
+						merged = 1;
+					} else if (o->off + o->size == b->off) {
+						b->off = o->off; b->size += o->size;
+						if (o->seg_idx < sh->nsegs) sh->segs[o->seg_idx].prot = 0u;
+						o->size = 0u; o->off = 0xffffffffu; o->seg_idx = 0xffffffffu;
+						merged = 1;
+					}
+				}
+			}
+			a64_dmb();
+			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			break;
 		}
 	}
@@ -356,6 +409,8 @@ static inline int a64_guest_mprotect(struct arm64_vm *vm, uint64_t gva, uint64_t
 		struct arm64_seg *s = &sh->segs[i];
 		if (gva >= s->vmaddr && gva - s->vmaddr <= s->vmsize) {
 			s->prot = prot & 7u;
+			a64_dmb();
+			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			a64_spin_unlock(&sh->vm_lock);
 			return 0;
 		}
@@ -1146,14 +1201,14 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
-	if ((insn & 0xbf3ffc00u) == 0x0e205800u) { /* AdvSIMD CNT 8B/16B */
+	if ((insn & 0xbffffc00u) == 0x0e205800u) { /* AdvSIMD CNT 8B/16B */
 		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u;
 		uint8_t tmp[16]; a64_zero(tmp, 16u);
 		for (uint32_t i = 0u; i < bytes; i++) tmp[i] = a64_popcnt8(vm->v[rn][i]);
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
-	if ((insn & 0xbf3ffc00u) == 0x2e205800u) { /* AdvSIMD NOT / MVN 8B/16B */
+	if ((insn & 0xbffffc00u) == 0x2e205800u) { /* AdvSIMD NOT / MVN 8B/16B */
 		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u;
 		uint8_t tmp[16]; a64_zero(tmp, 16u);
 		for (uint32_t i = 0u; i < bytes; i++) tmp[i] = (uint8_t)~vm->v[rn][i];
@@ -1561,6 +1616,16 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
+	if ((insn & 0xbffffc00u) == 0x0e617800u) { /* AdvSIMD FCVTL / FCVTL2 (2s -> 2d) */
+		uint32_t hi = (insn >> 30) & 1u, off0 = hi ? 8u : 0u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < 2u; i++) {
+			uint32_t fv = a64_ld32(vm->v[rn] + off0 + i * 4u);
+			a64_st64(tmp + i * 8u, a64_f32_to_f64(fv));
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
 	if ((insn & 0xbfbffc00u) == 0x0e216800u && (((insn >> 22) & 1u) == 0u)) { /* AdvSIMD FCVTN / FCVTN2 (4s -> 4h) */
 		uint32_t hi = (insn >> 30) & 1u, dst0 = hi ? 8u : 0u;
 		uint8_t tmp[16]; a64_copy(tmp, vm->v[rd], 16u);
@@ -1568,6 +1633,124 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		for (uint32_t i = 0u; i < 4u; i++) {
 			uint32_t fv = a64_ld32(vm->v[rn] + i * 4u);
 			a64_st16(tmp + dst0 + i * 2u, a64_f64_to_f16(a64_f32_to_f64(fv)));
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xbffffc00u) == 0x0e616800u) { /* AdvSIMD FCVTN / FCVTN2 (2d -> 2s) */
+		uint32_t hi = (insn >> 30) & 1u, dst0 = hi ? 8u : 0u;
+		uint8_t tmp[16]; a64_copy(tmp, vm->v[rd], 16u);
+		if (!hi) a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < 2u; i++) {
+			uint64_t dv = a64_ld64(vm->v[rn] + i * 8u);
+			a64_st32(tmp + dst0 + i * 4u, a64_f64_to_f32(dv));
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xbffffc00u) == 0x2e605800u) { /* AdvSIMD RBIT 8B/16B */
+		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < bytes; i++) {
+			uint8_t x = vm->v[rn][i], r = 0u;
+			for (int b = 0; b < 8; b++) r = (uint8_t)((r << 1) | ((x >> b) & 1u));
+			tmp[i] = r;
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xbf3ffc00u) == 0x2e204800u && ((insn >> 22) & 3u) < 3u) { /* AdvSIMD CLZ (B/H/S) */
+		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u, esz = 1u << ((insn >> 22) & 3u);
+		uint32_t bits = esz * 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t v = a64_vread_elem(vm->v[rn], off, esz);
+			uint64_t lz = (v == 0ull) ? (uint64_t)bits : (a64_fp_clz64(v) - (64u - bits));
+			a64_vwrite_elem(tmp, off, esz, lz);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9f20ec00u) == 0x0e200400u && ((insn >> 22) & 3u) < 3u) { /* AdvSIMD SHADD / UHADD / SRHADD / URHADD */
+		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u, is_uns = (insn >> 29) & 1u;
+		uint32_t is_rnd = (insn >> 12) & 1u, esz = 1u << ((insn >> 22) & 3u), bits = esz * 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t a = a64_vread_elem(vm->v[rn], off, esz), b = a64_vread_elem(vm->v[rm], off, esz);
+			uint64_t sum = is_uns ? (a + b + is_rnd) : (uint64_t)((int64_t)a64_sext(a, bits) + (int64_t)a64_sext(b, bits) + (int64_t)is_rnd);
+			uint64_t out = is_uns ? (sum >> 1) : (uint64_t)((int64_t)sum >> 1);
+			a64_vwrite_elem(tmp, off, esz, out);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xff3fcc00u) == 0x6e30c800u && (((insn >> 22) & 1u) == 0u)) { /* AdvSIMD FMAXV / FMINV / FMAXNMV / FMINNMV (4S) */
+		int is_min = ((insn >> 23) & 1u) != 0u, is_nm = (((insn >> 12) & 3u) == 0u);
+		uint64_t acc = a64_f32_to_f64(a64_ld32(vm->v[rn]));
+		for (uint32_t i = 1u; i < 4u; i++) {
+			uint64_t v = a64_f32_to_f64(a64_ld32(vm->v[rn] + i * 4u));
+			acc = a64_f64_minmax(acc, v, !is_min, is_nm);
+		}
+		a64_vset_s(vm, rd, a64_f64_to_f32(acc));
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x8fbffc00u) == 0x0ea1d800u) { /* Scalar & Vector FRECPE / FRSQRTE (S/D) */
+		uint32_t is_sc = (insn >> 28) & 1u, q = (insn >> 30) & 1u;
+		uint32_t is_rsq = (insn >> 29) & 1u, is_d = (insn >> 22) & 1u;
+		uint32_t esz = is_d ? 8u : 4u, bytes = is_sc ? esz : (q ? 16u : 8u);
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t d = is_d ? a64_ld64(vm->v[rn] + off) : a64_f32_to_f64(a64_ld32(vm->v[rn] + off));
+			uint64_t one = 0x3ff0000000000000ull;
+			uint64_t r = is_rsq ? a64_f64_div(one, a64_f64_sqrt(d)) : a64_f64_div(one, d);
+			if (is_d) a64_st64(tmp + off, r); else a64_st32(tmp + off, a64_f64_to_f32(r));
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xaf20fc00u) == 0x0e20fc00u) { /* Scalar & Vector FRECPS / FRSQRTS (S/D) */
+		uint32_t is_sc = (insn >> 28) & 1u, q = (insn >> 30) & 1u;
+		uint32_t is_rsq = (insn >> 23) & 1u, is_d = (insn >> 22) & 1u;
+		uint32_t esz = is_d ? 8u : 4u, bytes = is_sc ? esz : (q ? 16u : 8u);
+		uint64_t two = 0x4000000000000000ull, three = 0x4008000000000000ull, half = 0x3fe0000000000000ull;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t a = is_d ? a64_ld64(vm->v[rn] + off) : a64_f32_to_f64(a64_ld32(vm->v[rn] + off));
+			uint64_t b = is_d ? a64_ld64(vm->v[rm] + off) : a64_f32_to_f64(a64_ld32(vm->v[rm] + off));
+			uint64_t prod = a64_f64_mul(a, b);
+			uint64_t r = is_rsq ? a64_f64_mul(a64_f64_add_raw(three, prod, 1), half)
+			                    : a64_f64_add_raw(two, prod, 1);
+			if (is_d) a64_st64(tmp + off, r); else a64_st32(tmp + off, a64_f64_to_f32(r));
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe08000u) == 0xce000000u || (insn & 0xffe08000u) == 0xce200000u) { /* ARMv8.2 EOR3 / BCAX */
+		uint32_t ra = (insn >> 10) & 31u;
+		int is_bcax = ((insn >> 21) & 1u) != 0u;
+		uint8_t tmp[16];
+		for (uint32_t i = 0u; i < 16u; i++) {
+			tmp[i] = is_bcax ? (uint8_t)(vm->v[rn][i] ^ (vm->v[rm][i] & (uint8_t)~vm->v[ra][i]))
+			                 : (uint8_t)(vm->v[rn][i] ^ vm->v[rm][i] ^ vm->v[ra][i]);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe0fc00u) == 0xce608c00u) { /* ARMv8.2 RAX1 */
+		uint8_t tmp[16];
+		for (uint32_t i = 0u; i < 2u; i++) {
+			uint64_t a = a64_ld64(vm->v[rn] + i * 8u), b = a64_ld64(vm->v[rm] + i * 8u);
+			a64_st64(tmp + i * 8u, a ^ ((b << 1) | (b >> 63)));
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe00000u) == 0xce800000u) { /* ARMv8.2 XAR */
+		uint32_t imm6 = (insn >> 10) & 0x3fu;
+		uint8_t tmp[16];
+		for (uint32_t i = 0u; i < 2u; i++) {
+			uint64_t x = a64_ld64(vm->v[rn] + i * 8u) ^ a64_ld64(vm->v[rm] + i * 8u);
+			a64_st64(tmp + i * 8u, a64_ror64(x, imm6));
 		}
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
@@ -1887,11 +2070,8 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 	return a64_fault(vm, -69, vm->pc, insn);
 }
 
-static inline int a64_step(struct arm64_vm *vm) {
+static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 	struct arm64_shared *sh_p = a64_sh(vm);
-	uint8_t *ip = a64_g2h(vm, vm->pc, 4u, 0);
-	if (!ip) return a64_fault(vm, -20, vm->pc, 0u);
-	uint32_t insn = a64_ld32(ip);
 	uint64_t next_pc = vm->pc + 4ull;
 	vm->steps++;
 
@@ -2448,11 +2628,32 @@ static inline int a64_step(struct arm64_vm *vm) {
 	return a64_fault(vm, -49, vm->pc, insn);
 }
 
+static inline int a64_step(struct arm64_vm *vm) {
+	uint8_t *ip = a64_g2h(vm, vm->pc, 4u, 0);
+	if (!ip) return a64_fault(vm, -20, vm->pc, 0u);
+	return a64_step_insn(vm, a64_ld32(ip));
+}
+
 static inline int a64_run_until_halt(struct arm64_vm *vm) {
+	struct arm64_shared *sh = a64_sh(vm);
+	uint64_t pc_base = 0ull, pc_end = 0ull;
+	uint8_t *pc_host = (uint8_t *)0;
+	uint32_t pc_ep = 0u;
 	while (!vm->halted) {
 		if (vm->steps >= vm->max_steps) return a64_fault(vm, -99, vm->pc, 0u);
-		if (vm->pc == A64_RET_SENTINEL) return 0;
-		int rc = a64_step(vm);
+		uint64_t pc = a64_strip_pac(vm, vm->pc);
+		if (pc == A64_RET_SENTINEL) return 0;
+		uint32_t ep = sh->vm_epoch;
+		if (ep != pc_ep || ep == 0u || pc < pc_base || pc + 4ull > pc_end) {
+			uint8_t *hp = a64_g2h(vm, pc, 4u, 0);
+			if (!hp) return a64_fault(vm, -20, vm->pc, 0u);
+			pc_base = vm->last_vmaddr;
+			pc_end = pc_base + vm->last_vmsize;
+			pc_host = vm->last_host;
+			pc_ep = vm->last_epoch;
+		}
+		uint32_t insn = a64_ld32(pc_host + (size_t)(pc - pc_base));
+		int rc = a64_step_insn(vm, insn);
 		if (rc != 0) return rc;
 	}
 	return vm->exit_code;

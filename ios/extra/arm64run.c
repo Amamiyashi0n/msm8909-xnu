@@ -64,7 +64,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_IMAGE_NAME       0x18000cu
 #define A64_HC_IMAGE_SLIDE      0x18000du
 
-#define A64_DYLIB_BUF_STRIDE    262144u /* 256 KB per dylib */
+#define A64_DYLIB_BUF_STRIDE    327680u /* 320 KB per dylib */
 #define A64_MAX_THREADS         8u
 #define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
@@ -76,7 +76,7 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[3145728]; /* 3.0 MB */
+static uint8_t g_img_arena[3670016]; /* 3.5 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
 static uint8_t g_mmap_pool[2097152]; /* 2.0 MB */
@@ -481,7 +481,7 @@ void host_syscall64(struct arm64_vm *vm) {
 			ts->seg_idx = si + 1u;
 			sh->segs[si].vmaddr = sbase; sh->segs[si].vmsize = A64_STACK_SIZE;
 			sh->segs[si].prot = 3u; sh->segs[si].host = g_thr_gstacks[slot];
-			a64_dmb(); sh->nsegs = si + 1u;
+			a64_dmb(); sh->nsegs = si + 1u; sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 		}
 		a64_spin_unlock(&sh->vm_lock);
 		ts->vm.sh = sh;
@@ -1087,6 +1087,15 @@ void host_syscall64(struct arm64_vm *vm) {
 		rc = sys7_cf(369, (uint32_t)vm->x[0], (uint32_t)cl, (uint32_t)nch, (uint32_t)el, (uint32_t)nev, (uint32_t)vm->x[5], ts64 ? (uint32_t)ts32 : 0u, &err);
 		a64_ret_bsd(vm, rc, err); return;
 	}
+	case 203u: case 204u: case 250u: case 322u: case 478u: /* mlock / munlock / minherit / iopolicysys / bsdthread_ctl */
+		a64_ret_bsd(vm, 0, 0); return;
+	case 373u: { /* ledger(cmd, arg1, arg2, arg3) */
+		uint8_t *a1 = vm->x[1] ? a64_g2h(vm, vm->x[1], 16u, 1) : (uint8_t *)0;
+		uint8_t *a2 = vm->x[2] ? a64_g2h(vm, vm->x[2], 16u, 1) : (uint8_t *)0;
+		uint8_t *a3 = vm->x[3] ? a64_g2h(vm, vm->x[3], 16u, 1) : (uint8_t *)0;
+		rc = sys4_cf(373, (uint32_t)vm->x[0], (uint32_t)a1, (uint32_t)a2, (uint32_t)a3, &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
 	case 372u: { /* thread_selfid -> 64-bit tid in (r0, r1) */
 		int32_t hi = 0;
 		rc = sys0_pair_cf(372, &hi, &err);
@@ -1279,7 +1288,7 @@ int c_main(int argc, char **argv, char **envp) {
 			uint32_t si = sh->nsegs;
 			sh->segs[si].vmaddr = A64_DLADDR_BASE; sh->segs[si].vmsize = A64_DLADDR_BUF_SZ;
 			sh->segs[si].prot = 1u; sh->segs[si].host = g_dladdr_page;
-			a64_dmb(); sh->nsegs = si + 1u;
+			a64_dmb(); sh->nsegs = si + 1u; sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 		}
 	}
 

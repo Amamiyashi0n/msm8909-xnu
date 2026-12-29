@@ -2255,8 +2255,6 @@ void __cxa_guard_release(volatile uint64_t *guard) { __atomic_store_n(guard, 1ul
 void __cxa_guard_abort(volatile uint64_t *guard) { __atomic_store_n(guard, 0ull, __ATOMIC_RELEASE); }
 void __cxa_pure_virtual(void) { sys_exit(0xee); }
 int __gxx_personality_v0(void) { return 0; }
-int __objc_personality_v0(void) { return 0; }
-void _Unwind_Resume(void *exc) { (void)exc; sys_exit(0xef); }
 void _ZSt9terminatev(void) { sys_exit(0xed); }
 void *__cxa_begin_catch(void *e) { return e; }
 void __cxa_end_catch(void) {}
@@ -2810,6 +2808,161 @@ int CCCrypt(uint32_t op, uint32_t alg, uint32_t opts, const void *key, size_t ke
 		return 0;
 	}
 	return -4300;
+}
+
+/* Streaming CommonCrypto CCCryptor API (AES-128/192/256 ECB/CBC + optional PKCS#7) (#533) */
+struct ios18_cryptor {
+	uint32_t op, alg, options, klen;
+	uint8_t key[32];
+	uint8_t iv[16];
+	uint8_t buf[16];
+	size_t buf_len;
+	uint8_t last_plain[16];
+	int have_last;
+};
+int CCCryptorCreate(uint32_t op, uint32_t alg, uint32_t options, const void *key, size_t keyLen, const void *iv, void **outRef) {
+	if (!outRef || alg != 0u || (keyLen != 16ul && keyLen != 24ul && keyLen != 32ul)) return -4300;
+	struct ios18_cryptor *c = (struct ios18_cryptor *)ios18_calloc(1, sizeof(*c));
+	if (!c) return -4301;
+	c->op = op; c->alg = alg; c->options = options; c->klen = (uint32_t)keyLen;
+	ios18_memcpy(c->key, key, keyLen);
+	if (iv) ios18_memcpy(c->iv, iv, 16);
+	*outRef = c; return 0;
+}
+size_t CCCryptorGetOutputLength(void *ref, size_t inputLength, int final) {
+	struct ios18_cryptor *c = (struct ios18_cryptor *)ref;
+	if (!c) return 0ul;
+	size_t total = c->buf_len + inputLength;
+	if (final && (c->options & 1u) && c->op == 0u) return ((total / 16ul) + 1ul) * 16ul;
+	return ((total + 15ul) / 16ul) * 16ul;
+}
+int CCCryptorUpdate(void *ref, const void *dataIn, size_t dataInLen, void *dataOut, size_t dataOutAvail, size_t *dataOutMoved) {
+	struct ios18_cryptor *c = (struct ios18_cryptor *)ref;
+	if (!c || !dataOutMoved) return -4300;
+	*dataOutMoved = 0ul;
+	const uint8_t *in = (const uint8_t *)dataIn;
+	uint8_t *out = (uint8_t *)dataOut;
+	size_t moved = 0ul, nr = (c->klen == 16u) ? 10ul : (c->klen == 24u) ? 12ul : 14ul;
+	uint8_t rk[240];
+	aes_expand(c->key, (int)(c->klen / 4u), rk);
+	int is_ecb = (c->options & 2u) != 0u, is_pkcs7 = (c->options & 1u) != 0u;
+	while (dataInLen > 0ul) {
+		size_t take = 16ul - c->buf_len; if (take > dataInLen) take = dataInLen;
+		ios18_memcpy(c->buf + c->buf_len, in, take);
+		c->buf_len += take; in += take; dataInLen -= take;
+		if (c->buf_len == 16ul) {
+			uint8_t blk[16];
+			if (c->op == 0u) {
+				for (int i = 0; i < 16; i++) blk[i] = is_ecb ? c->buf[i] : (c->buf[i] ^ c->iv[i]);
+				aes_enc_blk(rk, (int)nr, blk, blk);
+				if (!is_ecb) ios18_memcpy(c->iv, blk, 16);
+				if (moved + 16ul > dataOutAvail) return -4301;
+				ios18_memcpy(out + moved, blk, 16); moved += 16ul;
+			} else {
+				uint8_t nxt[16]; if (!is_ecb) ios18_memcpy(nxt, c->buf, 16);
+				aes_dec_blk(rk, (int)nr, c->buf, blk);
+				if (!is_ecb) { for (int i = 0; i < 16; i++) blk[i] ^= c->iv[i]; ios18_memcpy(c->iv, nxt, 16); }
+				if (is_pkcs7) {
+					if (c->have_last) {
+						if (moved + 16ul > dataOutAvail) return -4301;
+						ios18_memcpy(out + moved, c->last_plain, 16); moved += 16ul;
+					}
+					ios18_memcpy(c->last_plain, blk, 16); c->have_last = 1;
+				} else {
+					if (moved + 16ul > dataOutAvail) return -4301;
+					ios18_memcpy(out + moved, blk, 16); moved += 16ul;
+				}
+			}
+			c->buf_len = 0ul;
+		}
+	}
+	*dataOutMoved = moved;
+	return 0;
+}
+int CCCryptorFinal(void *ref, void *dataOut, size_t dataOutAvail, size_t *dataOutMoved) {
+	struct ios18_cryptor *c = (struct ios18_cryptor *)ref;
+	if (!c || !dataOutMoved) return -4300;
+	*dataOutMoved = 0ul;
+	int is_ecb = (c->options & 2u) != 0u, is_pkcs7 = (c->options & 1u) != 0u;
+	uint8_t *out = (uint8_t *)dataOut;
+	if (c->op == 0u) {
+		if (!is_pkcs7) return (c->buf_len == 0ul) ? 0 : -4303;
+		uint8_t pad = (uint8_t)(16ul - c->buf_len);
+		for (size_t i = c->buf_len; i < 16ul; i++) c->buf[i] = pad;
+		uint8_t rk[240]; int nr = (c->klen == 16u) ? 10 : (c->klen == 24u) ? 12 : 14;
+		aes_expand(c->key, (int)(c->klen / 4u), rk);
+		for (int i = 0; i < 16; i++) if (!is_ecb) c->buf[i] ^= c->iv[i];
+		if (dataOutAvail < 16ul) return -4301;
+		aes_enc_blk(rk, nr, c->buf, out);
+		if (!is_ecb) ios18_memcpy(c->iv, out, 16);
+		c->buf_len = 0ul; *dataOutMoved = 16ul; return 0;
+	}
+	if (c->buf_len != 0ul) return -4303;
+	if (!is_pkcs7) return 0;
+	if (!c->have_last) return -4304;
+	uint8_t pad = c->last_plain[15];
+	if (pad == 0u || pad > 16u) return -4304;
+	for (uint8_t i = 0u; i < pad; i++) if (c->last_plain[15u - i] != pad) return -4304;
+	size_t keep = 16ul - pad;
+	if (keep > dataOutAvail) return -4301;
+	if (keep) ios18_memcpy(out, c->last_plain, keep);
+	c->have_last = 0; *dataOutMoved = keep; return 0;
+}
+int CCCryptorRelease(void *ref) { if (ref) ios18_free(ref); return 0; }
+
+/* dispatch_data API (#533) */
+struct ios18_ddata { uint8_t *buf; size_t sz; };
+void *dispatch_data_create(const void *buffer, size_t size, void *queue, void (^destructor)(void)) {
+	(void)queue;
+	struct ios18_ddata *d = (struct ios18_ddata *)ios18_calloc(1, sizeof(*d));
+	if (!d) return (void *)0;
+	if (size > 0ul) {
+		d->buf = (uint8_t *)ios18_malloc(size);
+		if (!d->buf) { ios18_free(d); return (void *)0; }
+		if (buffer) ios18_memcpy(d->buf, buffer, size);
+	}
+	d->sz = size;
+	if (destructor) destructor();
+	return d;
+}
+size_t dispatch_data_get_size(void *data) { return data ? ((struct ios18_ddata *)data)->sz : 0ul; }
+void *dispatch_data_create_concat(void *d1, void *d2) {
+	struct ios18_ddata *a = (struct ios18_ddata *)d1, *b = (struct ios18_ddata *)d2;
+	size_t s1 = a ? a->sz : 0ul, s2 = b ? b->sz : 0ul;
+	struct ios18_ddata *r = (struct ios18_ddata *)ios18_calloc(1, sizeof(*r));
+	if (!r) return (void *)0;
+	if (s1 + s2 > 0ul) {
+		r->buf = (uint8_t *)ios18_malloc(s1 + s2);
+		if (!r->buf) { ios18_free(r); return (void *)0; }
+		if (s1 && a->buf) ios18_memcpy(r->buf, a->buf, s1);
+		if (s2 && b->buf) ios18_memcpy(r->buf + s1, b->buf, s2);
+	}
+	r->sz = s1 + s2; return r;
+}
+void *dispatch_data_create_map(void *data, const void **buffer_ptr, size_t *size_ptr) {
+	struct ios18_ddata *d = (struct ios18_ddata *)data;
+	if (!d) { if (buffer_ptr) *buffer_ptr = (void *)0; if (size_ptr) *size_ptr = 0ul; return (void *)0; }
+	if (buffer_ptr) *buffer_ptr = d->buf;
+	if (size_ptr) *size_ptr = d->sz;
+	return dispatch_data_create(d->buf, d->sz, (void *)0, (void (^)(void))0);
+}
+int dispatch_data_apply(void *data, int (^applier)(void *region, size_t offset, const void *buffer, size_t size)) {
+	struct ios18_ddata *d = (struct ios18_ddata *)data;
+	if (!d || !applier) return 1;
+	return applier(d, 0ul, d->buf, d->sz);
+}
+
+/* Additional Darwin libc string helpers (#533) */
+void *memrchr(const void *s, int c, size_t n) {
+	const uint8_t *p = (const uint8_t *)s;
+	while (n > 0ul) { n--; if (p[n] == (uint8_t)c) return (void *)(p + n); }
+	return (void *)0;
+}
+char *stpncpy(char *dst, const char *src, size_t n) {
+	while (n > 0ul && *src) { *dst++ = *src++; n--; }
+	char *end = dst;
+	while (n-- > 0ul) *dst++ = '\0';
+	return end;
 }
 
 /* ==== #532: FIPS 180-4 SHA-512/SHA-384, RFC 2104 CCHmac, RFC 2898 CCKeyDerivationPBKDF ==== */
@@ -3377,7 +3530,35 @@ typedef struct z_stream_s {
 	unsigned long adler;
 	unsigned long reserved;
 } z_stream;
-struct z_st_priv { int mode; int wbits; int level; int done; };
+/* True multi-chunk streaming zlib/gzip/raw-deflate z_stream API (#533) */
+struct z_st_priv {
+	int mode; int wbits; int level; int done;
+	uint8_t *in_buf; size_t in_len, in_cap;
+	uint8_t *out_buf; size_t out_len, out_pos;
+};
+static int z_buf_append(uint8_t **buf, size_t *len, size_t *cap, const uint8_t *src, size_t n) {
+	if (n == 0ul) return 0;
+	if (*len + n > *cap) {
+		size_t nc = (*cap == 0ul) ? 256ul : (*cap * 2ul);
+		while (nc < *len + n) nc *= 2ul;
+		uint8_t *nb = (uint8_t *)ios18_malloc(nc);
+		if (!nb) return -4;
+		if (*len && *buf) ios18_memcpy(nb, *buf, *len);
+		if (*buf) ios18_free(*buf);
+		*buf = nb; *cap = nc;
+	}
+	ios18_memcpy(*buf + *len, src, n);
+	*len += n;
+	return 0;
+}
+static void z_drain_out(z_stream *s, struct z_st_priv *p) {
+	size_t rem = p->out_len - p->out_pos;
+	if (rem == 0ul || s->avail_out == 0u) return;
+	size_t take = (rem < s->avail_out) ? rem : s->avail_out;
+	ios18_memcpy(s->next_out, p->out_buf + p->out_pos, take);
+	p->out_pos += take;
+	s->next_out += take; s->avail_out -= (unsigned int)take; s->total_out += (unsigned long)take;
+}
 int inflateInit2_(z_stream *s, int windowBits, const char *ver, int sz) {
 	(void)ver; (void)sz; if (!s) return -2;
 	struct z_st_priv *p = (struct z_st_priv *)ios18_calloc(1, sizeof(*p));
@@ -3388,44 +3569,79 @@ int inflateInit2_(z_stream *s, int windowBits, const char *ver, int sz) {
 }
 int inflateInit_(z_stream *s, const char *ver, int sz) { return inflateInit2_(s, 15, ver, sz); }
 int inflate(z_stream *s, int flush) {
-	(void)flush;
-	if (!s || !s->state || !s->next_in || !s->next_out) return -2;
+	if (!s || !s->state || !s->next_out) return -2;
 	struct z_st_priv *p = (struct z_st_priv *)s->state;
-	if (p->done) return 1; /* Z_STREAM_END */
-	const uint8_t *in = s->next_in; size_t in_len = s->avail_in;
+	if (p->out_pos < p->out_len) {
+		z_drain_out(s, p);
+		if (p->out_pos == p->out_len && p->done) return 1;
+		return 0; /* Z_OK */
+	}
+	if (p->done) return 1;
+	if (s->avail_in > 0u && s->next_in) {
+		if (z_buf_append(&p->in_buf, &p->in_len, &p->in_cap, s->next_in, s->avail_in) != 0) return -4;
+		s->total_in += s->avail_in; s->next_in += s->avail_in; s->avail_in = 0u;
+	}
+	const uint8_t *in = p->in_buf; size_t in_len = p->in_len;
+	if (!in || in_len == 0ul) return (flush == 4) ? -3 : 0;
 	size_t hdr = 0ul, trl = 0ul; int is_gzip = 0, is_zlib = 0;
 	if (p->wbits < 0) { hdr = 0ul; trl = 0ul; }
-	else if (p->wbits > 15 && in_len >= 18ul && in[0] == 0x1fu && in[1] == 0x8bu && in[2] == 8u) {
+	else if (p->wbits > 15 && in_len >= 10ul && in[0] == 0x1fu && in[1] == 0x8bu && in[2] == 8u) {
 		is_gzip = 1; uint8_t flg = in[3]; hdr = 10ul;
-		if (flg & 4u) { if (hdr + 2ul > in_len) return -3; hdr += 2ul + (size_t)in[hdr] + ((size_t)in[hdr + 1] << 8); }
-		if (flg & 8u) { while (hdr < in_len && in[hdr] != 0u) hdr++; hdr++; }
-		if (flg & 16u) { while (hdr < in_len && in[hdr] != 0u) hdr++; hdr++; }
+		if (flg & 4u) { if (hdr + 2ul > in_len) return (flush == 4) ? -3 : 0; hdr += 2ul + (size_t)in[hdr] + ((size_t)in[hdr + 1] << 8); }
+		if (flg & 8u) { while (hdr < in_len && in[hdr] != 0u) hdr++; if (hdr >= in_len) return (flush == 4) ? -3 : 0; hdr++; }
+		if (flg & 16u) { while (hdr < in_len && in[hdr] != 0u) hdr++; if (hdr >= in_len) return (flush == 4) ? -3 : 0; hdr++; }
 		if (flg & 2u) hdr += 2ul;
 		trl = 8ul;
-		if (hdr + trl > in_len) return -3;
+		if (hdr + trl > in_len) return (flush == 4) ? -3 : 0;
 	} else {
 		is_zlib = 1; hdr = 2ul; trl = 4ul;
-		if (in_len < 6ul || (in[0] & 0x0fu) != 8u || (((uint32_t)in[0] << 8) | in[1]) % 31u != 0u) return -3;
+		if (in_len < 6ul) return (flush == 4) ? -3 : 0;
+		if ((in[0] & 0x0fu) != 8u || (((uint32_t)in[0] << 8) | in[1]) % 31u != 0u) return -3;
 	}
-	size_t out_len = 0ul, used = 0ul;
-	int rc = z_inflate_raw(s->next_out, s->avail_out, &out_len, in + hdr, in_len - hdr - trl, &used);
-	if (rc != 0) return rc;
+	/* Try inflating into dynamic buffer so small avail_out resumes cleanly */
+	size_t cap = (in_len * 8ul > 1024ul) ? (in_len * 8ul) : 1024ul;
+	if (s->avail_out > cap) cap = s->avail_out;
+	uint8_t *tmp = (uint8_t *)0; size_t out_len = 0ul, used = 0ul; int rc = -5;
+	for (int tries = 0; tries < 5 && rc == -5; tries++) {
+		if (tmp) ios18_free(tmp);
+		tmp = (uint8_t *)ios18_malloc(cap);
+		if (!tmp) return -4;
+		rc = z_inflate_raw(tmp, cap, &out_len, in + hdr, in_len - hdr - trl, &used);
+		if (rc == -5) cap *= 2ul;
+	}
+	if (rc != 0) {
+		if (tmp) ios18_free(tmp);
+		if (flush != 4 && rc == -3) return 0; /* wait for more input chunks */
+		return rc;
+	}
+	if (hdr + used + trl > in_len) {
+		ios18_free(tmp);
+		return (flush == 4) ? -3 : 0;
+	}
 	if (is_zlib) {
-		uint32_t want = cc_be32(in + in_len - 4ul), got = (uint32_t)adler32(1ul, s->next_out, (unsigned int)out_len);
-		if (want != got) return -3;
+		uint32_t want = cc_be32(in + hdr + used), got = (uint32_t)adler32(1ul, tmp, (unsigned int)out_len);
+		if (want != got) { ios18_free(tmp); return -3; }
 		s->adler = got;
 	} else if (is_gzip) {
-		uint32_t want_crc = cc_le32(in + in_len - 8ul), want_sz = cc_le32(in + in_len - 4ul);
-		uint32_t got_crc = (uint32_t)crc32(0ul, s->next_out, (unsigned int)out_len);
-		if (want_crc != got_crc || want_sz != (uint32_t)out_len) return -3;
+		uint32_t want_crc = cc_le32(in + hdr + used), want_sz = cc_le32(in + hdr + used + 4ul);
+		uint32_t got_crc = (uint32_t)crc32(0ul, tmp, (unsigned int)out_len);
+		if (want_crc != got_crc || want_sz != (uint32_t)out_len) { ios18_free(tmp); return -3; }
 		s->adler = got_crc;
 	}
-	s->next_in += in_len; s->avail_in = 0u; s->total_in += (unsigned long)in_len;
-	s->next_out += out_len; s->avail_out -= (unsigned int)out_len; s->total_out += (unsigned long)out_len;
-	p->done = 1;
-	return 1; /* Z_STREAM_END */
+	p->out_buf = tmp; p->out_len = out_len; p->out_pos = 0ul; p->done = 1;
+	z_drain_out(s, p);
+	return (p->out_pos == p->out_len) ? 1 : 0;
 }
-int inflateEnd(z_stream *s) { if (!s) return -2; if (s->state) { ios18_free(s->state); s->state = (void *)0; } return 0; }
+int inflateEnd(z_stream *s) {
+	if (!s) return -2;
+	if (s->state) {
+		struct z_st_priv *p = (struct z_st_priv *)s->state;
+		if (p->in_buf) ios18_free(p->in_buf);
+		if (p->out_buf) ios18_free(p->out_buf);
+		ios18_free(p); s->state = (void *)0;
+	}
+	return 0;
+}
 int deflateInit2_(z_stream *s, int level, int method, int windowBits, int memLevel, int strategy, const char *ver, int sz) {
 	(void)method; (void)memLevel; (void)strategy; (void)ver; (void)sz; if (!s) return -2;
 	struct z_st_priv *p = (struct z_st_priv *)ios18_calloc(1, sizeof(*p));
@@ -3437,41 +3653,56 @@ int deflateInit2_(z_stream *s, int level, int method, int windowBits, int memLev
 int deflateInit_(z_stream *s, int level, const char *ver, int sz) { return deflateInit2_(s, level, 8, 15, 8, 0, ver, sz); }
 unsigned long deflateBound(z_stream *s, unsigned long srcLen) { (void)s; return compressBound(srcLen) + 32ul; }
 int deflate(z_stream *s, int flush) {
-	(void)flush;
 	if (!s || !s->state || !s->next_out) return -2;
 	struct z_st_priv *p = (struct z_st_priv *)s->state;
+	if (p->out_pos < p->out_len) {
+		z_drain_out(s, p);
+		return (p->out_pos == p->out_len && p->done) ? 1 : 0;
+	}
 	if (p->done) return 1;
-	unsigned long zlen = compressBound(s->avail_in);
+	if (s->avail_in > 0u && s->next_in) {
+		if (z_buf_append(&p->in_buf, &p->in_len, &p->in_cap, s->next_in, s->avail_in) != 0) return -4;
+		s->total_in += s->avail_in; s->next_in += s->avail_in; s->avail_in = 0u;
+	}
+	if (flush != 4 /* Z_FINISH */) return 0; /* Z_OK: buffer until Z_FINISH */
+	unsigned long zlen = compressBound(p->in_len);
 	uint8_t *tmp = (uint8_t *)ios18_malloc(zlen);
 	if (!tmp) return -4;
-	int rc = compress2(tmp, &zlen, s->next_in, s->avail_in, p->level);
+	int rc = compress2(tmp, &zlen, p->in_buf ? p->in_buf : (const uint8_t *)"", p->in_len, p->level);
 	if (rc != 0) { ios18_free(tmp); return rc; }
 	size_t raw_len = (zlen >= 6ul) ? (size_t)(zlen - 6ul) : 0ul;
-	size_t written = 0ul;
 	if (p->wbits < 0) {
-		if (raw_len > s->avail_out) { ios18_free(tmp); return -5; }
-		if (raw_len) ios18_memcpy(s->next_out, tmp + 2, raw_len);
-		written = raw_len;
+		uint8_t *ob = (uint8_t *)ios18_malloc(raw_len ? raw_len : 1ul);
+		if (!ob) { ios18_free(tmp); return -4; }
+		if (raw_len) ios18_memcpy(ob, tmp + 2, raw_len);
+		p->out_buf = ob; p->out_len = raw_len;
 	} else if (p->wbits > 15) {
-		if (10ul + raw_len + 8ul > s->avail_out) { ios18_free(tmp); return -5; }
+		uint8_t *ob = (uint8_t *)ios18_malloc(18ul + raw_len);
+		if (!ob) { ios18_free(tmp); return -4; }
 		uint8_t gh[10] = { 0x1f,0x8b,8,0, 0,0,0,0, 0,3 };
-		ios18_memcpy(s->next_out, gh, 10ul);
-		if (raw_len) ios18_memcpy(s->next_out + 10, tmp + 2, raw_len);
-		uint32_t c = (uint32_t)crc32(0ul, s->next_in, s->avail_in);
-		cc_wle32(s->next_out + 10 + raw_len, c);
-		cc_wle32(s->next_out + 14 + raw_len, s->avail_in);
+		ios18_memcpy(ob, gh, 10ul);
+		if (raw_len) ios18_memcpy(ob + 10, tmp + 2, raw_len);
+		uint32_t c = (uint32_t)crc32(0ul, p->in_buf ? p->in_buf : (const uint8_t *)"", (unsigned int)p->in_len);
+		cc_wle32(ob + 10 + raw_len, c);
+		cc_wle32(ob + 14 + raw_len, (uint32_t)p->in_len);
 		s->adler = c;
-		written = 18ul + raw_len;
+		p->out_buf = ob; p->out_len = 18ul + raw_len;
 	} else {
-		if (zlen > s->avail_out) { ios18_free(tmp); return -5; }
-		ios18_memcpy(s->next_out, tmp, zlen);
-		s->adler = adler32(1ul, s->next_in, s->avail_in);
-		written = zlen;
+		p->out_buf = tmp; p->out_len = zlen; tmp = (uint8_t *)0;
+		s->adler = adler32(1ul, p->in_buf ? p->in_buf : (const uint8_t *)"", (unsigned int)p->in_len);
 	}
-	ios18_free(tmp);
-	s->total_in += s->avail_in; s->next_in += s->avail_in; s->avail_in = 0u;
-	s->total_out += (unsigned long)written; s->next_out += written; s->avail_out -= (unsigned int)written;
-	p->done = 1;
-	return 1; /* Z_STREAM_END */
+	if (tmp) ios18_free(tmp);
+	p->out_pos = 0ul; p->done = 1;
+	z_drain_out(s, p);
+	return (p->out_pos == p->out_len) ? 1 : 0;
 }
-int deflateEnd(z_stream *s) { if (!s) return -2; if (s->state) { ios18_free(s->state); s->state = (void *)0; } return 0; }
+int deflateEnd(z_stream *s) {
+	if (!s) return -2;
+	if (s->state) {
+		struct z_st_priv *p = (struct z_st_priv *)s->state;
+		if (p->in_buf) ios18_free(p->in_buf);
+		if (p->out_buf) ios18_free(p->out_buf);
+		ios18_free(p); s->state = (void *)0;
+	}
+	return 0;
+}

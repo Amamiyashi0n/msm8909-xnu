@@ -42,6 +42,7 @@ extern size_t ios18_strlen(const char *s);
 extern double sin(double x);
 extern double cos(double x);
 extern double fabs(double x);
+extern double sqrt(double x);
 
 /* ==== #532: CoreGraphics Geometry, Affine Transforms & Offscreen CGBitmapContext C API ==== */
 typedef struct { double x; double y; } CGPoint;
@@ -303,6 +304,150 @@ void CGImageRelease(void *im) {
 	ios18_free(ci);
 }
 
+/* ==== #533: CGPath, Alpha/Clip/Ellipse/Gradient/DrawImage ==== */
+struct cg_path_cmd { uint32_t op; /* 0=move,1=line,2=close */ double x, y; };
+struct cg_path { struct cg_path_cmd cmds[128]; uint32_t n; };
+void *CGPathCreateMutable(void) {
+	struct cg_path *p = (struct cg_path *)ios18_malloc(sizeof(*p));
+	if (p) ios18_memset(p, 0, sizeof(*p));
+	return p;
+}
+void CGPathRelease(void *p) { if (p) ios18_free(p); }
+void CGPathMoveToPoint(void *p, const CGAffineTransform *m, double x, double y) {
+	struct cg_path *cp = (struct cg_path *)p; if (!cp || cp->n >= 128u) return;
+	CGPoint pt = m ? CGPointApplyAffineTransform((CGPoint){ x, y }, *m) : (CGPoint){ x, y };
+	cp->cmds[cp->n].op = 0u; cp->cmds[cp->n].x = pt.x; cp->cmds[cp->n].y = pt.y; cp->n++;
+}
+void CGPathAddLineToPoint(void *p, const CGAffineTransform *m, double x, double y) {
+	struct cg_path *cp = (struct cg_path *)p; if (!cp || cp->n >= 128u) return;
+	CGPoint pt = m ? CGPointApplyAffineTransform((CGPoint){ x, y }, *m) : (CGPoint){ x, y };
+	cp->cmds[cp->n].op = 1u; cp->cmds[cp->n].x = pt.x; cp->cmds[cp->n].y = pt.y; cp->n++;
+}
+void CGPathCloseSubpath(void *p) {
+	struct cg_path *cp = (struct cg_path *)p; if (!cp || cp->n >= 128u) return;
+	cp->cmds[cp->n++].op = 2u;
+}
+void CGPathAddRect(void *p, const CGAffineTransform *m, CGRect r) {
+	CGPathMoveToPoint(p, m, r.origin.x, r.origin.y);
+	CGPathAddLineToPoint(p, m, r.origin.x + r.size.width, r.origin.y);
+	CGPathAddLineToPoint(p, m, r.origin.x + r.size.width, r.origin.y + r.size.height);
+	CGPathAddLineToPoint(p, m, r.origin.x, r.origin.y + r.size.height);
+	CGPathCloseSubpath(p);
+}
+void CGPathAddEllipseInRect(void *p, const CGAffineTransform *m, CGRect r) {
+	double cx = r.origin.x + r.size.width * 0.5, cy = r.origin.y + r.size.height * 0.5;
+	double rx = r.size.width * 0.5, ry = r.size.height * 0.5;
+	for (int i = 0; i < 24; i++) {
+		double ang = (double)i * (6.283185307179586 / 24.0);
+		double x = cx + rx * cos(ang), y = cy + ry * sin(ang);
+		if (i == 0) CGPathMoveToPoint(p, m, x, y);
+		else CGPathAddLineToPoint(p, m, x, y);
+	}
+	CGPathCloseSubpath(p);
+}
+void CGPathAddQuadCurveToPoint(void *p, const CGAffineTransform *m, double cpx, double cpy, double x, double y) {
+	struct cg_path *cp = (struct cg_path *)p; if (!cp || cp->n == 0u) return;
+	double sx = cp->cmds[cp->n - 1u].x, sy = cp->cmds[cp->n - 1u].y;
+	for (int i = 1; i <= 8; i++) {
+		double t = (double)i / 8.0, mt = 1.0 - t;
+		double px = mt * mt * sx + 2.0 * mt * t * cpx + t * t * x;
+		double py = mt * mt * sy + 2.0 * mt * t * cpy + t * t * y;
+		CGPathAddLineToPoint(p, m, px, py);
+	}
+}
+void CGPathAddArc(void *p, const CGAffineTransform *m, double cx, double cy, double rad, double a0, double a1, BOOL cw) {
+	if (cw && a1 > a0) a1 -= 6.283185307179586;
+	if (!cw && a1 < a0) a1 += 6.283185307179586;
+	struct cg_path *cp = (struct cg_path *)p;
+	for (int i = 0; i <= 16; i++) {
+		double t = (double)i / 16.0, ang = a0 + (a1 - a0) * t;
+		double x = cx + rad * cos(ang), y = cy + rad * sin(ang);
+		if (i == 0 && (!cp || cp->n == 0u)) CGPathMoveToPoint(p, m, x, y);
+		else CGPathAddLineToPoint(p, m, x, y);
+	}
+}
+CGRect CGPathGetBoundingBox(void *p) {
+	struct cg_path *cp = (struct cg_path *)p;
+	if (!cp || cp->n == 0u) return CGRectZero;
+	double minx = 1e30, maxx = -1e30, miny = 1e30, maxy = -1e30; int any = 0;
+	for (uint32_t i = 0u; i < cp->n; i++) {
+		if (cp->cmds[i].op == 2u) continue;
+		any = 1;
+		if (cp->cmds[i].x < minx) minx = cp->cmds[i].x; if (cp->cmds[i].x > maxx) maxx = cp->cmds[i].x;
+		if (cp->cmds[i].y < miny) miny = cp->cmds[i].y; if (cp->cmds[i].y > maxy) maxy = cp->cmds[i].y;
+	}
+	if (!any) return CGRectZero;
+	return (CGRect){ { minx, miny }, { maxx - minx, maxy - miny } };
+}
+void CGContextAddPath(void *c, void *path) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; struct cg_path *cp = (struct cg_path *)path;
+	if (!ctx || !cp) return;
+	for (uint32_t i = 0u; i < cp->n && ctx->npts < 32u; i++) {
+		if (cp->cmds[i].op == 0u) ctx->npts = 0u;
+		if (cp->cmds[i].op == 0u || cp->cmds[i].op == 1u)
+			ctx->pts[ctx->npts++] = CGPointApplyAffineTransform((CGPoint){ cp->cmds[i].x, cp->cmds[i].y }, ctx->st.ctm);
+		else if (cp->cmds[i].op == 2u && ctx->npts > 0u && ctx->npts < 32u)
+			ctx->pts[ctx->npts++] = ctx->pts[0];
+	}
+}
+void CGContextFillEllipseInRect(void *c, CGRect r) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	double cx = tr.origin.x + tr.size.width * 0.5, cy = tr.origin.y + tr.size.height * 0.5;
+	double rx = tr.size.width * 0.5, ry = tr.size.height * 0.5;
+	if (rx <= 0.0 || ry <= 0.0) return;
+	for (int y = (int)tr.origin.y; y <= (int)(tr.origin.y + tr.size.height); y++) {
+		for (int x = (int)tr.origin.x; x <= (int)(tr.origin.x + tr.size.width); x++) {
+			double dx = ((double)x + 0.5 - cx) / rx, dy = ((double)y + 0.5 - cy) / ry;
+			if (dx * dx + dy * dy <= 1.0) cg_blend_px(ctx, x, y, ctx->st.fill);
+		}
+	}
+}
+void CGContextFillPath(void *c) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx || ctx->npts < 3u) return;
+	double miny = 1e30, maxy = -1e30;
+	for (uint32_t i = 0u; i < ctx->npts; i++) { if (ctx->pts[i].y < miny) miny = ctx->pts[i].y; if (ctx->pts[i].y > maxy) maxy = ctx->pts[i].y; }
+	for (int y = (int)miny; y <= (int)maxy; y++) {
+		double sy = (double)y + 0.5;
+		int xs[32], nx = 0;
+		for (uint32_t i = 0u, j = ctx->npts - 1u; i < ctx->npts; j = i++) {
+			double y0 = ctx->pts[j].y, y1 = ctx->pts[i].y;
+			if ((y0 > sy) != (y1 > sy) && nx < 32) {
+				double ix = ctx->pts[j].x + (sy - y0) * (ctx->pts[i].x - ctx->pts[j].x) / (y1 - y0);
+				xs[nx++] = (int)ix;
+			}
+		}
+		for (int i = 0; i < nx; i++) for (int j = i + 1; j < nx; j++) if (xs[j] < xs[i]) { int t = xs[i]; xs[i] = xs[j]; xs[j] = t; }
+		for (int i = 0; i + 1 < nx; i += 2) for (int x = xs[i]; x <= xs[i + 1]; x++) cg_blend_px(ctx, x, y, ctx->st.fill);
+	}
+	ctx->npts = 0u;
+}
+void CGContextDrawImage(void *c, CGRect r, void *im) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; struct cg_image *ci = (struct cg_image *)im;
+	if (!ctx || !ci || !ci->rgba || ci->w == 0ul || ci->h == 0ul) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	int dw = (int)tr.size.width, dh = (int)tr.size.height;
+	if (dw <= 0 || dh <= 0) return;
+	for (int y = 0; y < dh; y++) {
+		size_t sy = ((size_t)y * ci->h) / (size_t)dh;
+		for (int x = 0; x < dw; x++) {
+			size_t sx = ((size_t)x * ci->w) / (size_t)dw;
+			cg_blend_px(ctx, (int)tr.origin.x + x, (int)tr.origin.y + y, ci->rgba + (sy * ci->w + sx) * 4ul);
+		}
+	}
+}
+void CGContextDrawLinearGradientH(void *c, CGRect r, const uint8_t c0[4], const uint8_t c1[4]) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGRect tr = CGRectApplyAffineTransform(r, ctx->st.ctm);
+	int dw = (int)tr.size.width, dh = (int)tr.size.height;
+	if (dw <= 0 || dh <= 0) return;
+	for (int x = 0; x < dw; x++) {
+		uint8_t col[4];
+		for (int k = 0; k < 4; k++) col[k] = (uint8_t)(c0[k] + ((int)(c1[k] - c0[k]) * x) / (dw > 1 ? (dw - 1) : 1));
+		for (int y = 0; y < dh; y++) cg_blend_px(ctx, (int)tr.origin.x + x, (int)tr.origin.y + y, col);
+	}
+}
+
 @interface NSObject { void *_isa; }
 + (id)alloc;
 - (id)init;
@@ -521,6 +666,10 @@ static UIDevice *g_dev = (UIDevice *)0;
 	int _borderWidth;
 	int _cornerRadius;
 	BOOL _hidden;
+	BOOL _masksToBounds;
+	double _opacity;
+	NSMutableArray *_sublayers;
+	CGAffineTransform _transform;
 }
 - (void)setBackgroundColor:(UIColor *)c;
 - (UIColor *)backgroundColor;
@@ -531,8 +680,21 @@ static UIDevice *g_dev = (UIDevice *)0;
 - (int)cornerRadius;
 - (void)setHidden:(BOOL)h;
 - (BOOL)hidden;
+- (void)setOpacity:(double)o;
+- (double)opacity;
+- (void)setMasksToBounds:(BOOL)m;
+- (BOOL)masksToBounds;
+- (void)setAffineTransform:(CGAffineTransform)t;
+- (CGAffineTransform)affineTransform;
+- (void)addSublayer:(CALayer *)sub;
+- (NSArray *)sublayers;
 @end
 @implementation CALayer
+- (id)init {
+	self = [super init];
+	if (self) { _opacity = 1.0; _transform = CGAffineTransformIdentity; _sublayers = (NSMutableArray *)[NSMutableArray array]; }
+	return self;
+}
 - (void)setBackgroundColor:(UIColor *)c { _bgColor = c; }
 - (UIColor *)backgroundColor { return _bgColor; }
 - (void)setBorderColor:(UIColor *)c { _borderColor = c; }
@@ -542,6 +704,14 @@ static UIDevice *g_dev = (UIDevice *)0;
 - (int)cornerRadius { return _cornerRadius; }
 - (void)setHidden:(BOOL)h { _hidden = h; }
 - (BOOL)hidden { return _hidden; }
+- (void)setOpacity:(double)o { _opacity = o; }
+- (double)opacity { return _opacity; }
+- (void)setMasksToBounds:(BOOL)m { _masksToBounds = m; }
+- (BOOL)masksToBounds { return _masksToBounds; }
+- (void)setAffineTransform:(CGAffineTransform)t { _transform = t; }
+- (CGAffineTransform)affineTransform { return _transform; }
+- (void)addSublayer:(CALayer *)sub { if (sub) [_sublayers addObject:sub]; }
+- (NSArray *)sublayers { return _sublayers; }
 @end
 
 @interface UIGestureRecognizer : NSObject {
@@ -1556,4 +1726,317 @@ static UIApplication *g_app = (UIApplication *)0;
 	if (_hidden || (_hides && !_anim)) return;
 	[ctx fillRectX:_x y:_y w:(_w > 0 ? _w : 4) h:(_h > 0 ? _h : 4) color:(_anim ? 0x07ffu : 0x8410u)];
 }
+@end
+
+/* ==== #533: UIBezierPath, CoreAnimation, NSLayoutConstraint, UICollectionView, UITextView, UISearchBar, UIWindowScene ==== */
+@interface UIBezierPath : NSObject { void *_path; }
++ (UIBezierPath *)bezierPath;
++ (UIBezierPath *)bezierPathWithRect:(CGRect)r;
++ (UIBezierPath *)bezierPathWithOvalInRect:(CGRect)r;
++ (UIBezierPath *)bezierPathWithRoundedRect:(CGRect)r cornerRadius:(double)rad;
+- (void)moveToPoint:(CGPoint)p;
+- (void)addLineToPoint:(CGPoint)p;
+- (void)addArcWithCenter:(CGPoint)c radius:(double)r startAngle:(double)a0 endAngle:(double)a1 clockwise:(BOOL)cw;
+- (void)closePath;
+- (void *)CGPath;
+- (CGRect)bounds;
+- (void)fillInContext:(void *)bctx;
+- (void)strokeInContext:(void *)bctx;
+@end
+@implementation UIBezierPath
++ (UIBezierPath *)bezierPath { return [[self alloc] init]; }
++ (UIBezierPath *)bezierPathWithRect:(CGRect)r {
+	UIBezierPath *bp = [self bezierPath]; if (bp) CGPathAddRect(bp->_path, (const CGAffineTransform *)0, r); return bp;
+}
++ (UIBezierPath *)bezierPathWithOvalInRect:(CGRect)r {
+	UIBezierPath *bp = [self bezierPath]; if (bp) CGPathAddEllipseInRect(bp->_path, (const CGAffineTransform *)0, r); return bp;
+}
++ (UIBezierPath *)bezierPathWithRoundedRect:(CGRect)r cornerRadius:(double)rad {
+	UIBezierPath *bp = [self bezierPath];
+	if (!bp) return bp;
+	if (rad > r.size.width * 0.5) rad = r.size.width * 0.5;
+	if (rad > r.size.height * 0.5) rad = r.size.height * 0.5;
+	double x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
+	CGPathMoveToPoint(bp->_path, (const CGAffineTransform *)0, x + rad, y);
+	CGPathAddLineToPoint(bp->_path, (const CGAffineTransform *)0, x + w - rad, y);
+	CGPathAddQuadCurveToPoint(bp->_path, (const CGAffineTransform *)0, x + w, y, x + w, y + rad);
+	CGPathAddLineToPoint(bp->_path, (const CGAffineTransform *)0, x + w, y + h - rad);
+	CGPathAddQuadCurveToPoint(bp->_path, (const CGAffineTransform *)0, x + w, y + h, x + w - rad, y + h);
+	CGPathAddLineToPoint(bp->_path, (const CGAffineTransform *)0, x + rad, y + h);
+	CGPathAddQuadCurveToPoint(bp->_path, (const CGAffineTransform *)0, x, y + h, x, y + h - rad);
+	CGPathAddLineToPoint(bp->_path, (const CGAffineTransform *)0, x, y + rad);
+	CGPathAddQuadCurveToPoint(bp->_path, (const CGAffineTransform *)0, x, y, x + rad, y);
+	CGPathCloseSubpath(bp->_path);
+	return bp;
+}
+- (id)init { self = [super init]; if (self) _path = CGPathCreateMutable(); return self; }
+- (void)moveToPoint:(CGPoint)p { CGPathMoveToPoint(_path, (const CGAffineTransform *)0, p.x, p.y); }
+- (void)addLineToPoint:(CGPoint)p { CGPathAddLineToPoint(_path, (const CGAffineTransform *)0, p.x, p.y); }
+- (void)addArcWithCenter:(CGPoint)c radius:(double)r startAngle:(double)a0 endAngle:(double)a1 clockwise:(BOOL)cw {
+	CGPathAddArc(_path, (const CGAffineTransform *)0, c.x, c.y, r, a0, a1, cw);
+}
+- (void)closePath { CGPathCloseSubpath(_path); }
+- (void *)CGPath { return _path; }
+- (CGRect)bounds { return CGPathGetBoundingBox(_path); }
+- (void)fillInContext:(void *)bctx { CGContextBeginPath(bctx); CGContextAddPath(bctx, _path); CGContextFillPath(bctx); }
+- (void)strokeInContext:(void *)bctx { CGContextBeginPath(bctx); CGContextAddPath(bctx, _path); CGContextStrokePath(bctx); }
+- (void)dealloc { CGPathRelease(_path); [super dealloc]; }
+@end
+
+@interface CABasicAnimation : NSObject {
+	NSString *_keyPath;
+	double _from, _to, _dur;
+}
++ (CABasicAnimation *)animationWithKeyPath:(NSString *)kp;
+- (void)setFromValue:(double)v;
+- (void)setToValue:(double)v;
+- (void)setDuration:(double)d;
+- (double)duration;
+- (double)valueAtProgress:(double)t;
+@end
+@implementation CABasicAnimation
++ (CABasicAnimation *)animationWithKeyPath:(NSString *)kp {
+	CABasicAnimation *a = [[CABasicAnimation alloc] init]; if (a) { a->_keyPath = kp; a->_dur = 0.25; } return a;
+}
+- (void)setFromValue:(double)v { _from = v; }
+- (void)setToValue:(double)v { _to = v; }
+- (void)setDuration:(double)d { _dur = d; }
+- (double)duration { return _dur; }
+- (double)valueAtProgress:(double)t {
+	if (t <= 0.0) return _from; if (t >= 1.0) return _to;
+	return _from + (_to - _from) * t;
+}
+@end
+
+@interface CATransaction : NSObject
++ (void)begin;
++ (void)commit;
++ (void)setAnimationDuration:(double)d;
++ (void)setCompletionBlock:(void (^)(void))blk;
+@end
+static void (^g_ca_comp)(void) = (void (^)(void))0;
+@implementation CATransaction
++ (void)begin { if (g_ca_comp) { _Block_release((const void *)g_ca_comp); g_ca_comp = (void (^)(void))0; } }
++ (void)setAnimationDuration:(double)d { (void)d; }
++ (void)setCompletionBlock:(void (^)(void))blk {
+	if (g_ca_comp) _Block_release((const void *)g_ca_comp);
+	g_ca_comp = blk ? (void (^)(void))_Block_copy((const void *)blk) : (void (^)(void))0;
+}
++ (void)commit {
+	if (g_ca_comp) { void (^cb)(void) = g_ca_comp; g_ca_comp = (void (^)(void))0; cb(); _Block_release((const void *)cb); }
+}
+@end
+
+/* AutoLayout linear constraint solver (Leading=5, Trailing=6, Top=3, Bottom=4, Width=7, Height=8, CenterX=9, CenterY=10) */
+@interface NSLayoutConstraint : NSObject {
+	UIView *_item1, *_item2;
+	NSInteger _attr1, _attr2;
+	double _mul, _cst;
+	BOOL _active;
+}
++ (NSLayoutConstraint *)constraintWithItem:(UIView *)i1 attribute:(NSInteger)a1 relatedBy:(NSInteger)rel
+                                    toItem:(UIView *)i2 attribute:(NSInteger)a2 multiplier:(double)m constant:(double)c;
++ (void)activateConstraints:(NSArray *)constraints;
+- (void)apply;
+@end
+static double alc_read(UIView *v, NSInteger attr) {
+	if (!v) return 0.0;
+	CGRect f = [v frame];
+	if (attr == 1 || attr == 5) return f.origin.x;
+	if (attr == 2 || attr == 6) return f.origin.x + f.size.width;
+	if (attr == 3) return f.origin.y;
+	if (attr == 4) return f.origin.y + f.size.height;
+	if (attr == 7) return f.size.width;
+	if (attr == 8) return f.size.height;
+	if (attr == 9) return f.origin.x + f.size.width * 0.5;
+	if (attr == 10) return f.origin.y + f.size.height * 0.5;
+	return 0.0;
+}
+@implementation NSLayoutConstraint
++ (NSLayoutConstraint *)constraintWithItem:(UIView *)i1 attribute:(NSInteger)a1 relatedBy:(NSInteger)rel
+                                    toItem:(UIView *)i2 attribute:(NSInteger)a2 multiplier:(double)m constant:(double)c {
+	(void)rel;
+	NSLayoutConstraint *lc = [[NSLayoutConstraint alloc] init];
+	if (lc) { lc->_item1 = i1; lc->_attr1 = a1; lc->_item2 = i2; lc->_attr2 = a2; lc->_mul = m; lc->_cst = c; }
+	return lc;
+}
+- (void)apply {
+	if (!_item1) return;
+	double rhs = _item2 ? (alc_read(_item2, _attr2) * _mul + _cst) : _cst;
+	CGRect f = [_item1 frame];
+	if (_attr1 == 1 || _attr1 == 5) f.origin.x = rhs;
+	else if (_attr1 == 2 || _attr1 == 6) f.origin.x = rhs - f.size.width;
+	else if (_attr1 == 3) f.origin.y = rhs;
+	else if (_attr1 == 4) f.origin.y = rhs - f.size.height;
+	else if (_attr1 == 7) f.size.width = (rhs > 0.0) ? rhs : 0.0;
+	else if (_attr1 == 8) f.size.height = (rhs > 0.0) ? rhs : 0.0;
+	else if (_attr1 == 9) f.origin.x = rhs - f.size.width * 0.5;
+	else if (_attr1 == 10) f.origin.y = rhs - f.size.height * 0.5;
+	[_item1 setFrame:f];
+}
++ (void)activateConstraints:(NSArray *)constraints {
+	if (!constraints) return;
+	for (int pass = 0; pass < 2; pass++) {
+		for (NSUInteger i = 0; i < [constraints count]; i++) {
+			NSLayoutConstraint *lc = (NSLayoutConstraint *)[constraints objectAtIndex:i];
+			if (lc) { lc->_active = YES; [lc apply]; }
+		}
+	}
+}
+@end
+
+@interface UICollectionViewFlowLayout : NSObject { CGSize _itemSize; double _lineSpacing, _interitemSpacing; }
+- (void)setItemSize:(CGSize)sz;
+- (CGSize)itemSize;
+- (void)setMinimumLineSpacing:(double)s;
+- (void)setMinimumInteritemSpacing:(double)s;
+- (double)minimumLineSpacing;
+- (double)minimumInteritemSpacing;
+@end
+@implementation UICollectionViewFlowLayout
+- (id)init { self = [super init]; if (self) { _itemSize = (CGSize){ 40.0, 16.0 }; _lineSpacing = 2.0; _interitemSpacing = 2.0; } return self; }
+- (void)setItemSize:(CGSize)sz { _itemSize = sz; }
+- (CGSize)itemSize { return _itemSize; }
+- (void)setMinimumLineSpacing:(double)s { _lineSpacing = s; }
+- (void)setMinimumInteritemSpacing:(double)s { _interitemSpacing = s; }
+- (double)minimumLineSpacing { return _lineSpacing; }
+- (double)minimumInteritemSpacing { return _interitemSpacing; }
+@end
+
+@interface UICollectionViewCell : UIView { UIView *_contentView; }
+- (UIView *)contentView;
+@end
+@implementation UICollectionViewCell
+- (id)init { self = [super init]; if (self) { _contentView = [[UIView alloc] init]; [self addSubview:_contentView]; } return self; }
+- (UIView *)contentView { return _contentView; }
+@end
+
+@interface UICollectionView : UIView {
+	UICollectionViewFlowLayout *_layout;
+	id _dataSource, _delegate;
+}
+- (id)initWithFrame:(CGRect)f collectionViewLayout:(UICollectionViewFlowLayout *)layout;
+- (void)setDataSource:(id)ds;
+- (void)setDelegate:(id)del;
+- (NSInteger)numberOfItems;
+- (CGRect)frameForItemAtIndex:(NSInteger)idx;
+- (int)handleTapAtX:(int)x y:(int)y;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UICollectionView
+- (id)initWithFrame:(CGRect)f collectionViewLayout:(UICollectionViewFlowLayout *)layout {
+	self = [super init];
+	if (self) { [self setFrame:f]; _layout = layout ? layout : [[UICollectionViewFlowLayout alloc] init]; }
+	return self;
+}
+- (void)setDataSource:(id)ds { _dataSource = ds; }
+- (void)setDelegate:(id)del { _delegate = del; }
+- (NSInteger)numberOfItems {
+	if (!_dataSource) return 0;
+	SEL s = (SEL)"collectionView:numberOfItemsInSection:";
+	if (!class_respondsToSelector(object_getClass(_dataSource), s)) return 0;
+	return (NSInteger)(size_t)((id (*)(id, SEL, id, NSInteger))objc_msgSend)(_dataSource, s, self, 0);
+}
+- (CGRect)frameForItemAtIndex:(NSInteger)idx {
+	CGSize sz = [_layout itemSize];
+	double sp = [_layout minimumInteritemSpacing], lp = [_layout minimumLineSpacing];
+	int cols = (_w > 0 && (sz.width + sp) > 0.0) ? (int)(((double)_w + sp) / (sz.width + sp)) : 1;
+	if (cols < 1) cols = 1;
+	int r = (int)idx / cols, c = (int)idx % cols;
+	return (CGRect){ { (double)_x + (double)c * (sz.width + sp), (double)_y + (double)r * (sz.height + lp) }, sz };
+}
+- (int)handleTapAtX:(int)x y:(int)y {
+	NSInteger n = [self numberOfItems];
+	for (NSInteger i = 0; i < n; i++) {
+		if (CGRectContainsPoint([self frameForItemAtIndex:i], (CGPoint){ (double)x, (double)y })) {
+			if (_delegate) {
+				SEL s = (SEL)"collectionView:didSelectItemAtIndexPath:";
+				if (class_respondsToSelector(object_getClass(_delegate), s)) {
+					((void (*)(id, SEL, id, id))objc_msgSend)(_delegate, s, self, [NSNumber numberWithInt:(int)i]);
+					return 1;
+				}
+			}
+		}
+	}
+	return 0;
+}
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden) return;
+	NSInteger n = [self numberOfItems];
+	for (NSInteger i = 0; i < n; i++) {
+		CGRect rf = [self frameForItemAtIndex:i];
+		if ((int)rf.origin.y >= _y + _h) break;
+		[ctx fillRectX:(int)rf.origin.x y:(int)rf.origin.y w:(int)rf.size.width h:(int)rf.size.height color:((i & 1) ? 0x05dfu : 0x31a6u)];
+	}
+}
+@end
+
+@interface UITextView : UIView { NSString *_text; BOOL _editable; }
+- (void)setText:(NSString *)t;
+- (NSString *)text;
+- (void)setEditable:(BOOL)e;
+- (BOOL)isEditable;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UITextView
+- (id)init { self = [super init]; if (self) _editable = YES; return self; }
+- (void)setText:(NSString *)t { _text = t; }
+- (NSString *)text { return _text; }
+- (void)setEditable:(BOOL)e { _editable = e; }
+- (BOOL)isEditable { return _editable; }
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden || !_text) return;
+	[ctx fillRectX:_x y:_y w:_w h:_h color:0x1082u];
+	[ctx drawText:[_text UTF8String] x:_x + 2 y:_y + 2 color:0xffffu scale:1];
+}
+@end
+
+@interface UISearchBar : UIView { NSString *_text; id _delegate; }
+- (void)setText:(NSString *)t;
+- (NSString *)text;
+- (void)setDelegate:(id)del;
+@end
+@implementation UISearchBar
+- (void)setDelegate:(id)del { _delegate = del; }
+- (void)setText:(NSString *)t {
+	_text = t;
+	if (_delegate) {
+		SEL s = (SEL)"searchBar:textDidChange:";
+		if (class_respondsToSelector(object_getClass(_delegate), s))
+			((void (*)(id, SEL, id, id))objc_msgSend)(_delegate, s, self, t);
+	}
+}
+- (NSString *)text { return _text; }
+@end
+
+@interface UISceneSession : NSObject { NSString *_role; }
++ (UISceneSession *)sessionWithRole:(NSString *)role;
+- (NSString *)role;
+@end
+@implementation UISceneSession
++ (UISceneSession *)sessionWithRole:(NSString *)role {
+	UISceneSession *s = [[UISceneSession alloc] init]; if (s) s->_role = role; return s;
+}
+- (NSString *)role { return _role; }
+@end
+
+@interface UIWindowScene : NSObject { UISceneSession *_session; NSMutableArray *_windows; NSInteger _activationState; }
+- (id)initWithSession:(UISceneSession *)sess;
+- (UISceneSession *)session;
+- (void)addWindow:(UIWindow *)w;
+- (NSArray *)windows;
+- (void)activate;
+- (NSInteger)activationState;
+@end
+@implementation UIWindowScene
+- (id)initWithSession:(UISceneSession *)sess {
+	self = [super init];
+	if (self) { _session = sess; _windows = (NSMutableArray *)[NSMutableArray array]; _activationState = 1; }
+	return self;
+}
+- (UISceneSession *)session { return _session; }
+- (void)addWindow:(UIWindow *)w { if (w) [_windows addObject:w]; }
+- (NSArray *)windows { return _windows; }
+- (void)activate { _activationState = 0 /* ForegroundActive */; }
+- (NSInteger)activationState { return _activationState; }
 @end

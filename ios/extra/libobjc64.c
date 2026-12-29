@@ -12,7 +12,9 @@
 typedef unsigned int uint32_t;
 typedef int int32_t;
 typedef unsigned short uint16_t;
+typedef short int16_t;
 typedef unsigned char uint8_t;
+typedef signed char int8_t;
 typedef unsigned long long uint64_t;
 typedef unsigned long size_t;
 typedef struct { uint32_t _os_unfair_lock_opaque; } os_unfair_lock;
@@ -26,6 +28,7 @@ extern int   ios18_strncmp(const char *a, const char *b, size_t n);
 extern size_t ios18_strlen(const char *s);
 extern uint32_t ios18_dyld_image_count(void);
 extern const void *ios18_dyld_get_image_header(uint32_t idx);
+extern long _dyld_get_image_vmaddr_slide(uint32_t idx);
 extern void  ios18_objc_register_image_notifier(void (*fn)(const void *mh));
 extern void  ios18_register_objc_retain_release(void *(*ret_fn)(void *), void (*rel_fn)(void *));
 extern void  os_unfair_lock_lock(os_unfair_lock *lk);
@@ -792,6 +795,8 @@ static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
 }
 
 static volatile uint32_t g_resolving_depth = 0u;
+static IMP g_slow_fwd_tramp = (IMP)0;
+void objc_set_slow_fwd_tramp(IMP tramp) { g_slow_fwd_tramp = tramp; }
 struct objc_dispatch_res { IMP imp; id target; };
 
 struct objc_dispatch_res objc_lookup_imp_ex(id self, SEL sel) {
@@ -827,6 +832,17 @@ struct objc_dispatch_res objc_lookup_imp_ex(id self, SEL sel) {
 				IMP timp = lookup_imp_on_class(target->isa, sel);
 				if (timp) { out.imp = timp; out.target = target; return out; }
 			}
+		}
+		/* Slow forwarding: methodSignatureForSelector: + forwardInvocation: via NSInvocation */
+		if (g_slow_fwd_tramp &&
+		    ios18_strcmp(sel, "methodSignatureForSelector:") != 0 &&
+		    ios18_strcmp(sel, "forwardInvocation:") != 0 &&
+		    ios18_strcmp(sel, "doesNotRecognizeSelector:") != 0 &&
+		    lookup_imp_on_class(self->isa, "methodSignatureForSelector:") &&
+		    lookup_imp_on_class(self->isa, "forwardInvocation:")) {
+			out.imp = g_slow_fwd_tramp;
+			out.target = self;
+			return out;
 		}
 	} else if (is_meta && ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
 	           ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
@@ -1139,6 +1155,456 @@ int objc_opt_isKindOfClass(id obj, Class cls) {
 int objc_opt_respondsToSelector(id obj, SEL sel) {
 	return (obj && sel && lookup_imp_on_class(obj->isa, sel)) ? 1 : 0;
 }
+
+/* ==== #533: Runtime Ivar & Protocol Reflection ==== */
+id object_getIvar(id obj, const struct objc_ivar_raw *ivar) {
+	if (!obj || !ivar || !ivar->offset) return (id)0;
+	return *(id *)((uint8_t *)obj + *ivar->offset);
+}
+void object_setIvar(id obj, const struct objc_ivar_raw *ivar, id value) {
+	if (!obj || !ivar || !ivar->offset) return;
+	*(id *)((uint8_t *)obj + *ivar->offset) = value;
+}
+int protocol_conformsToProtocol(const void *proto, const void *other) {
+	if (!proto || !other) return 0;
+	const char *want = protocol_getName(other);
+	if (!want[0]) return 0;
+	const struct objc_protocol_raw *p = (const struct objc_protocol_raw *)proto;
+	if (p->mangledName && ios18_strcmp(p->mangledName, want) == 0) return 1;
+	const struct objc_protocol_list_raw *pl = (const struct objc_protocol_list_raw *)p->protocols;
+	if (!pl || pl->count > 32ull) return 0;
+	for (uint64_t i = 0ull; i < pl->count; i++) {
+		if (pl->list[i] && protocol_conformsToProtocol(pl->list[i], other)) return 1;
+	}
+	return 0;
+}
+const void **objc_copyProtocolList(uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	os_unfair_lock_lock(&g_objc_lock);
+	const void *tmp[64]; uint32_t n = 0u;
+	for (uint32_t i = 0u; i < g_nclasses; i++) {
+		struct objc_class_ro *ro = cls_ro(g_classes[i]);
+		const struct objc_protocol_list_raw *pl = ro ? (const struct objc_protocol_list_raw *)ro->base_protocols : (const struct objc_protocol_list_raw *)0;
+		if (!pl || pl->count > 32ull) continue;
+		for (uint64_t k = 0ull; k < pl->count && n < 64u; k++) {
+			const struct objc_protocol_raw *pr = pl->list[k];
+			if (!pr || !pr->mangledName) continue;
+			int dup = 0;
+			for (uint32_t j = 0u; j < n; j++) {
+				if (ios18_strcmp(((const struct objc_protocol_raw *)tmp[j])->mangledName, pr->mangledName) == 0) { dup = 1; break; }
+			}
+			if (!dup) tmp[n++] = pr;
+		}
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	if (n == 0u) return (const void **)0;
+	const void **arr = (const void **)ios18_malloc((size_t)(n + 1u) * sizeof(void *));
+	if (!arr) return arr;
+	for (uint32_t i = 0u; i < n; i++) arr[i] = tmp[i];
+	arr[n] = (const void *)0;
+	if (outCount) *outCount = n;
+	return arr;
+}
+int objc_getClassList(Class *buffer, int bufferCount) {
+	os_unfair_lock_lock(&g_objc_lock);
+	int total = (int)g_nclasses;
+	if (buffer && bufferCount > 0) {
+		int copy = (total < bufferCount) ? total : bufferCount;
+		for (int i = 0; i < copy; i++) buffer[i] = g_classes[i];
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return total;
+}
+
+/* ==== #533: Real Apple ARM64 Zero-Cost @try/@catch/@finally/@throw Unwinder ==== */
+/* Parses Mach-O __TEXT,__unwind_info + __TEXT,__gcc_except_tab (LSDA) directly. */
+void *objc_ehtype_vtable[2] = { (void *)0, (void *)0 };
+struct objc_ehtype_s { void **vtable; const char *name; Class cls; };
+struct objc_eh_ctx {
+	uint64_t x[10]; /* x19..x28 at +0 */
+	uint64_t d[8];  /* d8..d15  at +80 */
+	uint64_t fp;    /* +144 */
+	uint64_t lr;    /* +152 */
+	uint64_t sp;    /* +160 */
+	uint64_t pc;    /* +168 */
+	uint64_t exc;   /* +176 */
+	uint64_t sel;   /* +184 */
+};
+struct objc_eh_stack {
+	id objs[16];
+	uint8_t rethrown[16];
+	uint32_t depth;
+};
+static uint32_t g_eh_key = 0u;
+static struct objc_eh_stack g_main_eh;
+static void (*g_uncaught_handler)(id exc) = (void (*)(id))0;
+extern void sys_exit(int code);
+
+static struct objc_eh_stack *cur_eh(void) {
+	if (g_eh_key == 0u) return &g_main_eh;
+	struct objc_eh_stack *st = (struct objc_eh_stack *)ios18_pthread_getspecific(g_eh_key);
+	if (!st) {
+		st = (struct objc_eh_stack *)ios18_malloc(sizeof(*st));
+		if (!st) return &g_main_eh;
+		ios18_memset(st, 0, sizeof(*st));
+		(void)ios18_pthread_setspecific(g_eh_key, st);
+	}
+	return st;
+}
+static void ensure_eh_key(void) {
+	if (g_eh_key == 0u) {
+		uint32_t k = 0u;
+		if (ios18_pthread_key_create(&k, ios18_free) == 0) g_eh_key = k;
+	}
+}
+void objc_setUncaughtExceptionHandler(void (*fn)(id exc)) { g_uncaught_handler = fn; }
+void (*objc_getUncaughtExceptionHandler(void))(id exc) { return g_uncaught_handler; }
+
+static uint64_t eh_uleb(const uint8_t **pp) {
+	uint64_t v = 0ull; uint32_t sh = 0u;
+	for (;;) {
+		uint8_t b = *(*pp)++;
+		v |= (uint64_t)(b & 0x7fu) << sh;
+		if (!(b & 0x80u)) break;
+		sh += 7u;
+	}
+	return v;
+}
+static long eh_sleb(const uint8_t **pp) {
+	uint64_t v = 0ull; uint32_t sh = 0u; uint8_t b;
+	do {
+		b = *(*pp)++;
+		v |= (uint64_t)(b & 0x7fu) << sh;
+		sh += 7u;
+	} while (b & 0x80u);
+	if (sh < 64u && (b & 0x40u)) v |= ~((1ull << sh) - 1ull);
+	return (long)v;
+}
+static uint64_t eh_read_enc(const uint8_t **pp, uint8_t enc, uint64_t base_pc) {
+	if (enc == 0xffu) return 0ull;
+	const uint8_t *orig = *pp;
+	uint64_t val = 0ull;
+	switch (enc & 0x0fu) {
+	case 0x00u: val = *(const uint64_t *)orig; *pp += 8; break; /* absptr */
+	case 0x01u: val = eh_uleb(pp); break;
+	case 0x02u: val = (uint64_t)*(const uint16_t *)orig; *pp += 2; break;
+	case 0x03u: val = (uint64_t)*(const uint32_t *)orig; *pp += 4; break;
+	case 0x04u: val = *(const uint64_t *)orig; *pp += 8; break;
+	case 0x09u: val = (uint64_t)eh_sleb(pp); break;
+	case 0x0au: val = (uint64_t)(long)*(const int16_t *)orig; *pp += 2; break;
+	case 0x0bu: val = (uint64_t)(long)*(const int32_t *)orig; *pp += 4; break;
+	case 0x0cu: val = (uint64_t)*(const uint64_t *)orig; *pp += 8; break;
+	default: return 0ull;
+	}
+	if (val == 0ull) return 0ull;
+	uint8_t rel = enc & 0x70u;
+	if (rel == 0x10u) val += (uint64_t)(size_t)orig;
+	else if (rel == 0x30u) val += base_pc;
+	if (enc & 0x80u) val = *(const uint64_t *)(size_t)val;
+	return val;
+}
+static int eh_find_unwind(uint64_t ret_pc, uint64_t *out_fstart, uint32_t *out_enc, const uint8_t **out_lsda) {
+	*out_fstart = 0ull; *out_enc = 0u; *out_lsda = (const uint8_t *)0;
+	uint32_t nimg = ios18_dyld_image_count();
+	const struct mh64 *hit_mh = (const struct mh64 *)0;
+	uint64_t hit_slide = 0ull;
+	const uint8_t *ui = (const uint8_t *)0;
+	uint32_t ui_sz = 0u;
+	for (uint32_t i = 0u; i < nimg; i++) {
+		const struct mh64 *mh = (const struct mh64 *)ios18_dyld_get_image_header(i);
+		if (!mh || mh->magic != 0xfeedfacfu) continue;
+		uint64_t slide = 0ull; int in_img = 0;
+		const uint8_t *cand_ui = (const uint8_t *)0; uint32_t cand_sz = 0u;
+		const uint8_t *p = (const uint8_t *)(mh + 1);
+		for (uint32_t c = 0u; c < mh->ncmds; c++) {
+			const struct lc_hdr *lc = (const struct lc_hdr *)p;
+			if (lc->cmdsize < 8u) break;
+			if (lc->cmd == 0x19u && lc->cmdsize >= sizeof(struct seg64_hdr)) {
+				const struct seg64_hdr *sg = (const struct seg64_hdr *)p;
+				if (sg->fileoff == 0ull && sg->filesize > 0ull) { slide = (uint64_t)(size_t)mh - sg->vmaddr; break; }
+			}
+			p += lc->cmdsize;
+		}
+		p = (const uint8_t *)(mh + 1);
+		for (uint32_t c = 0u; c < mh->ncmds; c++) {
+			const struct lc_hdr *lc = (const struct lc_hdr *)p;
+			if (lc->cmdsize < 8u) break;
+			if (lc->cmd == 0x19u && lc->cmdsize >= sizeof(struct seg64_hdr)) {
+				const struct seg64_hdr *sg = (const struct seg64_hdr *)p;
+				uint64_t s0 = sg->vmaddr + slide;
+				if ((sg->initprot & 4u) && ret_pc >= s0 && ret_pc < s0 + sg->vmsize) in_img = 1;
+				const struct sect64_hdr *sc = (const struct sect64_hdr *)(sg + 1);
+				for (uint32_t s = 0u; s < sg->nsects; s++) {
+					if (ios18_strncmp(sc[s].segname, "__TEXT", 6) == 0 &&
+					    ios18_strncmp(sc[s].sectname, "__unwind_info", 13) == 0) {
+						cand_ui = (const uint8_t *)(size_t)(sc[s].addr + slide);
+						cand_sz = (uint32_t)sc[s].size;
+					}
+				}
+			}
+			p += lc->cmdsize;
+		}
+		if (in_img) { hit_mh = mh; hit_slide = slide; ui = cand_ui; ui_sz = cand_sz; break; }
+	}
+	(void)hit_slide;
+	if (!hit_mh || !ui || ui_sz < 28u) return -1;
+	uint32_t ver = *(const uint32_t *)(ui + 0);
+	if (ver != 1u) return -1;
+	uint32_t common_off = *(const uint32_t *)(ui + 4);
+	uint32_t common_cnt = *(const uint32_t *)(ui + 8);
+	uint32_t idx_off = *(const uint32_t *)(ui + 20);
+	uint32_t idx_cnt = *(const uint32_t *)(ui + 24);
+	if (idx_cnt < 2u || idx_off + idx_cnt * 12u > ui_sz) return -1;
+	uint32_t target = (uint32_t)(ret_pc - (uint64_t)(size_t)hit_mh);
+	int chosen = -1;
+	for (uint32_t i = 0u; i + 1u < idx_cnt; i++) {
+		uint32_t f0 = *(const uint32_t *)(ui + idx_off + i * 12u);
+		uint32_t f1 = *(const uint32_t *)(ui + idx_off + (i + 1u) * 12u);
+		if (target >= f0 && target < f1) { chosen = (int)i; break; }
+	}
+	if (chosen < 0) return -1;
+	uint32_t page_base_foff = *(const uint32_t *)(ui + idx_off + (uint32_t)chosen * 12u);
+	uint32_t sl_off = *(const uint32_t *)(ui + idx_off + (uint32_t)chosen * 12u + 4u);
+	uint32_t lsda_begin = *(const uint32_t *)(ui + idx_off + (uint32_t)chosen * 12u + 8u);
+	uint32_t lsda_end = *(const uint32_t *)(ui + idx_off + ((uint32_t)chosen + 1u) * 12u + 8u);
+	if (sl_off == 0u || sl_off + 8u > ui_sz) return -1;
+	const uint8_t *sl = ui + sl_off;
+	uint32_t kind = *(const uint32_t *)sl;
+	uint32_t ent_foff = 0u, enc = 0u; int found = 0;
+	if (kind == 2u) { /* regular */
+		uint16_t eoff = *(const uint16_t *)(sl + 4);
+		uint16_t ecnt = *(const uint16_t *)(sl + 6);
+		for (uint32_t i = 0u; i < ecnt; i++) {
+			uint32_t fo = *(const uint32_t *)(sl + eoff + i * 8u);
+			uint32_t en = *(const uint32_t *)(sl + eoff + i * 8u + 4u);
+			if (fo <= target) { ent_foff = fo; enc = en; found = 1; }
+			else break;
+		}
+	} else if (kind == 3u) { /* compressed */
+		uint16_t eoff = *(const uint16_t *)(sl + 4);
+		uint16_t ecnt = *(const uint16_t *)(sl + 6);
+		uint16_t encoff = *(const uint16_t *)(sl + 8);
+		for (uint32_t i = 0u; i < ecnt; i++) {
+			uint32_t w = *(const uint32_t *)(sl + eoff + i * 4u);
+			uint32_t fo = page_base_foff + (w & 0x00ffffffu);
+			uint32_t ei = w >> 24;
+			if (fo <= target) {
+				ent_foff = fo;
+				enc = (ei < common_cnt) ? *(const uint32_t *)(ui + common_off + ei * 4u)
+				                        : *(const uint32_t *)(sl + encoff + (ei - common_cnt) * 4u);
+				found = 1;
+			} else break;
+		}
+	}
+	if (!found) return -1;
+	*out_fstart = (uint64_t)(size_t)hit_mh + ent_foff;
+	*out_enc = enc;
+	if ((enc & 0x40000000u) && lsda_end > lsda_begin && lsda_end <= ui_sz) {
+		for (uint32_t lo = lsda_begin; lo + 8u <= lsda_end; lo += 8u) {
+			uint32_t lfo = *(const uint32_t *)(ui + lo);
+			uint32_t loff = *(const uint32_t *)(ui + lo + 4u);
+			if (lfo == ent_foff && loff != 0u) {
+				*out_lsda = (const uint8_t *)hit_mh + loff;
+				break;
+			}
+		}
+	}
+	return 0;
+}
+static int eh_match_lsda(const uint8_t *lsda, uint64_t fstart, uint64_t ret_pc, id exc, uint64_t *out_lp, uint64_t *out_sel) {
+	if (!lsda) return 0;
+	const uint8_t *p = lsda;
+	uint8_t lp_enc = *p++;
+	uint64_t lp_start = (lp_enc == 0xffu) ? fstart : eh_read_enc(&p, lp_enc, fstart);
+	uint8_t tt_enc = *p++;
+	const uint8_t *tt_end = (const uint8_t *)0;
+	if (tt_enc != 0xffu) {
+		uint64_t tt_off = eh_uleb(&p);
+		tt_end = p + tt_off;
+	}
+	uint8_t cs_enc = *p++;
+	uint64_t cs_len = eh_uleb(&p);
+	const uint8_t *cs_end = p + cs_len;
+	const uint8_t *act_tab = cs_end;
+	uint64_t match_off = (ret_pc - 1ull) - fstart;
+	uint32_t esz = ((tt_enc & 0x0fu) == 0x03u || (tt_enc & 0x0fu) == 0x0bu) ? 4u
+	             : ((tt_enc & 0x0fu) == 0x02u || (tt_enc & 0x0fu) == 0x0au) ? 2u : 8u;
+	while (p < cs_end) {
+		uint64_t cs_start = eh_read_enc(&p, cs_enc, 0ull);
+		uint64_t cs_size = eh_read_enc(&p, cs_enc, 0ull);
+		uint64_t cs_lp = eh_read_enc(&p, cs_enc, 0ull);
+		uint64_t action = eh_uleb(&p);
+		if (match_off >= cs_start && match_off < cs_start + cs_size) {
+			if (cs_lp == 0ull) return 0;
+			uint64_t lp = lp_start + cs_lp;
+			if (action == 0ull) { *out_lp = lp; *out_sel = 0ull; return 1; }
+			const uint8_t *a = act_tab + (action - 1ull);
+			int has_cleanup = 0;
+			for (uint32_t guard = 0u; guard < 32u; guard++) {
+				long tidx = eh_sleb(&a);
+				const uint8_t *next_pos = a;
+				long next_off = eh_sleb(&a);
+				if (tidx == 0) { has_cleanup = 1; }
+				else if (tidx > 0 && tt_end) {
+					const uint8_t *tp = tt_end - (size_t)tidx * esz;
+					uint64_t ptr = eh_read_enc(&tp, tt_enc, 0ull);
+					if (ptr == 0ull) { *out_lp = lp; *out_sel = (uint64_t)tidx; return 1; }
+					const struct objc_ehtype_s *et = (const struct objc_ehtype_s *)(size_t)ptr;
+					if (!et->cls || (exc && objc_opt_isKindOfClass(exc, et->cls))) {
+						*out_lp = lp; *out_sel = (uint64_t)tidx; return 1;
+					}
+				}
+				if (next_off == 0) break;
+				a = next_pos + next_off;
+			}
+			if (has_cleanup) { *out_lp = lp; *out_sel = 0ull; return 1; }
+			return 0;
+		}
+	}
+	return 0;
+}
+static void eh_restore_regs_from_frame(struct objc_eh_ctx *ctx, uint64_t fp, uint32_t enc) {
+	uint32_t mask = enc & 0x00000fffu;
+	uint64_t p = fp;
+	if (mask & 0x001u) { p -= 16ull; ctx->x[1] = *(uint64_t *)(size_t)p; ctx->x[0] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x002u) { p -= 16ull; ctx->x[3] = *(uint64_t *)(size_t)p; ctx->x[2] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x004u) { p -= 16ull; ctx->x[5] = *(uint64_t *)(size_t)p; ctx->x[4] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x008u) { p -= 16ull; ctx->x[7] = *(uint64_t *)(size_t)p; ctx->x[6] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x010u) { p -= 16ull; ctx->x[9] = *(uint64_t *)(size_t)p; ctx->x[8] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x100u) { p -= 16ull; ctx->d[1] = *(uint64_t *)(size_t)p; ctx->d[0] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x200u) { p -= 16ull; ctx->d[3] = *(uint64_t *)(size_t)p; ctx->d[2] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x400u) { p -= 16ull; ctx->d[5] = *(uint64_t *)(size_t)p; ctx->d[4] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x800u) { p -= 16ull; ctx->d[7] = *(uint64_t *)(size_t)p; ctx->d[6] = *(uint64_t *)(size_t)(p + 8ull); }
+}
+int objc_unwind_do(id exc, struct objc_eh_ctx *ctx, int skip_first) {
+	ensure_eh_key();
+	uint64_t cur_fp = ctx->fp, cur_lr = ctx->lr, cur_sp = ctx->sp;
+	for (uint32_t depth = 0u; depth < 64u; depth++) {
+		if (cur_lr == 0ull) break;
+		uint64_t fstart = 0ull, lp = 0ull, sel = 0ull;
+		uint32_t enc = 0u;
+		const uint8_t *lsda = (const uint8_t *)0;
+		if (eh_find_unwind(cur_lr - 1ull, &fstart, &enc, &lsda) != 0) break;
+		uint32_t mode = (enc >> 24) & 0x0fu;
+		if (!(skip_first && depth == 0u) && lsda) {
+			if (eh_match_lsda(lsda, fstart, cur_lr, exc, &lp, &sel)) {
+				ctx->fp = cur_fp;
+				ctx->sp = cur_sp;
+				ctx->pc = lp;
+				ctx->exc = (uint64_t)(size_t)exc;
+				ctx->sel = sel;
+				return 1;
+			}
+		}
+		if (mode == 0x04u) { /* frame-based */
+			if (cur_fp == 0ull || (cur_fp & 7ull) != 0ull) break;
+			eh_restore_regs_from_frame(ctx, cur_fp, enc);
+			uint64_t next_fp = *(const uint64_t *)(size_t)cur_fp;
+			uint64_t next_lr = *(const uint64_t *)(size_t)(cur_fp + 8ull);
+			cur_sp = cur_fp + 16ull;
+			cur_fp = next_fp;
+			cur_lr = next_lr;
+		} else if (mode == 0x02u && depth == 0u) { /* frameless leaf */
+			uint32_t ssz = ((enc >> 12) & 0xfffu) * 16u;
+			cur_sp += ssz;
+			break;
+		} else break;
+	}
+	if (g_uncaught_handler) g_uncaught_handler(exc);
+	sys_exit(0xef);
+	return 0;
+}
+id objc_begin_catch(void *exc) {
+	ensure_eh_key();
+	struct objc_eh_stack *st = cur_eh();
+	if (st->depth < 16u) {
+		st->objs[st->depth] = (id)exc;
+		st->rethrown[st->depth] = 0u;
+		st->depth++;
+	}
+	return (id)exc;
+}
+void objc_end_catch(void) {
+	struct objc_eh_stack *st = cur_eh();
+	if (st->depth > 0u) {
+		st->depth--;
+		st->objs[st->depth] = (id)0;
+		st->rethrown[st->depth] = 0u;
+	}
+}
+void objc_terminate(void) {
+	struct objc_eh_stack *st = cur_eh();
+	id exc = (st->depth > 0u) ? st->objs[st->depth - 1u] : (id)0;
+	if (g_uncaught_handler) g_uncaught_handler(exc);
+	sys_exit(0xed);
+}
+int __objc_personality_v0(void) { return 0; }
+id objc_eh_pop_for_rethrow(void) {
+	struct objc_eh_stack *st = cur_eh();
+	if (st->depth > 0u) {
+		st->rethrown[st->depth - 1u] = 1u;
+		return st->objs[st->depth - 1u];
+	}
+	return (id)0;
+}
+
+__asm__(
+	".text\n"
+	".align 4\n"
+	".globl _objc_exception_throw\n"
+	"_objc_exception_throw:\n"
+	"    mov x2, #0\n"
+	"L_eh_enter:\n"
+	"    mov x3, sp\n"
+	"    sub sp, sp, #192\n"
+	"    stp x19, x20, [sp, #0]\n"
+	"    stp x21, x22, [sp, #16]\n"
+	"    stp x23, x24, [sp, #32]\n"
+	"    stp x25, x26, [sp, #48]\n"
+	"    stp x27, x28, [sp, #64]\n"
+	"    stp d8,  d9,  [sp, #80]\n"
+	"    stp d10, d11, [sp, #96]\n"
+	"    stp d12, d13, [sp, #112]\n"
+	"    stp d14, d15, [sp, #128]\n"
+	"    stp x29, x30, [sp, #144]\n"
+	"    str x3, [sp, #160]\n"
+	"    mov x1, sp\n"
+	"    bl _objc_unwind_do\n"
+	"    cbz w0, L_eh_fail\n"
+	"    ldp x19, x20, [sp, #0]\n"
+	"    ldp x21, x22, [sp, #16]\n"
+	"    ldp x23, x24, [sp, #32]\n"
+	"    ldp x25, x26, [sp, #48]\n"
+	"    ldp x27, x28, [sp, #64]\n"
+	"    ldp d8,  d9,  [sp, #80]\n"
+	"    ldp d10, d11, [sp, #96]\n"
+	"    ldp d12, d13, [sp, #112]\n"
+	"    ldp d14, d15, [sp, #128]\n"
+	"    ldr x29, [sp, #144]\n"
+	"    ldr x16, [sp, #168]\n"
+	"    ldr x0,  [sp, #176]\n"
+	"    ldr x1,  [sp, #184]\n"
+	"    ldr x17, [sp, #160]\n"
+	"    mov sp, x17\n"
+	"    br x16\n"
+	"L_eh_fail:\n"
+	"    bl _objc_terminate\n"
+	"\n"
+	".align 4\n"
+	".globl __Unwind_Resume\n"
+	"__Unwind_Resume:\n"
+	"    mov x2, #1\n"
+	"    b L_eh_enter\n"
+	"\n"
+	".align 4\n"
+	".globl _objc_exception_rethrow\n"
+	"_objc_exception_rethrow:\n"
+	"    stp x29, x30, [sp, #-16]!\n"
+	"    bl _objc_eh_pop_for_rethrow\n"
+	"    ldp x29, x30, [sp], #16\n"
+	"    mov x2, #0\n"
+	"    b L_eh_enter\n"
+);
 
 __asm__(
 	".text\n"

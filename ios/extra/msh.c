@@ -17,7 +17,7 @@ static int g_con_fd = -1;
 static char g_out[1024];
 static char g_line[256];
 static char g_cat[512];
-static uint8_t g_dbuf[512];
+static uint8_t g_dbuf[2048];
 static struct memstat_prio_v2 g_procs[16];
 
 static void con_puts(const char *s) {
@@ -377,18 +377,19 @@ static int check_extra_dir(void) {
 	int dfd = sys3_cf(5, (uint32_t)"/extra", O_RDONLY, 0u, &err);
 	if (dfd < 0 || err != 0) return 0;
 	uint32_t basep = 0u;
-	int n = sys4(196, (uint32_t)dfd, (uint32_t)g_dbuf, sizeof(g_dbuf), (uint32_t)&basep);
-	sys1(6, (uint32_t)dfd);
-	if (n <= 0) return 0;
-	int saw_msh = 0, saw_ui = 0, off = 0;
-	while (off + 8 <= n) {
-		uint16_t reclen = *(const uint16_t *)(g_dbuf + off + 4);
-		uint8_t namlen = g_dbuf[off + 7];
-		if (reclen < 8u || off + (int)reclen > n) break;
-		if (namlen == 3u && g_dbuf[off + 8] == 'm' && g_dbuf[off + 9] == 's' && g_dbuf[off + 10] == 'h') saw_msh = 1;
-		else if (namlen == 8u && m_contains((const char *)(g_dbuf + off + 8), 8u, "springui")) saw_ui = 1;
-		off += (int)reclen;
+	int saw_msh = 0, saw_ui = 0, n;
+	while ((n = sys4(196, (uint32_t)dfd, (uint32_t)g_dbuf, sizeof(g_dbuf), (uint32_t)&basep)) > 0) {
+		int off = 0;
+		while (off + 8 <= n) {
+			uint16_t reclen = *(const uint16_t *)(g_dbuf + off + 4);
+			uint8_t namlen = g_dbuf[off + 7];
+			if (reclen < 8u || off + (int)reclen > n) break;
+			if (namlen == 3u && g_dbuf[off + 8] == 'm' && g_dbuf[off + 9] == 's' && g_dbuf[off + 10] == 'h') saw_msh = 1;
+			else if (namlen == 8u && m_contains((const char *)(g_dbuf + off + 8), 8u, "springui")) saw_ui = 1;
+			off += (int)reclen;
+		}
 	}
+	sys1(6, (uint32_t)dfd);
 	return saw_msh && saw_ui;
 }
 

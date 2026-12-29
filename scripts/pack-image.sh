@@ -252,6 +252,19 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_net64"
 echo "  /extra/ios18_net64: $(wc -c < "${EXTRA_STAGE}/ios18_net64") bytes (arm64 FP16/CASP/HTTP/CG net64)"
+
+# Zero-cost Apple ARM64 @try/@catch/@finally/@throw, SHA3/SIMD, streaming zlib/CCCryptor, HTTP/1.1 bugfixes, AutoLayout/CGPath (#533)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fobjc-exceptions -fstack-protector-strong -fno-rtti -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_eh64.mm" -o "${STAGE_DIR}/ios18_eh64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_eh64" "${STAGE_DIR}/ios18_eh64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_eh64"
+echo "  /extra/ios18_eh64: $(wc -c < "${EXTRA_STAGE}/ios18_eh64") bytes (arm64 ObjC-EH/SHA3/stream/CG eh64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then
