@@ -1263,6 +1263,36 @@ const void **class_copyProtocolList(Class cls, uint32_t *outCount) {
 
 id objc_alloc(Class cls) { return cls ? objc_msgSend((id)cls, sel_registerName("alloc")) : (id)0; }
 id objc_alloc_init(Class cls) { id o = objc_alloc(cls); return o ? objc_msgSend(o, sel_registerName("init")) : (id)0; }
+
+/* Runtime class/instance/image introspection (#535) */
+int object_isClass(id obj) {
+	if (!obj) return 0;
+	struct objc_class_ro *ro = cls_ro(obj->isa);
+	return (ro && (ro->flags & 1u)) ? 1 : 0;
+}
+id class_createInstance(Class cls, size_t extraBytes) {
+	if (!cls) return (id)0;
+	size_t sz = class_getInstanceSize(cls);
+	if (sz < 8ul) sz = 8ul;
+	size_t total = sz + extraBytes;
+	id o = (id)ios18_malloc(total);
+	if (!o) return (id)0;
+	ios18_memset(o, 0, total);
+	*(Class *)o = cls;
+	objc_track_alloc(o);
+	return o;
+}
+extern const char *_dyld_get_image_name(uint32_t idx);
+const char **objc_copyImageNames(uint32_t *outCount) {
+	uint32_t n = ios18_dyld_image_count();
+	if (outCount) *outCount = n;
+	if (n == 0u) return (const char **)0;
+	const char **arr = (const char **)ios18_malloc((size_t)(n + 1u) * sizeof(char *));
+	if (!arr) { if (outCount) *outCount = 0u; return arr; }
+	for (uint32_t i = 0u; i < n; i++) arr[i] = _dyld_get_image_name(i);
+	arr[n] = (const char *)0;
+	return arr;
+}
 id objc_opt_new(Class cls) { return objc_alloc_init(cls); }
 Class objc_opt_class(id obj) { return obj ? obj->isa : (Class)0; }
 int objc_opt_isKindOfClass(id obj, Class cls) {

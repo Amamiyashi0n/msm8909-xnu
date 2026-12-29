@@ -4405,3 +4405,444 @@ int CCCryptorCTRUpdate(void *ref, const void *in, size_t len, void *out, size_t 
 void *dispatch_queue_attr_make_with_qos_class(void *attr, uint32_t qos_class, int rel_pri) {
 	(void)qos_class; (void)rel_pri; return attr;
 }
+
+/* ==== #535: C++20 Standard Exception Hierarchy, set/get_terminate, AEAD (AES-GCM & ChaCha20-Poly1305) & libc/GCD/libm ==== */
+void (*_ZSt13set_terminatePFvvE(void (*h)(void)))(void) {
+	void (*prev)(void) = g_std_terminate;
+	g_std_terminate = h;
+	return prev;
+}
+void (*_ZSt13get_terminatev(void))(void) { return g_std_terminate; }
+void __cxa_deleted_virtual(void) { sys_exit(0xee); }
+
+struct cpp_std_msg_exc { const void *vtbl; const char *msg; };
+static const char *cpp_dup_msg(const char *s) {
+	if (!s) return "";
+	size_t l = ios18_strlen(s) + 1ul;
+	char *p = (char *)ios18_malloc(l);
+	if (p) ios18_memcpy(p, s, l);
+	return p ? p : s;
+}
+extern void *_ZTVSt9bad_alloc[5];
+extern void *_ZTVSt20bad_array_new_length[5];
+extern void *_ZTVSt8bad_cast[5];
+extern void *_ZTVSt10bad_typeid[5];
+extern void *_ZTVSt11logic_error[5];
+extern void *_ZTVSt16invalid_argument[5];
+extern void *_ZTVSt12out_of_range[5];
+extern void *_ZTVSt13runtime_error[5];
+
+void _ZNSt9bad_allocC1Ev(struct cpp_std_msg_exc *s) { s->vtbl = &_ZTVSt9bad_alloc[2]; }
+void _ZNSt9bad_allocD2Ev(void *s) { (void)s; }
+void _ZNSt9bad_allocD1Ev(void *s) { (void)s; }
+void _ZNSt9bad_allocD0Ev(void *s) { ios18_free(s); }
+const char *_ZNKSt9bad_alloc4whatEv(const void *s) { (void)s; return "std::bad_alloc"; }
+const struct rtti_si _ZTISt9bad_alloc = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St9bad_alloc", &_ZTISt9exception };
+void *_ZTVSt9bad_alloc[5] = { (void *)0, (void *)&_ZTISt9bad_alloc, (void *)_ZNSt9bad_allocD1Ev, (void *)_ZNSt9bad_allocD0Ev, (void *)_ZNKSt9bad_alloc4whatEv };
+
+void _ZNSt20bad_array_new_lengthC1Ev(struct cpp_std_msg_exc *s) { s->vtbl = &_ZTVSt20bad_array_new_length[2]; }
+void _ZNSt20bad_array_new_lengthD2Ev(void *s) { (void)s; }
+void _ZNSt20bad_array_new_lengthD1Ev(void *s) { (void)s; }
+void _ZNSt20bad_array_new_lengthD0Ev(void *s) { ios18_free(s); }
+const char *_ZNKSt20bad_array_new_length4whatEv(const void *s) { (void)s; return "std::bad_array_new_length"; }
+const struct rtti_si _ZTISt20bad_array_new_length = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St20bad_array_new_length", &_ZTISt9bad_alloc };
+void *_ZTVSt20bad_array_new_length[5] = { (void *)0, (void *)&_ZTISt20bad_array_new_length, (void *)_ZNSt20bad_array_new_lengthD1Ev, (void *)_ZNSt20bad_array_new_lengthD0Ev, (void *)_ZNKSt20bad_array_new_length4whatEv };
+
+void _ZNSt8bad_castC1Ev(struct cpp_std_msg_exc *s) { s->vtbl = &_ZTVSt8bad_cast[2]; }
+void _ZNSt8bad_castD2Ev(void *s) { (void)s; }
+void _ZNSt8bad_castD1Ev(void *s) { (void)s; }
+void _ZNSt8bad_castD0Ev(void *s) { ios18_free(s); }
+const char *_ZNKSt8bad_cast4whatEv(const void *s) { (void)s; return "std::bad_cast"; }
+const struct rtti_si _ZTISt8bad_cast = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St8bad_cast", &_ZTISt9exception };
+void *_ZTVSt8bad_cast[5] = { (void *)0, (void *)&_ZTISt8bad_cast, (void *)_ZNSt8bad_castD1Ev, (void *)_ZNSt8bad_castD0Ev, (void *)_ZNKSt8bad_cast4whatEv };
+
+void _ZNSt10bad_typeidC1Ev(struct cpp_std_msg_exc *s) { s->vtbl = &_ZTVSt10bad_typeid[2]; }
+void _ZNSt10bad_typeidD2Ev(void *s) { (void)s; }
+void _ZNSt10bad_typeidD1Ev(void *s) { (void)s; }
+void _ZNSt10bad_typeidD0Ev(void *s) { ios18_free(s); }
+const char *_ZNKSt10bad_typeid4whatEv(const void *s) { (void)s; return "std::bad_typeid"; }
+const struct rtti_si _ZTISt10bad_typeid = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St10bad_typeid", &_ZTISt9exception };
+void *_ZTVSt10bad_typeid[5] = { (void *)0, (void *)&_ZTISt10bad_typeid, (void *)_ZNSt10bad_typeidD1Ev, (void *)_ZNSt10bad_typeidD0Ev, (void *)_ZNKSt10bad_typeid4whatEv };
+
+void _ZNSt11logic_errorC1EPKc(struct cpp_std_msg_exc *s, const char *m) { s->vtbl = &_ZTVSt11logic_error[2]; s->msg = cpp_dup_msg(m); }
+void _ZNSt11logic_errorC2EPKc(struct cpp_std_msg_exc *s, const char *m) { _ZNSt11logic_errorC1EPKc(s, m); }
+void _ZNSt11logic_errorD2Ev(struct cpp_std_msg_exc *s) { if (s && s->msg) { ios18_free((void *)s->msg); s->msg = (const char *)0; } }
+void _ZNSt11logic_errorD1Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); }
+void _ZNSt11logic_errorD0Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); ios18_free(s); }
+const char *_ZNKSt11logic_error4whatEv(const struct cpp_std_msg_exc *s) { return (s && s->msg) ? s->msg : "std::logic_error"; }
+const struct rtti_si _ZTISt11logic_error = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St11logic_error", &_ZTISt9exception };
+void *_ZTVSt11logic_error[5] = { (void *)0, (void *)&_ZTISt11logic_error, (void *)_ZNSt11logic_errorD1Ev, (void *)_ZNSt11logic_errorD0Ev, (void *)_ZNKSt11logic_error4whatEv };
+
+void _ZNSt16invalid_argumentC1EPKc(struct cpp_std_msg_exc *s, const char *m) { _ZNSt11logic_errorC1EPKc(s, m); s->vtbl = &_ZTVSt16invalid_argument[2]; }
+void _ZNSt16invalid_argumentD2Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); }
+void _ZNSt16invalid_argumentD1Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); }
+void _ZNSt16invalid_argumentD0Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); ios18_free(s); }
+const struct rtti_si _ZTISt16invalid_argument = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St16invalid_argument", &_ZTISt11logic_error };
+void *_ZTVSt16invalid_argument[5] = { (void *)0, (void *)&_ZTISt16invalid_argument, (void *)_ZNSt16invalid_argumentD1Ev, (void *)_ZNSt16invalid_argumentD0Ev, (void *)_ZNKSt11logic_error4whatEv };
+
+void _ZNSt12out_of_rangeC1EPKc(struct cpp_std_msg_exc *s, const char *m) { _ZNSt11logic_errorC1EPKc(s, m); s->vtbl = &_ZTVSt12out_of_range[2]; }
+void _ZNSt12out_of_rangeD2Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); }
+void _ZNSt12out_of_rangeD1Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); }
+void _ZNSt12out_of_rangeD0Ev(struct cpp_std_msg_exc *s) { _ZNSt11logic_errorD2Ev(s); ios18_free(s); }
+const struct rtti_si _ZTISt12out_of_range = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St12out_of_range", &_ZTISt11logic_error };
+void *_ZTVSt12out_of_range[5] = { (void *)0, (void *)&_ZTISt12out_of_range, (void *)_ZNSt12out_of_rangeD1Ev, (void *)_ZNSt12out_of_rangeD0Ev, (void *)_ZNKSt11logic_error4whatEv };
+
+void _ZNSt13runtime_errorC1EPKc(struct cpp_std_msg_exc *s, const char *m) { s->vtbl = &_ZTVSt13runtime_error[2]; s->msg = cpp_dup_msg(m); }
+void _ZNSt13runtime_errorC2EPKc(struct cpp_std_msg_exc *s, const char *m) { _ZNSt13runtime_errorC1EPKc(s, m); }
+void _ZNSt13runtime_errorD2Ev(struct cpp_std_msg_exc *s) { if (s && s->msg) { ios18_free((void *)s->msg); s->msg = (const char *)0; } }
+void _ZNSt13runtime_errorD1Ev(struct cpp_std_msg_exc *s) { _ZNSt13runtime_errorD2Ev(s); }
+void _ZNSt13runtime_errorD0Ev(struct cpp_std_msg_exc *s) { _ZNSt13runtime_errorD2Ev(s); ios18_free(s); }
+const char *_ZNKSt13runtime_error4whatEv(const struct cpp_std_msg_exc *s) { return (s && s->msg) ? s->msg : "std::runtime_error"; }
+const struct rtti_si _ZTISt13runtime_error = { &_ZTVN10__cxxabiv120__si_class_type_infoE[2], "St13runtime_error", &_ZTISt9exception };
+void *_ZTVSt13runtime_error[5] = { (void *)0, (void *)&_ZTISt13runtime_error, (void *)_ZNSt13runtime_errorD1Ev, (void *)_ZNSt13runtime_errorD0Ev, (void *)_ZNKSt13runtime_error4whatEv };
+
+extern void __cxa_throw(void *thrown, const void *tinfo, void (*dtor)(void *));
+void __cxa_bad_cast(void) {
+	struct cpp_std_msg_exc *e = (struct cpp_std_msg_exc *)__cxa_allocate_exception(sizeof(*e));
+	_ZNSt8bad_castC1Ev(e);
+	__cxa_throw(e, &_ZTISt8bad_cast, _ZNSt8bad_castD1Ev);
+}
+void __cxa_bad_typeid(void) {
+	struct cpp_std_msg_exc *e = (struct cpp_std_msg_exc *)__cxa_allocate_exception(sizeof(*e));
+	_ZNSt10bad_typeidC1Ev(e);
+	__cxa_throw(e, &_ZTISt10bad_typeid, _ZNSt10bad_typeidD1Ev);
+}
+void __cxa_throw_bad_array_new_length(void) {
+	struct cpp_std_msg_exc *e = (struct cpp_std_msg_exc *)__cxa_allocate_exception(sizeof(*e));
+	_ZNSt20bad_array_new_lengthC1Ev(e);
+	__cxa_throw(e, &_ZTISt20bad_array_new_length, _ZNSt20bad_array_new_lengthD1Ev);
+}
+
+/* Constant-time memory compare & safe scrub + C/POSIX/libm/GCD helpers */
+int timingsafe_bcmp(const void *b1, const void *b2, size_t n) {
+	const volatile uint8_t *p1 = (const volatile uint8_t *)b1;
+	const volatile uint8_t *p2 = (const volatile uint8_t *)b2;
+	uint8_t d = 0u;
+	for (size_t i = 0ul; i < n; i++) d |= (uint8_t)(p1[i] ^ p2[i]);
+	return (d != 0u) ? 1 : 0;
+}
+int memset_s(void *s, size_t smax, int c, size_t n) {
+	if (!s) return 22;
+	if (n > smax) { n = smax; volatile uint8_t *p = (volatile uint8_t *)s; for (size_t i = 0ul; i < n; i++) p[i] = (uint8_t)c; return 22; }
+	volatile uint8_t *p = (volatile uint8_t *)s;
+	for (size_t i = 0ul; i < n; i++) p[i] = (uint8_t)c;
+	return 0;
+}
+void explicit_bzero(void *s, size_t n) { (void)memset_s(s, n, 0, n); }
+char *strsep(char **stringp, const char *delim) {
+	if (!stringp || !*stringp || !delim) return (char *)0;
+	char *s = *stringp, *tok = s;
+	while (*s) {
+		for (const char *d = delim; *d; d++) {
+			if (*s == *d) { *s++ = '\0'; *stringp = s; return tok; }
+		}
+		s++;
+	}
+	*stringp = (char *)0;
+	return tok;
+}
+char *strnstr(const char *hay, const char *needle, size_t len) {
+	if (!hay || !needle) return (char *)0;
+	size_t nl = ios18_strlen(needle);
+	if (nl == 0ul) return (char *)hay;
+	if (nl > len) return (char *)0;
+	for (size_t i = 0ul; i + nl <= len && hay[i]; i++) {
+		if (ios18_strncmp(hay + i, needle, nl) == 0) return (char *)(hay + i);
+	}
+	return (char *)0;
+}
+static int parse_ndig(const char **pp, int min_d, int max_d, int *out) {
+	int v = 0, n = 0;
+	while (n < max_d && **pp >= '0' && **pp <= '9') { v = v * 10 + (*(*pp)++ - '0'); n++; }
+	if (n < min_d) return -1;
+	*out = v; return 0;
+}
+char *strptime(const char *buf, const char *fmt, struct ios18_tm *tm) {
+	if (!buf || !fmt || !tm) return (char *)0;
+	const char *s = buf, *f = fmt;
+	while (*f) {
+		if (*f != '%') {
+			if (*f == ' ' || *f == '\t') { while (*s == ' ' || *s == '\t') s++; f++; continue; }
+			if (*s != *f) return (char *)0;
+			s++; f++; continue;
+		}
+		char c = *++f; if (!c) break; f++;
+		int v = 0;
+		if (c == 'Y') { if (parse_ndig(&s, 4, 4, &v) != 0) return (char *)0; tm->tm_year = v - 1900; }
+		else if (c == 'm') { if (parse_ndig(&s, 1, 2, &v) != 0 || v < 1 || v > 12) return (char *)0; tm->tm_mon = v - 1; }
+		else if (c == 'd') { if (parse_ndig(&s, 1, 2, &v) != 0 || v < 1 || v > 31) return (char *)0; tm->tm_mday = v; }
+		else if (c == 'H') { if (parse_ndig(&s, 1, 2, &v) != 0 || v > 23) return (char *)0; tm->tm_hour = v; }
+		else if (c == 'M') { if (parse_ndig(&s, 1, 2, &v) != 0 || v > 59) return (char *)0; tm->tm_min = v; }
+		else if (c == 'S') { if (parse_ndig(&s, 1, 2, &v) != 0 || v > 60) return (char *)0; tm->tm_sec = v; }
+		else if (c == '%') { if (*s++ != '%') return (char *)0; }
+		else return (char *)0;
+	}
+	return (char *)s;
+}
+int pthread_once(volatile uint32_t *pred, void (*fn)(void)) { return ios18_pthread_once(pred, fn); }
+int pthread_rwlock_tryrdlock(ios18_rwlock_t *rw) {
+	if (!rw) return 22;
+	os_unfair_lock_lock(&rw->lk);
+	if (rw->writer) { os_unfair_lock_unlock(&rw->lk); return 16; }
+	rw->readers++; os_unfair_lock_unlock(&rw->lk); return 0;
+}
+int pthread_rwlock_trywrlock(ios18_rwlock_t *rw) {
+	if (!rw) return 22;
+	os_unfair_lock_lock(&rw->lk);
+	if (rw->writer || rw->readers > 0) { os_unfair_lock_unlock(&rw->lk); return 16; }
+	rw->writer = 1; os_unfair_lock_unlock(&rw->lk); return 0;
+}
+void dispatch_barrier_async_f(void *q, void *ctx, void (*fn)(void *)) {
+	dispatch_sync_f(q, ctx, fn);
+}
+int isnan(double x) { uint64_t b = 0; ios18_memcpy(&b, &x, 8); return ((b & 0x7ff0000000000000ull) == 0x7ff0000000000000ull) && ((b & 0x000fffffffffffffull) != 0ull); }
+int isinf(double x) { uint64_t b = 0; ios18_memcpy(&b, &x, 8); return ((b & 0x7fffffffffffffffull) == 0x7ff0000000000000ull); }
+int isfinite(double x) { uint64_t b = 0; ios18_memcpy(&b, &x, 8); return (b & 0x7ff0000000000000ull) != 0x7ff0000000000000ull; }
+int signbit(double x) { uint64_t b = 0; ios18_memcpy(&b, &x, 8); return (int)(b >> 63); }
+double rint(double x) { double r; __asm__("frintn %d0, %d1" : "=w"(r) : "w"(x)); return r; }
+double nearbyint(double x) { return rint(x); }
+
+/* FIPS SP 800-38D AES-128/192/256-GCM (pure C GF(2^128) GHASH + GCTR + constant-time tag verify) */
+static void gcm_mul_gf128(const uint8_t x[16], const uint8_t y[16], uint8_t out[16]) {
+	uint8_t z[16], v[16];
+	ios18_memset(z, 0, 16);
+	ios18_memcpy(v, y, 16);
+	for (int i = 0; i < 128; i++) {
+		if ((x[i >> 3] >> (7 - (i & 7))) & 1u) {
+			for (int k = 0; k < 16; k++) z[k] ^= v[k];
+		}
+		int lsb = v[15] & 1u;
+		for (int k = 15; k > 0; k--) v[k] = (uint8_t)((v[k] >> 1) | ((v[k - 1] & 1u) << 7));
+		v[0] >>= 1;
+		if (lsb) v[0] ^= 0xe1u;
+	}
+	ios18_memcpy(out, z, 16);
+}
+static void gcm_ghash_update(const uint8_t h[16], uint8_t y[16], const uint8_t *data, size_t len) {
+	size_t off = 0ul;
+	while (off < len) {
+		uint8_t blk[16]; ios18_memset(blk, 0, 16);
+		size_t take = len - off; if (take > 16ul) take = 16ul;
+		for (size_t i = 0ul; i < take; i++) y[i] ^= data[off + i];
+		gcm_mul_gf128(y, h, blk);
+		ios18_memcpy(y, blk, 16);
+		off += take;
+	}
+}
+static void gcm_inc32(uint8_t cb[16]) {
+	for (int k = 15; k >= 12; k--) if (++cb[k] != 0u) break;
+}
+static void gcm_j0(const uint8_t h[16], const uint8_t *iv, size_t ivlen, uint8_t j0[16]) {
+	if (ivlen == 12ul) {
+		ios18_memcpy(j0, iv, 12); j0[12] = 0; j0[13] = 0; j0[14] = 0; j0[15] = 1;
+		return;
+	}
+	ios18_memset(j0, 0, 16);
+	gcm_ghash_update(h, j0, iv, ivlen);
+	uint8_t lenblk[16]; ios18_memset(lenblk, 0, 16);
+	uint64_t bits = (uint64_t)ivlen * 8ull;
+	for (int i = 0; i < 8; i++) lenblk[15 - i] = (uint8_t)(bits >> (i * 8));
+	gcm_ghash_update(h, j0, lenblk, 16);
+}
+static void gcm_tag(const uint8_t rk[240], int nr, const uint8_t h[16], const uint8_t j0[16],
+                    const uint8_t *aad, size_t alen, const uint8_t *ct, size_t clen, uint8_t tag[16]) {
+	uint8_t y[16]; ios18_memset(y, 0, 16);
+	if (alen) gcm_ghash_update(h, y, aad, alen);
+	if (clen) gcm_ghash_update(h, y, ct, clen);
+	uint8_t lb[16];
+	uint64_t ab = (uint64_t)alen * 8ull, cb = (uint64_t)clen * 8ull;
+	for (int i = 0; i < 8; i++) { lb[7 - i] = (uint8_t)(ab >> (i * 8)); lb[15 - i] = (uint8_t)(cb >> (i * 8)); }
+	gcm_ghash_update(h, y, lb, 16);
+	uint8_t ej0[16]; aes_enc_blk(rk, nr, j0, ej0);
+	for (int i = 0; i < 16; i++) tag[i] = (uint8_t)(y[i] ^ ej0[i]);
+}
+int aes_gcm_seal(const uint8_t *key, size_t klen, const uint8_t *iv, size_t ivlen,
+                 const uint8_t *aad, size_t alen, const uint8_t *pt, size_t plen,
+                 uint8_t *ct, uint8_t tag[16]) {
+	if (!key || !iv || !tag || (klen != 16ul && klen != 24ul && klen != 32ul)) return -1;
+	uint8_t rk[240], h[16], zero[16], j0[16], ctr[16], ks[16];
+	int nr = (int)(klen >> 2) + 6;
+	aes_expand(key, (int)(klen >> 2), rk);
+	ios18_memset(zero, 0, 16); aes_enc_blk(rk, nr, zero, h);
+	gcm_j0(h, iv, ivlen, j0);
+	ios18_memcpy(ctr, j0, 16);
+	for (size_t off = 0ul; off < plen; off += 16ul) {
+		gcm_inc32(ctr); aes_enc_blk(rk, nr, ctr, ks);
+		size_t take = plen - off; if (take > 16ul) take = 16ul;
+		for (size_t i = 0ul; i < take; i++) ct[off + i] = (uint8_t)(pt[off + i] ^ ks[i]);
+	}
+	gcm_tag(rk, nr, h, j0, aad, alen, ct, plen, tag);
+	return 0;
+}
+int aes_gcm_open(const uint8_t *key, size_t klen, const uint8_t *iv, size_t ivlen,
+                 const uint8_t *aad, size_t alen, const uint8_t *ct, size_t clen,
+                 const uint8_t tag[16], uint8_t *pt) {
+	if (!key || !iv || !tag || (klen != 16ul && klen != 24ul && klen != 32ul)) return -1;
+	uint8_t rk[240], h[16], zero[16], j0[16], exp[16], ctr[16], ks[16];
+	int nr = (int)(klen >> 2) + 6;
+	aes_expand(key, (int)(klen >> 2), rk);
+	ios18_memset(zero, 0, 16); aes_enc_blk(rk, nr, zero, h);
+	gcm_j0(h, iv, ivlen, j0);
+	gcm_tag(rk, nr, h, j0, aad, alen, ct, clen, exp);
+	if (timingsafe_bcmp(tag, exp, 16ul) != 0) {
+		if (pt && clen) explicit_bzero(pt, clen);
+		return -1;
+	}
+	ios18_memcpy(ctr, j0, 16);
+	for (size_t off = 0ul; off < clen; off += 16ul) {
+		gcm_inc32(ctr); aes_enc_blk(rk, nr, ctr, ks);
+		size_t take = clen - off; if (take > 16ul) take = 16ul;
+		for (size_t i = 0ul; i < take; i++) pt[off + i] = (uint8_t)(ct[off + i] ^ ks[i]);
+	}
+	return 0;
+}
+
+/* RFC 8439 ChaCha20-Poly1305 AEAD (radix 2^26 Poly1305, zero compiler-rt __int128) */
+#define CC_QR(a,b,c,d) do { \
+	a += b; d ^= a; d = cc_rol32(d, 16u); \
+	c += d; b ^= c; b = cc_rol32(b, 12u); \
+	a += b; d ^= a; d = cc_rol32(d,  8u); \
+	c += d; b ^= c; b = cc_rol32(b,  7u); } while (0)
+static void chacha20_blk(const uint8_t key[32], uint32_t ctr, const uint8_t nonce[12], uint8_t out[64]) {
+	uint32_t st[16], x[16];
+	st[0] = 0x61707865u; st[1] = 0x3320646eu; st[2] = 0x79622d32u; st[3] = 0x6b206574u;
+	for (int i = 0; i < 8; i++) st[4 + i] = cc_le32(key + i * 4);
+	st[12] = ctr;
+	for (int i = 0; i < 3; i++) st[13 + i] = cc_le32(nonce + i * 4);
+	ios18_memcpy(x, st, 64);
+	for (int r = 0; r < 10; r++) {
+		CC_QR(x[0], x[4], x[ 8], x[12]); CC_QR(x[1], x[5], x[ 9], x[13]);
+		CC_QR(x[2], x[6], x[10], x[14]); CC_QR(x[3], x[7], x[11], x[15]);
+		CC_QR(x[0], x[5], x[10], x[15]); CC_QR(x[1], x[6], x[11], x[12]);
+		CC_QR(x[2], x[7], x[ 8], x[13]); CC_QR(x[3], x[4], x[ 9], x[14]);
+	}
+	for (int i = 0; i < 16; i++) cc_wle32(out + i * 4, x[i] + st[i]);
+}
+struct p1305_st { uint32_t r[5], h[5], pad[4]; uint8_t buf[16]; size_t leftover; };
+static void p1305_blocks(struct p1305_st *st, const uint8_t *m, size_t bytes, uint32_t hibit) {
+	uint32_t r0 = st->r[0], r1 = st->r[1], r2 = st->r[2], r3 = st->r[3], r4 = st->r[4];
+	uint32_t s1 = r1 * 5u, s2 = r2 * 5u, s3 = r3 * 5u, s4 = r4 * 5u;
+	uint32_t h0 = st->h[0], h1 = st->h[1], h2 = st->h[2], h3 = st->h[3], h4 = st->h[4];
+	while (bytes >= 16ul) {
+		h0 += cc_le32(m + 0) & 0x3ffffffu;
+		h1 += (cc_le32(m + 3) >> 2) & 0x3ffffffu;
+		h2 += (cc_le32(m + 6) >> 4) & 0x3ffffffu;
+		h3 += (cc_le32(m + 9) >> 6) & 0x3ffffffu;
+		h4 += (cc_le32(m + 12) >> 8) | hibit;
+		uint64_t d0 = (uint64_t)h0*r0 + (uint64_t)h1*s4 + (uint64_t)h2*s3 + (uint64_t)h3*s2 + (uint64_t)h4*s1;
+		uint64_t d1 = (uint64_t)h0*r1 + (uint64_t)h1*r0 + (uint64_t)h2*s4 + (uint64_t)h3*s3 + (uint64_t)h4*s2;
+		uint64_t d2 = (uint64_t)h0*r2 + (uint64_t)h1*r1 + (uint64_t)h2*r0 + (uint64_t)h3*s4 + (uint64_t)h4*s3;
+		uint64_t d3 = (uint64_t)h0*r3 + (uint64_t)h1*r2 + (uint64_t)h2*r1 + (uint64_t)h3*r0 + (uint64_t)h4*s4;
+		uint64_t d4 = (uint64_t)h0*r4 + (uint64_t)h1*r3 + (uint64_t)h2*r2 + (uint64_t)h3*r1 + (uint64_t)h4*r0;
+		uint32_t c;
+		c = (uint32_t)(d0 >> 26); h0 = (uint32_t)d0 & 0x3ffffffu; d1 += c;
+		c = (uint32_t)(d1 >> 26); h1 = (uint32_t)d1 & 0x3ffffffu; d2 += c;
+		c = (uint32_t)(d2 >> 26); h2 = (uint32_t)d2 & 0x3ffffffu; d3 += c;
+		c = (uint32_t)(d3 >> 26); h3 = (uint32_t)d3 & 0x3ffffffu; d4 += c;
+		c = (uint32_t)(d4 >> 26); h4 = (uint32_t)d4 & 0x3ffffffu; h0 += c * 5u;
+		c = h0 >> 26; h0 &= 0x3ffffffu; h1 += c;
+		m += 16; bytes -= 16ul;
+	}
+	st->h[0] = h0; st->h[1] = h1; st->h[2] = h2; st->h[3] = h3; st->h[4] = h4;
+}
+static void p1305_init(struct p1305_st *st, const uint8_t key[32]) {
+	ios18_memset(st, 0, sizeof(*st));
+	st->r[0] = cc_le32(key + 0) & 0x3ffffffu;
+	st->r[1] = (cc_le32(key + 3) >> 2) & 0x3ffff03u;
+	st->r[2] = (cc_le32(key + 6) >> 4) & 0x3ffc0ffu;
+	st->r[3] = (cc_le32(key + 9) >> 6) & 0x3f03fffu;
+	st->r[4] = (cc_le32(key + 12) >> 8) & 0x00fffffu;
+	for (int i = 0; i < 4; i++) st->pad[i] = cc_le32(key + 16 + i * 4);
+}
+static void p1305_update(struct p1305_st *st, const uint8_t *m, size_t len) {
+	if (st->leftover) {
+		size_t want = 16ul - st->leftover; if (want > len) want = len;
+		ios18_memcpy(st->buf + st->leftover, m, want);
+		len -= want; m += want; st->leftover += want;
+		if (st->leftover < 16ul) return;
+		p1305_blocks(st, st->buf, 16ul, 1u << 24);
+		st->leftover = 0ul;
+	}
+	if (len >= 16ul) {
+		size_t full = len & ~15ul;
+		p1305_blocks(st, m, full, 1u << 24);
+		m += full; len -= full;
+	}
+	if (len) { ios18_memcpy(st->buf, m, len); st->leftover = len; }
+}
+static void p1305_finish(struct p1305_st *st, uint8_t mac[16]) {
+	if (st->leftover) {
+		st->buf[st->leftover++] = 1u;
+		while (st->leftover < 16ul) st->buf[st->leftover++] = 0u;
+		p1305_blocks(st, st->buf, 16ul, 0u);
+	}
+	uint32_t h0 = st->h[0], h1 = st->h[1], h2 = st->h[2], h3 = st->h[3], h4 = st->h[4], c;
+	c = h1 >> 26; h1 &= 0x3ffffffu; h2 += c;
+	c = h2 >> 26; h2 &= 0x3ffffffu; h3 += c;
+	c = h3 >> 26; h3 &= 0x3ffffffu; h4 += c;
+	c = h4 >> 26; h4 &= 0x3ffffffu; h0 += c * 5u;
+	c = h0 >> 26; h0 &= 0x3ffffffu; h1 += c;
+	uint32_t g0 = h0 + 5u; c = g0 >> 26; g0 &= 0x3ffffffu;
+	uint32_t g1 = h1 + c; c = g1 >> 26; g1 &= 0x3ffffffu;
+	uint32_t g2 = h2 + c; c = g2 >> 26; g2 &= 0x3ffffffu;
+	uint32_t g3 = h3 + c; c = g3 >> 26; g3 &= 0x3ffffffu;
+	uint32_t g4 = h4 + c - (1u << 26);
+	uint32_t mask = (g4 >> 31) - 1u;
+	h0 = (h0 & ~mask) | (g0 & mask); h1 = (h1 & ~mask) | (g1 & mask);
+	h2 = (h2 & ~mask) | (g2 & mask); h3 = (h3 & ~mask) | (g3 & mask);
+	h4 = (h4 & ~mask) | (g4 & mask);
+	h0 = ((h0) | (h1 << 26)) & 0xffffffffu;
+	h1 = ((h1 >> 6) | (h2 << 20)) & 0xffffffffu;
+	h2 = ((h2 >> 12) | (h3 << 14)) & 0xffffffffu;
+	h3 = ((h3 >> 18) | (h4 << 8)) & 0xffffffffu;
+	uint64_t f;
+	f = (uint64_t)h0 + st->pad[0]; h0 = (uint32_t)f;
+	f = (uint64_t)h1 + st->pad[1] + (f >> 32); h1 = (uint32_t)f;
+	f = (uint64_t)h2 + st->pad[2] + (f >> 32); h2 = (uint32_t)f;
+	f = (uint64_t)h3 + st->pad[3] + (f >> 32); h3 = (uint32_t)f;
+	cc_wle32(mac + 0, h0); cc_wle32(mac + 4, h1); cc_wle32(mac + 8, h2); cc_wle32(mac + 12, h3);
+}
+static void cp_tag(const uint8_t key[32], const uint8_t nonce[12],
+                   const uint8_t *aad, size_t alen, const uint8_t *ct, size_t clen, uint8_t tag[16]) {
+	uint8_t otk[64], zpad[16], lens[16];
+	ios18_memset(zpad, 0, 16);
+	chacha20_blk(key, 0u, nonce, otk);
+	struct p1305_st st; p1305_init(&st, otk);
+	if (alen) { p1305_update(&st, aad, alen); if (alen & 15ul) p1305_update(&st, zpad, 16ul - (alen & 15ul)); }
+	if (clen) { p1305_update(&st, ct, clen); if (clen & 15ul) p1305_update(&st, zpad, 16ul - (clen & 15ul)); }
+	cc_wle32(lens + 0, (uint32_t)alen); cc_wle32(lens + 4, (uint32_t)((uint64_t)alen >> 32));
+	cc_wle32(lens + 8, (uint32_t)clen); cc_wle32(lens + 12, (uint32_t)((uint64_t)clen >> 32));
+	p1305_update(&st, lens, 16ul);
+	p1305_finish(&st, tag);
+	explicit_bzero(otk, sizeof(otk));
+}
+int chacha20_poly1305_seal(const uint8_t key[32], const uint8_t nonce[12],
+                           const uint8_t *aad, size_t alen, const uint8_t *pt, size_t plen,
+                           uint8_t *ct, uint8_t tag[16]) {
+	if (!key || !nonce || !tag) return -1;
+	uint8_t ks[64];
+	for (size_t off = 0ul; off < plen; off += 64ul) {
+		chacha20_blk(key, (uint32_t)(off / 64ul) + 1u, nonce, ks);
+		size_t take = plen - off; if (take > 64ul) take = 64ul;
+		for (size_t i = 0ul; i < take; i++) ct[off + i] = (uint8_t)(pt[off + i] ^ ks[i]);
+	}
+	cp_tag(key, nonce, aad, alen, ct, plen, tag);
+	return 0;
+}
+int chacha20_poly1305_open(const uint8_t key[32], const uint8_t nonce[12],
+                           const uint8_t *aad, size_t alen, const uint8_t *ct, size_t clen,
+                           const uint8_t tag[16], uint8_t *pt) {
+	if (!key || !nonce || !tag) return -1;
+	uint8_t exp[16], ks[64];
+	cp_tag(key, nonce, aad, alen, ct, clen, exp);
+	if (timingsafe_bcmp(tag, exp, 16ul) != 0) {
+		if (pt && clen) explicit_bzero(pt, clen);
+		return -1;
+	}
+	for (size_t off = 0ul; off < clen; off += 64ul) {
+		chacha20_blk(key, (uint32_t)(off / 64ul) + 1u, nonce, ks);
+		size_t take = clen - off; if (take > 64ul) take = 64ul;
+		for (size_t i = 0ul; i < take; i++) pt[off + i] = (uint8_t)(ct[off + i] ^ ks[i]);
+	}
+	return 0;
+}

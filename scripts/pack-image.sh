@@ -278,6 +278,19 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_cpp64"
 echo "  /extra/ios18_cpp64: $(wc -c < "${EXTRA_STAGE}/ios18_cpp64") bytes (arm64 C++20-EH/RTTI/KVO/IPv6/Anchor cpp64)"
+
+# C++20 std exceptions, AEAD (AES-GCM/ChaCha20-Poly1305), SHA512/FCMLA ISA, KVO Old/New/Initial, POST HTTP, RadialGrad/Pan (#535)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_stdcxx64.mm" -o "${STAGE_DIR}/ios18_stdcxx64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_stdcxx64" "${STAGE_DIR}/ios18_stdcxx64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_stdcxx64"
+echo "  /extra/ios18_stdcxx64: $(wc -c < "${EXTRA_STAGE}/ios18_stdcxx64") bytes (arm64 AEAD/SHA512/C++20-std/KVO/POST stdcxx64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

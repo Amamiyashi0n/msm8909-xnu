@@ -4617,6 +4617,7 @@ struct f64_kvo_ent {
 	id observer;
 	char keyPath[64];
 	void *ctx;
+	id oldVal;
 	NSUInteger opts;
 	int used;
 };
@@ -4640,42 +4641,80 @@ static struct f64_kvo_ent g_kvo[64];
 	for (int i = 0; i < 64; i++) {
 		if (!g_kvo[i].used) {
 			g_kvo[i].used = 1; g_kvo[i].target = self; g_kvo[i].observer = observer;
-			g_kvo[i].opts = options; g_kvo[i].ctx = context;
+			g_kvo[i].opts = options; g_kvo[i].ctx = context; g_kvo[i].oldVal = (id)0;
 			ios18_strlcpy(g_kvo[i].keyPath, kp, sizeof(g_kvo[i].keyPath));
 			break;
 		}
 	}
 	os_unfair_lock_unlock(&g_kvo_lk);
+	if (options & 4ul /* NSKeyValueObservingOptionInitial */) {
+		id val = [self valueForKey:keyPath];
+		NSMutableDictionary *chg = [NSMutableDictionary dictionary];
+		[chg setObject:[NSNumber numberWithInt:1] forKey:@"kind"];
+		if ((options & 1ul) && val) [chg setObject:val forKey:@"new"];
+		SEL sel = sel_registerName("observeValueForKeyPath:ofObject:change:context:");
+		if (class_respondsToSelector(object_getClass(observer), sel)) {
+			((void (*)(id, SEL, id, id, id, void *))objc_msgSend)(observer, sel, keyPath, self, chg, context);
+		}
+	}
 }
 - (void)removeObserver:(id)observer forKeyPath:(NSString *)keyPath {
 	const char *kp = keyPath ? [keyPath UTF8String] : (const char *)0;
 	os_unfair_lock_lock(&g_kvo_lk);
 	for (int i = 0; i < 64; i++) {
 		if (g_kvo[i].used && g_kvo[i].target == self && g_kvo[i].observer == observer &&
-		    (!kp || ios18_strcmp(g_kvo[i].keyPath, kp) == 0)) g_kvo[i].used = 0;
+		    (!kp || ios18_strcmp(g_kvo[i].keyPath, kp) == 0)) {
+			if (g_kvo[i].oldVal) { objc_release(g_kvo[i].oldVal); g_kvo[i].oldVal = (id)0; }
+			g_kvo[i].used = 0;
+		}
 	}
 	os_unfair_lock_unlock(&g_kvo_lk);
 }
-- (void)willChangeValueForKey:(NSString *)key { (void)key; }
+- (void)willChangeValueForKey:(NSString *)key {
+	if (!key) return;
+	const char *kp = [key UTF8String]; if (!kp) return;
+	int need_old = 0;
+	os_unfair_lock_lock(&g_kvo_lk);
+	for (int i = 0; i < 64; i++) {
+		if (g_kvo[i].used && g_kvo[i].target == self && ios18_strcmp(g_kvo[i].keyPath, kp) == 0 && (g_kvo[i].opts & 2ul))
+			need_old = 1;
+	}
+	os_unfair_lock_unlock(&g_kvo_lk);
+	if (!need_old) return;
+	id oldv = [self valueForKey:key];
+	os_unfair_lock_lock(&g_kvo_lk);
+	for (int i = 0; i < 64; i++) {
+		if (g_kvo[i].used && g_kvo[i].target == self && ios18_strcmp(g_kvo[i].keyPath, kp) == 0 && (g_kvo[i].opts & 2ul)) {
+			if (g_kvo[i].oldVal) objc_release(g_kvo[i].oldVal);
+			g_kvo[i].oldVal = oldv ? objc_retain(oldv) : (id)0;
+		}
+	}
+	os_unfair_lock_unlock(&g_kvo_lk);
+}
 - (void)didChangeValueForKey:(NSString *)key {
 	if (!key) return;
 	const char *kp = [key UTF8String]; if (!kp) return;
 	struct f64_kvo_ent hits[16]; int nh = 0;
 	os_unfair_lock_lock(&g_kvo_lk);
 	for (int i = 0; i < 64 && nh < 16; i++) {
-		if (g_kvo[i].used && g_kvo[i].target == self && ios18_strcmp(g_kvo[i].keyPath, kp) == 0) hits[nh++] = g_kvo[i];
+		if (g_kvo[i].used && g_kvo[i].target == self && ios18_strcmp(g_kvo[i].keyPath, kp) == 0) {
+			hits[nh++] = g_kvo[i];
+			g_kvo[i].oldVal = (id)0;
+		}
 	}
 	os_unfair_lock_unlock(&g_kvo_lk);
 	if (nh == 0) return;
 	id val = [self valueForKey:key];
-	NSMutableDictionary *chg = [NSMutableDictionary dictionary];
-	[chg setObject:[NSNumber numberWithInt:1] forKey:@"kind"];
-	if (val) [chg setObject:val forKey:@"new"];
 	SEL sel = sel_registerName("observeValueForKeyPath:ofObject:change:context:");
 	for (int i = 0; i < nh; i++) {
+		NSMutableDictionary *chg = [NSMutableDictionary dictionary];
+		[chg setObject:[NSNumber numberWithInt:1] forKey:@"kind"];
+		if ((hits[i].opts == 0ul || (hits[i].opts & 1ul)) && val) [chg setObject:val forKey:@"new"];
+		if ((hits[i].opts & 2ul) && hits[i].oldVal) [chg setObject:hits[i].oldVal forKey:@"old"];
 		if (hits[i].observer && class_respondsToSelector(object_getClass(hits[i].observer), sel)) {
 			((void (*)(id, SEL, id, id, id, void *))objc_msgSend)(hits[i].observer, sel, key, self, chg, hits[i].ctx);
 		}
+		if (hits[i].oldVal) objc_release(hits[i].oldVal);
 	}
 }
 @end
@@ -4866,4 +4905,112 @@ static struct f64_kvo_ent g_kvo[64];
 	ios18_memcpy(&v, &s, sizeof(v));
 	return v & 0xfffful;
 }
+@end
+
+/* ==== #535: NSCompoundPredicate, NSUndoManager, NSOperatingSystemVersion, NSData subdata, NSUserDefaults dict ==== */
+typedef struct { NSInteger majorVersion; NSInteger minorVersion; NSInteger patchVersion; } NSOperatingSystemVersion;
+@interface NSProcessInfo (Ver535)
+- (NSOperatingSystemVersion)operatingSystemVersion;
+@end
+@implementation NSProcessInfo (Ver535)
+- (NSOperatingSystemVersion)operatingSystemVersion {
+	NSOperatingSystemVersion v = { 18, 0, 0 };
+	return v;
+}
+@end
+
+@interface NSUserDefaults (Dict535)
+- (NSDictionary *)dictionaryRepresentation;
+@end
+@implementation NSUserDefaults (Dict535)
+- (NSDictionary *)dictionaryRepresentation { return _store ? _store : [NSMutableDictionary dictionary]; }
+@end
+
+@interface NSCompoundPredicate : NSPredicate {
+	NSUInteger _ctype; /* 0=NOT, 1=AND, 2=OR */
+	NSArray *_subs;
+}
++ (NSCompoundPredicate *)andPredicateWithSubpredicates:(NSArray *)subs;
++ (NSCompoundPredicate *)orPredicateWithSubpredicates:(NSArray *)subs;
++ (NSCompoundPredicate *)notPredicateWithSubpredicate:(NSPredicate *)sub;
+- (NSUInteger)compoundPredicateType;
+- (NSArray *)subpredicates;
+@end
+@implementation NSCompoundPredicate
++ (NSCompoundPredicate *)andPredicateWithSubpredicates:(NSArray *)subs {
+	NSCompoundPredicate *p = [[self alloc] init]; if (p) { p->_ctype = 1ul; p->_subs = (NSArray *)objc_retain(subs); } return p;
+}
++ (NSCompoundPredicate *)orPredicateWithSubpredicates:(NSArray *)subs {
+	NSCompoundPredicate *p = [[self alloc] init]; if (p) { p->_ctype = 2ul; p->_subs = (NSArray *)objc_retain(subs); } return p;
+}
++ (NSCompoundPredicate *)notPredicateWithSubpredicate:(NSPredicate *)sub {
+	NSCompoundPredicate *p = [[self alloc] init];
+	if (p) { p->_ctype = 0ul; NSMutableArray *a = (NSMutableArray *)[NSMutableArray array]; if (sub) [a addObject:sub]; p->_subs = (NSArray *)objc_retain(a); }
+	return p;
+}
+- (NSUInteger)compoundPredicateType { return _ctype; }
+- (NSArray *)subpredicates { return _subs; }
+- (BOOL)evaluateWithObject:(id)obj {
+	if (!_subs) return NO;
+	if (_ctype == 0ul) return ([_subs count] > 0ul) ? (![(NSPredicate *)[_subs objectAtIndex:0ul] evaluateWithObject:obj]) : NO;
+	if (_ctype == 1ul) {
+		for (NSUInteger i = 0ul; i < [_subs count]; i++) if (![(NSPredicate *)[_subs objectAtIndex:i] evaluateWithObject:obj]) return NO;
+		return YES;
+	}
+	for (NSUInteger i = 0ul; i < [_subs count]; i++) if ([(NSPredicate *)[_subs objectAtIndex:i] evaluateWithObject:obj]) return YES;
+	return NO;
+}
+- (void)dealloc { objc_release(_subs); [super dealloc]; }
+@end
+
+struct f64_undo_act { id target; SEL sel; id obj; };
+@interface NSUndoManager : NSObject {
+	struct f64_undo_act _undo[16];
+	struct f64_undo_act _redo[16];
+	int _nu, _nr, _inUndo, _inRedo;
+}
+- (void)registerUndoWithTarget:(id)target selector:(SEL)sel object:(id)obj;
+- (BOOL)canUndo;
+- (BOOL)canRedo;
+- (void)undo;
+- (void)redo;
+- (void)removeAllActions;
+@end
+@implementation NSUndoManager
+- (void)registerUndoWithTarget:(id)target selector:(SEL)sel object:(id)obj {
+	if (!target || !sel) return;
+	if (_inUndo) {
+		if (_nr < 16) { _redo[_nr].target = target; _redo[_nr].sel = sel; _redo[_nr].obj = obj ? objc_retain(obj) : (id)0; _nr++; }
+		return;
+	}
+	if (_nu < 16) { _undo[_nu].target = target; _undo[_nu].sel = sel; _undo[_nu].obj = obj ? objc_retain(obj) : (id)0; _nu++; }
+	if (!_inRedo) {
+		for (int i = 0; i < _nr; i++) if (_redo[i].obj) objc_release(_redo[i].obj);
+		_nr = 0;
+	}
+}
+- (BOOL)canUndo { return (_nu > 0) ? YES : NO; }
+- (BOOL)canRedo { return (_nr > 0) ? YES : NO; }
+- (void)undo {
+	if (_nu <= 0) return;
+	struct f64_undo_act a = _undo[--_nu];
+	_inUndo = 1;
+	((void (*)(id, SEL, id))objc_msgSend)(a.target, a.sel, a.obj);
+	_inUndo = 0;
+	if (a.obj) objc_release(a.obj);
+}
+- (void)redo {
+	if (_nr <= 0) return;
+	struct f64_undo_act a = _redo[--_nr];
+	_inRedo = 1;
+	((void (*)(id, SEL, id))objc_msgSend)(a.target, a.sel, a.obj);
+	_inRedo = 0;
+	if (a.obj) objc_release(a.obj);
+}
+- (void)removeAllActions {
+	for (int i = 0; i < _nu; i++) if (_undo[i].obj) objc_release(_undo[i].obj);
+	for (int i = 0; i < _nr; i++) if (_redo[i].obj) objc_release(_redo[i].obj);
+	_nu = 0; _nr = 0;
+}
+- (void)dealloc { [self removeAllActions]; [super dealloc]; }
 @end

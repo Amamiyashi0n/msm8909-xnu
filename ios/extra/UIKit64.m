@@ -1539,6 +1539,14 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return (NSInteger)(size_t)((id (*)(id, SEL, id, NSInteger))objc_msgSend)(_dataSource, s, self, 0);
 }
 - (void)reloadData { _lastRows = [self numberOfRows]; }
+- (void)selectRowAtIndexPath:(id)ip animated:(BOOL)anim scrollPosition:(NSInteger)pos {
+	(void)anim; (void)pos;
+	if (!ip || !_delegate) return;
+	SEL s = (SEL)"tableView:didSelectRowAtIndexPath:";
+	if (class_respondsToSelector(object_getClass(_delegate), s)) {
+		((void (*)(id, SEL, id, id))objc_msgSend)(_delegate, s, self, ip);
+	}
+}
 - (int)handleTapAtX:(int)x y:(int)y {
 	(void)x;
 	if (_rowHeight <= 0) return 0;
@@ -2238,4 +2246,122 @@ static Class ui_reuse_get(id owner, NSString *rid) {
 	return (UICollectionViewCell *)[[c alloc] init];
 }
 - (void)reloadData { (void)[self numberOfItems]; }
+@end
+
+/* ==== #535: CGContextDrawRadialGradient, UIColor White/HSB, UIView convertPoint/Rect, Pan/LongPress Gestures ==== */
+void CGContextDrawRadialGradient(void *c, CGPoint c0, double r0, CGPoint c1, double r1, const uint8_t col0[4], const uint8_t col1[4]) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx || !col0 || !col1) return;
+	CGPoint p0 = CGPointApplyAffineTransform(c0, ctx->st.ctm);
+	CGPoint p1 = CGPointApplyAffineTransform(c1, ctx->st.ctm);
+	double mr = (r1 > r0) ? r1 : r0; if (mr < 1.0) mr = 1.0;
+	double minx = ((p0.x < p1.x) ? p0.x : p1.x) - mr, maxx = ((p0.x > p1.x) ? p0.x : p1.x) + mr;
+	double miny = ((p0.y < p1.y) ? p0.y : p1.y) - mr, maxy = ((p0.y > p1.y) ? p0.y : p1.y) + mr;
+	for (int y = (int)miny; y <= (int)maxy; y++) {
+		for (int x = (int)minx; x <= (int)maxx; x++) {
+			double dx = (double)x + 0.5 - p0.x, dy = (double)y + 0.5 - p0.y;
+			double d = sqrt(dx * dx + dy * dy);
+			double t = (r1 > r0) ? ((d - r0) / (r1 - r0)) : ((d <= r0) ? 0.0 : 1.0);
+			if (t < 0.0) t = 0.0; else if (t > 1.0) t = 1.0;
+			uint8_t col[4];
+			for (int k = 0; k < 4; k++) col[k] = (uint8_t)((double)col0[k] * (1.0 - t) + (double)col1[k] * t + 0.5);
+			cg_blend_px(ctx, x, y, col);
+		}
+	}
+}
+
+@interface UIColor (Ext535)
++ (UIColor *)colorWithWhite:(double)w alpha:(double)a;
++ (UIColor *)colorWithHue:(double)h saturation:(double)s brightness:(double)b alpha:(double)a;
+@end
+@implementation UIColor (Ext535)
++ (UIColor *)colorWithWhite:(double)w alpha:(double)a {
+	return [UIColor colorWithRed:w green:w blue:w alpha:a];
+}
++ (UIColor *)colorWithHue:(double)h saturation:(double)s brightness:(double)b alpha:(double)a {
+	if (h < 0.0) h = 0.0; if (h >= 1.0) h -= (double)(int)h;
+	double h6 = h * 6.0;
+	int i = (int)h6;
+	double f = h6 - (double)i;
+	double p = b * (1.0 - s), q = b * (1.0 - s * f), t = b * (1.0 - s * (1.0 - f));
+	double r = b, g = t, bl = p;
+	switch (i % 6) {
+	case 1: r = q; g = b; bl = p; break;
+	case 2: r = p; g = b; bl = t; break;
+	case 3: r = p; g = q; bl = b; break;
+	case 4: r = t; g = p; bl = b; break;
+	case 5: r = b; g = p; bl = q; break;
+	default: break;
+	}
+	return [UIColor colorWithRed:r green:g blue:bl alpha:a];
+}
+@end
+
+@interface UIView (Convert535)
+- (CGPoint)convertPoint:(CGPoint)pt toView:(UIView *)other;
+- (CGRect)convertRect:(CGRect)r toView:(UIView *)other;
+@end
+@implementation UIView (Convert535)
+- (CGPoint)convertPoint:(CGPoint)pt toView:(UIView *)other {
+	double x = pt.x, y = pt.y;
+	for (UIView *v = self; v; v = [v superview]) { CGRect f = [v frame]; x += f.origin.x; y += f.origin.y; }
+	double ox = 0.0, oy = 0.0;
+	for (UIView *v = other; v; v = [v superview]) { CGRect f = [v frame]; ox += f.origin.x; oy += f.origin.y; }
+	return (CGPoint){ x - ox, y - oy };
+}
+- (CGRect)convertRect:(CGRect)r toView:(UIView *)other {
+	CGPoint o = [self convertPoint:r.origin toView:other];
+	return (CGRect){ o, r.size };
+}
+@end
+
+@interface UIPanGestureRecognizer : NSObject {
+	id _target; SEL _action;
+	CGPoint _trans; CGPoint _vel;
+	NSInteger _state;
+}
+- (id)initWithTarget:(id)target action:(SEL)action;
+- (void)setTranslation:(CGPoint)t inView:(UIView *)v;
+- (CGPoint)translationInView:(UIView *)v;
+- (void)setVelocity:(CGPoint)vel;
+- (CGPoint)velocityInView:(UIView *)v;
+- (NSInteger)state;
+- (void)fireWithState:(NSInteger)st;
+@end
+@implementation UIPanGestureRecognizer
+- (id)initWithTarget:(id)target action:(SEL)action { self = [super init]; if (self) { _target = target; _action = action; } return self; }
+- (void)setTranslation:(CGPoint)t inView:(UIView *)v { (void)v; _trans = t; }
+- (CGPoint)translationInView:(UIView *)v { (void)v; return _trans; }
+- (void)setVelocity:(CGPoint)vel { _vel = vel; }
+- (CGPoint)velocityInView:(UIView *)v { (void)v; return _vel; }
+- (NSInteger)state { return _state; }
+- (void)fireWithState:(NSInteger)st {
+	_state = st;
+	if (_target && _action && class_respondsToSelector(object_getClass(_target), _action)) {
+		((void (*)(id, SEL, id))objc_msgSend)(_target, _action, self);
+	}
+}
+@end
+
+@interface UILongPressGestureRecognizer : NSObject {
+	id _target; SEL _action;
+	double _minDur;
+	NSInteger _state;
+}
+- (id)initWithTarget:(id)target action:(SEL)action;
+- (void)setMinimumPressDuration:(double)d;
+- (double)minimumPressDuration;
+- (NSInteger)state;
+- (void)fire;
+@end
+@implementation UILongPressGestureRecognizer
+- (id)initWithTarget:(id)target action:(SEL)action { self = [super init]; if (self) { _target = target; _action = action; _minDur = 0.5; } return self; }
+- (void)setMinimumPressDuration:(double)d { _minDur = d; }
+- (double)minimumPressDuration { return _minDur; }
+- (NSInteger)state { return _state; }
+- (void)fire {
+	_state = 1;
+	if (_target && _action && class_respondsToSelector(object_getClass(_target), _action)) {
+		((void (*)(id, SEL, id))objc_msgSend)(_target, _action, self);
+	}
+}
 @end

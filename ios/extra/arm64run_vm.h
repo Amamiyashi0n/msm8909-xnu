@@ -1867,6 +1867,183 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
+	if ((insn & 0xffe0fc00u) == 0xce608000u) { /* ARMv8.2 SHA512H */
+		uint64_t x0 = a64_ld64(vm->v[rn]), x1 = a64_ld64(vm->v[rn] + 8u);
+		uint64_t y0 = a64_ld64(vm->v[rm]), y1 = a64_ld64(vm->v[rm] + 8u);
+		uint64_t w0 = a64_ld64(vm->v[rd]), w1 = a64_ld64(vm->v[rd] + 8u);
+		uint64_t ms1 = a64_ror64(y1, 14u) ^ a64_ror64(y1, 18u) ^ a64_ror64(y1, 41u);
+		uint64_t v1 = ((y1 & x0) ^ ((~y1) & x1)) + ms1 + w1;
+		uint64_t t = v1 + y0;
+		ms1 = a64_ror64(t, 14u) ^ a64_ror64(t, 18u) ^ a64_ror64(t, 41u);
+		uint64_t v0 = ((t & y1) ^ ((~t) & x0)) + ms1 + w0;
+		a64_st64(vm->v[rd], v0); a64_st64(vm->v[rd] + 8u, v1);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe0fc00u) == 0xce608400u) { /* ARMv8.2 SHA512H2 */
+		uint64_t x0 = a64_ld64(vm->v[rn]), x1 = a64_ld64(vm->v[rn] + 8u);
+		uint64_t y1 = a64_ld64(vm->v[rm] + 8u);
+		uint64_t w0 = a64_ld64(vm->v[rd]), w1 = a64_ld64(vm->v[rd] + 8u);
+		uint64_t ms0 = a64_ror64(y1, 28u) ^ a64_ror64(y1, 34u) ^ a64_ror64(y1, 39u);
+		uint64_t v1 = ((y1 & x0) ^ (y1 & x1) ^ (x0 & x1)) + ms0 + w1;
+		ms0 = a64_ror64(v1, 28u) ^ a64_ror64(v1, 34u) ^ a64_ror64(v1, 39u);
+		uint64_t v0 = ((v1 & y1) ^ (v1 & x0) ^ (y1 & x0)) + ms0 + w0;
+		a64_st64(vm->v[rd], v0); a64_st64(vm->v[rd] + 8u, v1);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xfffffc00u) == 0xcec08000u) { /* ARMv8.2 SHA512SU0 */
+		uint64_t d0 = a64_ld64(vm->v[rd]), d1 = a64_ld64(vm->v[rd] + 8u);
+		uint64_t n0 = a64_ld64(vm->v[rn]);
+		uint64_t s0 = a64_ror64(d1, 1u) ^ a64_ror64(d1, 8u) ^ (d1 >> 7);
+		uint64_t s1 = a64_ror64(n0, 1u) ^ a64_ror64(n0, 8u) ^ (n0 >> 7);
+		a64_st64(vm->v[rd], d0 + s0); a64_st64(vm->v[rd] + 8u, d1 + s1);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe0fc00u) == 0xce608800u) { /* ARMv8.2 SHA512SU1 */
+		uint64_t d0 = a64_ld64(vm->v[rd]), d1 = a64_ld64(vm->v[rd] + 8u);
+		uint64_t n0 = a64_ld64(vm->v[rn]), n1 = a64_ld64(vm->v[rn] + 8u);
+		uint64_t m0 = a64_ld64(vm->v[rm]), m1 = a64_ld64(vm->v[rm] + 8u);
+		uint64_t s0 = a64_ror64(n0, 19u) ^ a64_ror64(n0, 61u) ^ (n0 >> 6);
+		uint64_t s1 = a64_ror64(n1, 19u) ^ a64_ror64(n1, 61u) ^ (n1 >> 6);
+		a64_st64(vm->v[rd], d0 + s0 + m0); a64_st64(vm->v[rd] + 8u, d1 + s1 + m1);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xbf20ec00u) == 0x2e00e400u) { /* ARMv8.3 FCADD (.4h/.8h/.2s/.4s/.2d) */
+		uint32_t q = (insn >> 30) & 1u, sz = (insn >> 22) & 3u, rot = (insn >> 12) & 1u;
+		uint32_t esz = (sz == 1u) ? 2u : (sz == 2u) ? 4u : (sz == 3u) ? 8u : 0u;
+		uint32_t bytes = q ? 16u : 8u;
+		if (esz && !(sz == 3u && !q)) {
+			uint8_t tmp[16]; a64_zero(tmp, 16u);
+			for (uint32_t off = 0u; off < bytes; off += esz * 2u) {
+				uint64_t nr = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rn] + off))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rn] + off))
+				            : a64_ld64(vm->v[rn] + off);
+				uint64_t ni = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rn] + off + esz))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rn] + off + esz))
+				            : a64_ld64(vm->v[rn] + off + esz);
+				uint64_t mr = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rm] + off))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rm] + off))
+				            : a64_ld64(vm->v[rm] + off);
+				uint64_t mi = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rm] + off + esz))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rm] + off + esz))
+				            : a64_ld64(vm->v[rm] + off + esz);
+				/* rot=0 (#90):  (nr - mi, ni + mr); rot=1 (#270): (nr + mi, ni - mr) */
+				uint64_t rr = a64_f64_add_raw(nr, mi, !rot);
+				uint64_t ri = a64_f64_add_raw(ni, mr, (int)rot);
+				if (esz == 2u) { a64_st16(tmp + off, a64_f64_to_f16(rr)); a64_st16(tmp + off + 2u, a64_f64_to_f16(ri)); }
+				else if (esz == 4u) { a64_st32(tmp + off, a64_f64_to_f32(rr)); a64_st32(tmp + off + 4u, a64_f64_to_f32(ri)); }
+				else { a64_st64(tmp + off, rr); a64_st64(tmp + off + 8u, ri); }
+			}
+			a64_copy(vm->v[rd], tmp, 16u);
+			vm->pc = next_pc; return 0;
+		}
+	}
+	if ((insn & 0xbf20e400u) == 0x2e00c400u) { /* ARMv8.3 FCMLA (.4h/.8h/.2s/.4s/.2d) */
+		uint32_t q = (insn >> 30) & 1u, sz = (insn >> 22) & 3u, rot = (insn >> 11) & 3u;
+		uint32_t esz = (sz == 1u) ? 2u : (sz == 2u) ? 4u : (sz == 3u) ? 8u : 0u;
+		uint32_t bytes = q ? 16u : 8u;
+		if (esz && !(sz == 3u && !q)) {
+			uint8_t tmp[16]; a64_zero(tmp, 16u);
+			for (uint32_t off = 0u; off < bytes; off += esz * 2u) {
+				uint64_t dr = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rd] + off))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rd] + off))
+				            : a64_ld64(vm->v[rd] + off);
+				uint64_t di = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rd] + off + esz))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rd] + off + esz))
+				            : a64_ld64(vm->v[rd] + off + esz);
+				uint64_t nr = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rn] + off))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rn] + off))
+				            : a64_ld64(vm->v[rn] + off);
+				uint64_t ni = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rn] + off + esz))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rn] + off + esz))
+				            : a64_ld64(vm->v[rn] + off + esz);
+				uint64_t mr = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rm] + off))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rm] + off))
+				            : a64_ld64(vm->v[rm] + off);
+				uint64_t mi = (esz == 2u) ? a64_f16_to_f64(a64_ld16(vm->v[rm] + off + esz))
+				            : (esz == 4u) ? a64_f32_to_f64(a64_ld32(vm->v[rm] + off + esz))
+				            : a64_ld64(vm->v[rm] + off + esz);
+				uint64_t e1 = (rot & 1u) ? ni : nr;
+				uint64_t e2 = (rot & 1u) ? mi : mr;
+				uint64_t e3 = (rot & 1u) ? nr : ni;
+				uint64_t e4 = (rot & 1u) ? mr : mi;
+				int sub_r = (rot == 1u || rot == 2u);
+				int sub_i = (rot == 2u || rot == 3u);
+				uint64_t rr = a64_f64_add_raw(dr, a64_f64_mul(e1, e2), sub_r);
+				uint64_t ri = a64_f64_add_raw(di, a64_f64_mul(e1, (rot & 1u) ? e4 : mi), sub_i);
+				(void)e3;
+				if (esz == 2u) { a64_st16(tmp + off, a64_f64_to_f16(rr)); a64_st16(tmp + off + 2u, a64_f64_to_f16(ri)); }
+				else if (esz == 4u) { a64_st32(tmp + off, a64_f64_to_f32(rr)); a64_st32(tmp + off + 4u, a64_f64_to_f32(ri)); }
+				else { a64_st64(tmp + off, rr); a64_st64(tmp + off + 8u, ri); }
+			}
+			a64_copy(vm->v[rd], tmp, 16u);
+			vm->pc = next_pc; return 0;
+		}
+	}
+	if ((insn & 0xbf3ffc00u) == 0x0e201800u || (insn & 0x9f3ffc00u) == 0x0e200800u) { /* AdvSIMD REV16 / REV32 / REV64 */
+		uint32_t q = (insn >> 30) & 1u, sz = (insn >> 22) & 3u, bytes = q ? 16u : 8u;
+		uint32_t esz = 1u << sz;
+		uint32_t csz = ((insn >> 12) & 1u) ? 2u : (((insn >> 29) & 1u) ? 4u : 8u);
+		if (csz > esz && esz <= 4u) {
+			uint8_t tmp[16]; a64_zero(tmp, 16u);
+			for (uint32_t co = 0u; co < bytes; co += csz) {
+				uint32_t cnt = csz / esz;
+				for (uint32_t i = 0u; i < cnt; i++) {
+					a64_copy(tmp + co + i * esz, vm->v[rn] + co + (cnt - 1u - i) * esz, esz);
+				}
+			}
+			a64_copy(vm->v[rd], tmp, 16u);
+			vm->pc = next_pc; return 0;
+		}
+	}
+	if ((insn & 0xbf3ffc00u) == 0x0e204800u && ((insn >> 22) & 3u) < 3u) { /* AdvSIMD CLS */
+		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u, esz = 1u << ((insn >> 22) & 3u), bits = esz * 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			uint64_t v = a64_vread_elem(vm->v[rn], off, esz);
+			uint64_t top = (v >> (bits - 1u)) & 1ull;
+			uint64_t x = top ? ((~v) & ((bits == 64u) ? ~0ull : ((1ull << bits) - 1ull))) : v;
+			uint64_t lz = (x == 0ull) ? (uint64_t)bits : (a64_fp_clz64(x) - (64u - bits));
+			a64_vwrite_elem(tmp, off, esz, lz - 1ull);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9f20f400u) == 0x0e20a400u && ((insn >> 22) & 3u) < 3u) { /* AdvSIMD SMAXP / SMINP / UMAXP / UMINP */
+		uint32_t q = (insn >> 30) & 1u, is_uns = (insn >> 29) & 1u, is_min = (insn >> 11) & 1u;
+		uint32_t esz = 1u << ((insn >> 22) & 3u), bits = esz * 8u, bytes = q ? 16u : 8u, half = bytes / esz;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < half; i++) {
+			const uint8_t *src = (i < half / 2u) ? vm->v[rn] : vm->v[rm];
+			uint32_t bi = (i < half / 2u) ? (i * 2u) : ((i - half / 2u) * 2u);
+			uint64_t a = a64_vread_elem(src, bi * esz, esz), b = a64_vread_elem(src, (bi + 1u) * esz, esz);
+			int take_b;
+			if (is_uns) take_b = is_min ? (b < a) : (b > a);
+			else { int64_t sa = (int64_t)a64_sext(a, bits), sb = (int64_t)a64_sext(b, bits); take_b = is_min ? (sb < sa) : (sb > sa); }
+			a64_vwrite_elem(tmp, i * esz, esz, take_b ? b : a);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x8f3ffc00u) == 0x0e207800u) { /* Scalar & Vector SQABS / SQNEG */
+		uint32_t is_sc = (insn >> 28) & 1u, q = (insn >> 30) & 1u, is_neg = (insn >> 29) & 1u;
+		uint32_t sz = (insn >> 22) & 3u, esz = 1u << sz, bits = esz * 8u;
+		uint32_t bytes = is_sc ? esz : (q ? 16u : 8u);
+		if (is_sc || sz < 3u) {
+			uint64_t smax = (bits == 64u) ? 0x7fffffffffffffffull : ((1ull << (bits - 1u)) - 1ull);
+			uint64_t smin = (bits == 64u) ? 0x8000000000000000ull : (1ull << (bits - 1u));
+			uint8_t tmp[16]; a64_zero(tmp, 16u);
+			for (uint32_t off = 0u; off < bytes; off += esz) {
+				uint64_t raw = a64_vread_elem(vm->v[rn], off, esz);
+				uint64_t res;
+				if (raw == smin) res = smax;
+				else if (is_neg) res = 0ull - raw;
+				else res = ((int64_t)a64_sext(raw, bits) < 0) ? (0ull - raw) : raw;
+				a64_vwrite_elem(tmp, off, esz, res);
+			}
+			a64_copy(vm->v[rd], tmp, 16u);
+			vm->pc = next_pc; return 0;
+		}
+	}
 	if ((insn & 0x9f20dc00u) == 0x0e200000u && ((insn >> 10) & 3u) == 0u && ((insn >> 22) & 3u) < 3u) {
 		/* AdvSIMD SADDL/SADDL2/UADDL/UADDL2/SSUBL/SSUBL2/USUBL/USUBL2 */
 		uint32_t hi = (insn >> 30) & 1u, is_uns = (insn >> 29) & 1u, is_sub = (insn >> 13) & 1u;
