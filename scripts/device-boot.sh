@@ -19,7 +19,7 @@ print("FASTBOOT_BOOT:", r.returncode, (r.stdout + r.stderr).strip())
 assert r.returncode == 0
 time.sleep(4.0)
 # Milestone #530 (90 PIE suites + 12 ARM64/iOS 18 guests): allow ample margin past ~260-285s full boot.
-deadline = time.time() + 380.0
+deadline = time.time() + 440.0
 extended_f006 = False
 while time.time() < deadline:
     d = subprocess.run([fb, "devices"], capture_output=True, text=True, timeout=5).stdout.strip()

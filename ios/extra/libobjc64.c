@@ -343,6 +343,16 @@ id objc_retain(id obj) {
 	os_unfair_lock_unlock(&g_objc_lock);
 	return obj;
 }
+size_t objc_get_retain_count(id obj) {
+	if (!obj) return 0ul;
+	size_t rc = 1ul;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < MAX_RC_ENTRIES; i++) {
+		if (g_rc[i].obj == obj) { rc = (g_rc[i].count > 0) ? (size_t)g_rc[i].count : 0ul; break; }
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return rc;
+}
 void objc_release(id obj) {
 	if (!obj) return;
 	int do_dealloc = 0;

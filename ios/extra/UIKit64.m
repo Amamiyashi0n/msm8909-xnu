@@ -133,7 +133,7 @@ static void glyph_5x7(char c, uint8_t rows[7]) {
 	}
 }
 
-@interface UIColor : NSObject { uint16_t _rgb565; }
+@interface UIColor : NSObject { uint16_t _rgb565; uint32_t _rgba; }
 + (UIColor *)colorWithRGB565:(uint16_t)c;
 + (UIColor *)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a;
 + (UIColor *)blackColor;
@@ -142,29 +142,80 @@ static void glyph_5x7(char c, uint8_t rows[7]) {
 + (UIColor *)greenColor;
 + (UIColor *)blueColor;
 + (UIColor *)grayColor;
++ (UIColor *)clearColor;
 + (UIColor *)systemBlueColor;
 + (UIColor *)systemGreenColor;
++ (UIColor *)systemRedColor;
++ (UIColor *)systemOrangeColor;
++ (UIColor *)systemGrayColor;
++ (UIColor *)systemBackgroundColor;
++ (UIColor *)labelColor;
++ (UIColor *)secondaryLabelColor;
+- (BOOL)getRed:(double *)r green:(double *)g blue:(double *)b alpha:(double *)a;
 - (uint16_t)rgb565;
 @end
 @implementation UIColor
-+ (UIColor *)colorWithRGB565:(uint16_t)c { UIColor *u = [[UIColor alloc] init]; if (u) u->_rgb565 = c; return u; }
+static UIColor *mk_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+	UIColor *u = [[UIColor alloc] init];
+	if (u) {
+		u->_rgba = ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+		u->_rgb565 = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+	}
+	return u;
+}
++ (UIColor *)colorWithRGB565:(uint16_t)c {
+	uint8_t r = (uint8_t)(((c >> 11) & 31u) * 255u / 31u);
+	uint8_t g = (uint8_t)(((c >> 5) & 63u) * 255u / 63u);
+	uint8_t b = (uint8_t)((c & 31u) * 255u / 31u);
+	UIColor *u = mk_rgba(r, g, b, 255u);
+	if (u) u->_rgb565 = c;
+	return u;
+}
 + (UIColor *)colorWithRed:(double)r green:(double)g blue:(double)b alpha:(double)a {
-	(void)a;
 	if (r < 0.0) r = 0.0; else if (r > 1.0) r = 1.0;
 	if (g < 0.0) g = 0.0; else if (g > 1.0) g = 1.0;
 	if (b < 0.0) b = 0.0; else if (b > 1.0) b = 1.0;
-	uint16_t r5 = (uint16_t)(r * 31.0), g6 = (uint16_t)(g * 63.0), b5 = (uint16_t)(b * 31.0);
-	return [UIColor colorWithRGB565:(uint16_t)((r5 << 11) | (g6 << 5) | b5)];
+	if (a < 0.0) a = 0.0; else if (a > 1.0) a = 1.0;
+	return mk_rgba((uint8_t)(r * 255.0), (uint8_t)(g * 255.0), (uint8_t)(b * 255.0), (uint8_t)(a * 255.0));
 }
-+ (UIColor *)blackColor { return [UIColor colorWithRGB565:0x0000u]; }
-+ (UIColor *)whiteColor { return [UIColor colorWithRGB565:0xffffu]; }
-+ (UIColor *)redColor { return [UIColor colorWithRGB565:0xf800u]; }
-+ (UIColor *)greenColor { return [UIColor colorWithRGB565:0x07e0u]; }
-+ (UIColor *)blueColor { return [UIColor colorWithRGB565:0x001fu]; }
-+ (UIColor *)grayColor { return [UIColor colorWithRGB565:0x8410u]; }
-+ (UIColor *)systemBlueColor { return [UIColor colorWithRGB565:0x03dfu]; }
-+ (UIColor *)systemGreenColor { return [UIColor colorWithRGB565:0x3666u]; }
++ (UIColor *)blackColor { return mk_rgba(0, 0, 0, 255); }
++ (UIColor *)whiteColor { return mk_rgba(255, 255, 255, 255); }
++ (UIColor *)redColor { return mk_rgba(255, 0, 0, 255); }
++ (UIColor *)greenColor { return mk_rgba(0, 255, 0, 255); }
++ (UIColor *)blueColor { return mk_rgba(0, 0, 255, 255); }
++ (UIColor *)grayColor { return mk_rgba(132, 132, 132, 255); }
++ (UIColor *)clearColor { return mk_rgba(0, 0, 0, 0); }
++ (UIColor *)systemBlueColor { return mk_rgba(0, 122, 255, 255); }
++ (UIColor *)systemGreenColor { return mk_rgba(52, 199, 89, 255); }
++ (UIColor *)systemRedColor { return mk_rgba(255, 59, 48, 255); }
++ (UIColor *)systemOrangeColor { return mk_rgba(255, 149, 0, 255); }
++ (UIColor *)systemGrayColor { return mk_rgba(142, 142, 147, 255); }
++ (UIColor *)systemBackgroundColor { return mk_rgba(0, 0, 0, 255); }
++ (UIColor *)labelColor { return mk_rgba(255, 255, 255, 255); }
++ (UIColor *)secondaryLabelColor { return mk_rgba(174, 174, 178, 255); }
+- (BOOL)getRed:(double *)r green:(double *)g blue:(double *)b alpha:(double *)a {
+	if (r) *r = (double)((_rgba >> 16) & 255u) / 255.0;
+	if (g) *g = (double)((_rgba >> 8) & 255u) / 255.0;
+	if (b) *b = (double)(_rgba & 255u) / 255.0;
+	if (a) *a = (double)((_rgba >> 24) & 255u) / 255.0;
+	return YES;
+}
 - (uint16_t)rgb565 { return _rgb565; }
+@end
+
+@interface UIFont : NSObject { double _size; BOOL _bold; }
++ (UIFont *)systemFontOfSize:(double)sz;
++ (UIFont *)boldSystemFontOfSize:(double)sz;
+- (double)pointSize;
+- (NSString *)familyName;
+- (BOOL)isBold;
+@end
+@implementation UIFont
++ (UIFont *)systemFontOfSize:(double)sz { UIFont *f = [[UIFont alloc] init]; if (f) { f->_size = sz; f->_bold = NO; } return f; }
++ (UIFont *)boldSystemFontOfSize:(double)sz { UIFont *f = [[UIFont alloc] init]; if (f) { f->_size = sz; f->_bold = YES; } return f; }
+- (double)pointSize { return _size; }
+- (NSString *)familyName { return @".AppleSystemUIFont"; }
+- (BOOL)isBold { return _bold; }
 @end
 
 @interface UIScreen : NSObject
@@ -601,20 +652,62 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 }
 @end
 
+@interface UIBarButtonItem : NSObject { NSString *_title; id _target; SEL _action; }
+- (id)initWithTitle:(NSString *)t style:(NSInteger)st target:(id)tgt action:(SEL)act;
+- (NSString *)title;
+- (int)performAction;
+@end
+@implementation UIBarButtonItem
+- (id)initWithTitle:(NSString *)t style:(NSInteger)st target:(id)tgt action:(SEL)act {
+	(void)st; self = [super init];
+	if (self) { _title = t; _target = tgt; _action = act; }
+	return self;
+}
+- (NSString *)title { return _title; }
+- (int)performAction {
+	if (_target && _action) { ((void (*)(id, SEL, id))objc_msgSend)(_target, _action, self); return 1; }
+	return 0;
+}
+@end
+
+@interface UINavigationItem : NSObject {
+	NSString *_title;
+	UIBarButtonItem *_left, *_right;
+}
+- (void)setTitle:(NSString *)t;
+- (NSString *)title;
+- (void)setLeftBarButtonItem:(UIBarButtonItem *)b;
+- (UIBarButtonItem *)leftBarButtonItem;
+- (void)setRightBarButtonItem:(UIBarButtonItem *)b;
+- (UIBarButtonItem *)rightBarButtonItem;
+@end
+@implementation UINavigationItem
+- (void)setTitle:(NSString *)t { _title = t; }
+- (NSString *)title { return _title; }
+- (void)setLeftBarButtonItem:(UIBarButtonItem *)b { _left = b; }
+- (UIBarButtonItem *)leftBarButtonItem { return _left; }
+- (void)setRightBarButtonItem:(UIBarButtonItem *)b { _right = b; }
+- (UIBarButtonItem *)rightBarButtonItem { return _right; }
+@end
+
 @class UINavigationController;
 @interface UIViewController : UIResponder {
 	UIView *_view;
 	NSString *_title;
 	UINavigationController *_nav;
 	UIViewController *_presented;
+	UINavigationItem *_navItem;
 	BOOL _loaded;
 }
 - (UIView *)view;
 - (void)setTitle:(NSString *)t;
 - (NSString *)title;
+- (UINavigationItem *)navigationItem;
 - (void)viewDidLoad;
 - (void)viewWillAppear:(BOOL)animated;
 - (void)viewDidAppear:(BOOL)animated;
+- (void)viewWillDisappear:(BOOL)animated;
+- (void)viewDidDisappear:(BOOL)animated;
 - (void)setNavigationController:(UINavigationController *)nav;
 - (UINavigationController *)navigationController;
 - (void)presentViewController:(UIViewController *)vc animated:(BOOL)anim completion:(id)comp;
@@ -630,29 +723,67 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	}
 	return _view;
 }
-- (void)setTitle:(NSString *)t { _title = t; }
+- (void)setTitle:(NSString *)t { _title = t; if (_navItem && ![_navItem title]) [_navItem setTitle:t]; }
 - (NSString *)title { return _title; }
+- (UINavigationItem *)navigationItem {
+	if (!_navItem) { _navItem = [[UINavigationItem alloc] init]; if (_title) [_navItem setTitle:_title]; }
+	return _navItem;
+}
 - (void)viewDidLoad {}
 - (void)viewWillAppear:(BOOL)animated { (void)animated; }
 - (void)viewDidAppear:(BOOL)animated { (void)animated; }
+- (void)viewWillDisappear:(BOOL)animated { (void)animated; }
+- (void)viewDidDisappear:(BOOL)animated { (void)animated; }
 - (void)setNavigationController:(UINavigationController *)nav { _nav = nav; }
 - (UINavigationController *)navigationController { return _nav; }
 - (void)presentViewController:(UIViewController *)vc animated:(BOOL)anim completion:(id)comp {
-	(void)comp; _presented = vc;
-	if (vc) { (void)[vc view]; [vc viewWillAppear:anim]; [vc viewDidAppear:anim]; }
+	if (!vc) return;
+	[self viewWillDisappear:anim];
+	_presented = vc;
+	(void)[vc view]; [vc viewWillAppear:anim]; [vc viewDidAppear:anim];
+	[self viewDidDisappear:anim];
+	if (comp) ((void (^)(void))comp)();
 }
-- (void)dismissViewControllerAnimated:(BOOL)anim completion:(id)comp { (void)anim; (void)comp; _presented = (UIViewController *)0; }
+- (void)dismissViewControllerAnimated:(BOOL)anim completion:(id)comp {
+	UIViewController *old = _presented;
+	if (old) { [old viewWillDisappear:anim]; }
+	[self viewWillAppear:anim];
+	_presented = (UIViewController *)0;
+	if (old) { [old viewDidDisappear:anim]; }
+	[self viewDidAppear:anim];
+	if (comp) ((void (^)(void))comp)();
+}
 - (UIViewController *)presentedViewController { return _presented; }
+@end
+
+@interface UINavigationBar : UIView { UINavigationItem *_topItem; }
+- (void)setTopItem:(UINavigationItem *)it;
+- (UINavigationItem *)topItem;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UINavigationBar
+- (void)setTopItem:(UINavigationItem *)it { _topItem = it; }
+- (UINavigationItem *)topItem { return _topItem; }
+- (void)drawInContext:(CGContext *)ctx {
+	[ctx fillRectX:_x y:_y w:_w h:_h color:0x0015u];
+	if (_topItem) {
+		if ([_topItem title]) [ctx drawText:[[_topItem title] UTF8String] x:_x + 4 y:_y + 1 color:0xffffu scale:1];
+		if ([_topItem rightBarButtonItem] && [[_topItem rightBarButtonItem] title])
+			[ctx drawText:[[[_topItem rightBarButtonItem] title] UTF8String] x:_x + _w - 36 y:_y + 1 color:0x07ffu scale:1];
+	}
+}
 @end
 
 @interface UINavigationController : UIViewController {
 	NSArray *_stack;
+	UINavigationBar *_navBar;
 }
 - (id)initWithRootViewController:(UIViewController *)root;
 - (void)pushViewController:(UIViewController *)vc animated:(BOOL)anim;
 - (UIViewController *)popViewControllerAnimated:(BOOL)anim;
 - (UIViewController *)topViewController;
 - (NSArray *)viewControllers;
+- (UINavigationBar *)navigationBar;
 - (void)drawInContext:(CGContext *)ctx;
 @end
 @implementation UINavigationController
@@ -660,25 +791,33 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	self = [super init];
 	if (self) {
 		_stack = [NSArray array];
+		_navBar = [[UINavigationBar alloc] init];
+		[_navBar setFrameX:0 y:0 w:240 h:9];
 		if (root) [self pushViewController:root animated:NO];
 	}
 	return self;
 }
 - (void)pushViewController:(UIViewController *)vc animated:(BOOL)anim {
 	if (!vc) return;
+	UIViewController *prev = [self topViewController];
+	if (prev) [prev viewWillDisappear:anim];
 	[vc setNavigationController:self];
 	[_stack addObject:vc];
+	[_navBar setTopItem:[vc navigationItem]];
 	(void)[vc view]; [vc viewWillAppear:anim]; [vc viewDidAppear:anim];
+	if (prev) [prev viewDidDisappear:anim];
 }
 - (UIViewController *)popViewControllerAnimated:(BOOL)anim {
 	NSUInteger n = [_stack count];
 	if (n <= 1ul) return (UIViewController *)0;
 	UIViewController *top = (UIViewController *)[_stack objectAtIndex:n - 1ul];
+	[top viewWillDisappear:anim];
 	NSArray *ns = [NSArray array];
 	for (NSUInteger i = 0; i + 1ul < n; i++) [ns addObject:[_stack objectAtIndex:i]];
 	_stack = ns;
 	UIViewController *nt = [self topViewController];
-	if (nt) { [nt viewWillAppear:anim]; [nt viewDidAppear:anim]; }
+	if (nt) { [_navBar setTopItem:[nt navigationItem]]; [nt viewWillAppear:anim]; [nt viewDidAppear:anim]; }
+	[top viewDidDisappear:anim];
 	return top;
 }
 - (UIViewController *)topViewController {
@@ -686,11 +825,12 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 	return n ? (UIViewController *)[_stack objectAtIndex:n - 1ul] : (UIViewController *)0;
 }
 - (NSArray *)viewControllers { return _stack; }
+- (UINavigationBar *)navigationBar { return _navBar; }
 - (void)drawInContext:(CGContext *)ctx {
 	UIViewController *top = [self topViewController];
 	if (top) [[top view] drawInContext:ctx];
-	[ctx fillRectX:0 y:0 w:240 h:9 color:0x0015u];
-	if (top && [top title]) [ctx drawText:[[top title] UTF8String] x:4 y:1 color:0xffffu scale:1];
+	[_navBar setTopItem:(top ? [top navigationItem] : (UINavigationItem *)0)];
+	[_navBar drawInContext:ctx];
 }
 @end
 
@@ -953,10 +1093,13 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 }
 - (NSArray *)viewControllers { return _vcs; }
 - (void)setSelectedIndex:(NSUInteger)idx {
-	if (!_vcs || idx >= [_vcs count]) return;
+	if (!_vcs || idx >= [_vcs count] || idx == _selectedIndex) return;
+	UIViewController *old = (UIViewController *)[_vcs objectAtIndex:_selectedIndex];
+	[old viewWillDisappear:NO];
 	_selectedIndex = idx;
 	UIViewController *vc = (UIViewController *)[_vcs objectAtIndex:idx];
 	(void)[vc view]; [vc viewWillAppear:NO]; [vc viewDidAppear:NO];
+	[old viewDidDisappear:NO];
 }
 - (NSUInteger)selectedIndex { return _selectedIndex; }
 - (UIViewController *)selectedViewController {
@@ -1049,5 +1192,86 @@ static UIApplication *g_app = (UIApplication *)0;
 	struct input_live_pkt il; ios18_memset(&il, 0, sizeof(il));
 	int rc = sys_ioctl(ifd, 0x40304d72ul, &il); sys_close(ifd);
 	return (rc == 0) ? il.magic : 0u;
+}
+@end
+
+/* ==== #531: UISegmentedControl, UIPageControl & UIActivityIndicatorView ==== */
+@interface UISegmentedControl : UIControl { NSArray *_items; NSInteger _selected; }
+- (id)initWithItems:(NSArray *)items;
+- (NSUInteger)numberOfSegments;
+- (void)setSelectedSegmentIndex:(NSInteger)idx;
+- (NSInteger)selectedSegmentIndex;
+- (int)handleTapAtX:(int)x y:(int)y;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UISegmentedControl
+- (id)initWithItems:(NSArray *)items {
+	self = [super init];
+	if (self) { _items = items; _selected = (items && [items count] > 0ul) ? 0 : -1; }
+	return self;
+}
+- (NSUInteger)numberOfSegments { return _items ? [_items count] : 0ul; }
+- (void)setSelectedSegmentIndex:(NSInteger)idx {
+	if (_items && idx >= 0 && (NSUInteger)idx < [_items count]) _selected = idx;
+}
+- (NSInteger)selectedSegmentIndex { return _selected; }
+- (int)handleTapAtX:(int)x y:(int)y {
+	(void)y;
+	NSUInteger n = [self numberOfSegments];
+	if (n == 0ul || _w <= 0) return 0;
+	NSInteger idx = (NSInteger)(((x - _x) * (int)n) / _w);
+	if (idx < 0) idx = 0;
+	if ((NSUInteger)idx >= n) idx = (NSInteger)(n - 1ul);
+	_selected = idx;
+	return [self sendActionsForControlEvents:0x1000u /* UIControlEventValueChanged */];
+}
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden || !_items || [_items count] == 0ul) return;
+	NSUInteger n = [_items count]; int sw = _w / (int)n;
+	for (NSUInteger i = 0; i < n; i++) {
+		int sx = _x + (int)i * sw;
+		[ctx fillRectX:sx y:_y w:sw - 1 h:_h color:((NSInteger)i == _selected ? 0x03dfu : 0x2104u)];
+		NSString *t = (NSString *)[_items objectAtIndex:i];
+		if (t) [ctx drawText:[t UTF8String] x:sx + 2 y:_y + 1 color:0xffffu scale:1];
+	}
+}
+@end
+
+@interface UIPageControl : UIView { NSInteger _pages, _cur; }
+- (void)setNumberOfPages:(NSInteger)n;
+- (NSInteger)numberOfPages;
+- (void)setCurrentPage:(NSInteger)p;
+- (NSInteger)currentPage;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UIPageControl
+- (void)setNumberOfPages:(NSInteger)n { _pages = n > 0 ? n : 0; if (_cur >= _pages && _pages > 0) _cur = _pages - 1; }
+- (NSInteger)numberOfPages { return _pages; }
+- (void)setCurrentPage:(NSInteger)p { if (p >= 0 && p < _pages) _cur = p; }
+- (NSInteger)currentPage { return _cur; }
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden || _pages <= 0) return;
+	for (NSInteger i = 0; i < _pages; i++)
+		[ctx fillRectX:_x + (int)i * 6 y:_y w:3 h:3 color:(i == _cur ? 0xffffu : 0x630cu)];
+}
+@end
+
+@interface UIActivityIndicatorView : UIView { BOOL _anim, _hides; }
+- (void)setHidesWhenStopped:(BOOL)h;
+- (BOOL)hidesWhenStopped;
+- (void)startAnimating;
+- (void)stopAnimating;
+- (BOOL)isAnimating;
+- (void)drawInContext:(CGContext *)ctx;
+@end
+@implementation UIActivityIndicatorView
+- (void)setHidesWhenStopped:(BOOL)h { _hides = h; }
+- (BOOL)hidesWhenStopped { return _hides; }
+- (void)startAnimating { _anim = YES; }
+- (void)stopAnimating { _anim = NO; }
+- (BOOL)isAnimating { return _anim; }
+- (void)drawInContext:(CGContext *)ctx {
+	if (_hidden || (_hides && !_anim)) return;
+	[ctx fillRectX:_x y:_y w:(_w > 0 ? _w : 4) h:(_h > 0 ? _h : 4) color:(_anim ? 0x07ffu : 0x8410u)];
 }
 @end

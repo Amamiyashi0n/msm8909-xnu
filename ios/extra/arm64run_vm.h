@@ -637,6 +637,53 @@ static inline void a64_aes_op(uint8_t dst[16], const uint8_t src[16], uint32_t o
 	a64_copy(dst, st, 16u);
 }
 
+static inline void a64_sha256_hash(uint8_t dst[16], const uint8_t src[16], const uint8_t wk[16], int part1) {
+	uint32_t x[4], y[4], w[4];
+	const uint8_t *xp = part1 ? dst : src;
+	const uint8_t *yp = part1 ? src : dst;
+	for (uint32_t i = 0u; i < 4u; i++) {
+		x[i] = a64_ld32(xp + i * 4u);
+		y[i] = a64_ld32(yp + i * 4u);
+		w[i] = a64_ld32(wk + i * 4u);
+	}
+	for (uint32_t e = 0u; e < 4u; e++) {
+		uint32_t ch = (y[0] & y[1]) ^ ((~y[0]) & y[2]);
+		uint32_t maj = (x[0] & x[1]) ^ (x[0] & x[2]) ^ (x[1] & x[2]);
+		uint32_t s0 = a64_ror32(x[0], 2u) ^ a64_ror32(x[0], 13u) ^ a64_ror32(x[0], 22u);
+		uint32_t s1 = a64_ror32(y[0], 6u) ^ a64_ror32(y[0], 11u) ^ a64_ror32(y[0], 25u);
+		uint32_t t = y[3] + s1 + ch + w[e];
+		uint32_t nx = t + s0 + maj;
+		uint32_t ny = t + x[3];
+		x[3] = x[2]; x[2] = x[1]; x[1] = x[0]; x[0] = nx;
+		y[3] = y[2]; y[2] = y[1]; y[1] = y[0]; y[0] = ny;
+	}
+	const uint32_t *out = part1 ? x : y;
+	for (uint32_t i = 0u; i < 4u; i++) a64_st32(dst + i * 4u, out[i]);
+}
+static inline void a64_sha256_su0(uint8_t dst[16], const uint8_t src[16]) {
+	uint32_t d[4], t[4];
+	for (uint32_t i = 0u; i < 4u; i++) d[i] = a64_ld32(dst + i * 4u);
+	t[0] = d[1]; t[1] = d[2]; t[2] = d[3]; t[3] = a64_ld32(src);
+	for (uint32_t i = 0u; i < 4u; i++) {
+		uint32_t s = a64_ror32(t[i], 7u) ^ a64_ror32(t[i], 18u) ^ (t[i] >> 3);
+		a64_st32(dst + i * 4u, d[i] + s);
+	}
+}
+static inline void a64_sha256_su1(uint8_t dst[16], const uint8_t nsrc[16], const uint8_t msrc[16]) {
+	uint32_t d[4], n[4], m[4], o[4];
+	for (uint32_t i = 0u; i < 4u; i++) {
+		d[i] = a64_ld32(dst + i * 4u);
+		n[i] = a64_ld32(nsrc + i * 4u);
+		m[i] = a64_ld32(msrc + i * 4u);
+	}
+	uint32_t t0 = m[2], t1 = m[3];
+	o[0] = d[0] + n[1] + (a64_ror32(t0, 17u) ^ a64_ror32(t0, 19u) ^ (t0 >> 10));
+	o[1] = d[1] + n[2] + (a64_ror32(t1, 17u) ^ a64_ror32(t1, 19u) ^ (t1 >> 10));
+	o[2] = d[2] + n[3] + (a64_ror32(o[0], 17u) ^ a64_ror32(o[0], 19u) ^ (o[0] >> 10));
+	o[3] = d[3] + m[0] + (a64_ror32(o[1], 17u) ^ a64_ror32(o[1], 19u) ^ (o[1] >> 10));
+	for (uint32_t i = 0u; i < 4u; i++) a64_st32(dst + i * 4u, o[i]);
+}
+
 static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t next_pc) {
 	uint32_t rd = insn & 31u, rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u;
 
@@ -974,6 +1021,23 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 			if (op) v32 = ~v32;
 			a64_zero(vm->v[rd], 16u);
 			for (uint32_t i = 0u; i < bytes; i += 4u) a64_st32(vm->v[rd] + i, v32);
+		} else if (cmode == 0xeu && op == 1u && q == 1u) { /* MOVI 2D #imm64 */
+			uint64_t v64 = 0ull;
+			for (uint32_t b = 0u; b < 8u; b++) if ((imm8 >> b) & 1u) v64 |= (0xffull << (b * 8u));
+			a64_st64(vm->v[rd] + 0u, v64);
+			a64_st64(vm->v[rd] + 8u, v64);
+		} else if (cmode == 0xfu && op == 0u) { /* FMOV vector 2S/4S #imm */
+			uint32_t s = (imm8 >> 7) & 1u, b6 = (imm8 >> 6) & 1u;
+			uint32_t exp = ((!b6) << 7) | (b6 ? 0x7cu : 0x00u) | ((imm8 >> 4) & 3u);
+			uint32_t f32 = (s << 31) | (exp << 23) | ((imm8 & 0xfu) << 19);
+			a64_zero(vm->v[rd], 16u);
+			for (uint32_t i = 0u; i < bytes; i += 4u) a64_st32(vm->v[rd] + i, f32);
+		} else if (cmode == 0xfu && op == 1u && q == 1u) { /* FMOV vector 2D #imm */
+			uint64_t s = (uint64_t)((imm8 >> 7) & 1u), b6 = (uint64_t)((imm8 >> 6) & 1u);
+			uint64_t exp = ((!b6) << 10) | (b6 ? 0x3fcu : 0x000u) | (uint64_t)((imm8 >> 4) & 3u);
+			uint64_t f64 = (s << 63) | (exp << 52) | ((uint64_t)(imm8 & 0xfu) << 48);
+			a64_st64(vm->v[rd] + 0u, f64);
+			a64_st64(vm->v[rd] + 8u, f64);
 		} else return a64_fault(vm, -65, vm->pc, insn);
 		vm->pc = next_pc; return 0;
 	}
@@ -1346,6 +1410,53 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		a64_aes_op(vm->v[rd], vm->v[rn], (insn >> 12) & 3u);
 		vm->pc = next_pc; return 0;
 	}
+	if ((insn & 0xffe0fc00u) == 0x5e004000u) { /* SHA256H */
+		a64_sha256_hash(vm->v[rd], vm->v[rn], vm->v[rm], 1);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe0fc00u) == 0x5e005000u) { /* SHA256H2 */
+		a64_sha256_hash(vm->v[rd], vm->v[rn], vm->v[rm], 0);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xfffffc00u) == 0x5e282800u) { /* SHA256SU0 */
+		a64_sha256_su0(vm->v[rd], vm->v[rn]);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xffe0fc00u) == 0x5e006000u) { /* SHA256SU1 */
+		a64_sha256_su1(vm->v[rd], vm->v[rn], vm->v[rm]);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9fe0fc00u) == 0x0e809400u) { /* ARMv8.2 SDOT / UDOT (vector) */
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, lanes = q ? 4u : 2u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < lanes; i++) {
+			int32_t acc = (int32_t)a64_ld32(vm->v[rd] + i * 4u);
+			for (uint32_t k = 0u; k < 4u; k++) {
+				int32_t a = u ? (int32_t)vm->v[rn][i * 4u + k] : (int32_t)(signed char)vm->v[rn][i * 4u + k];
+				int32_t b = u ? (int32_t)vm->v[rm][i * 4u + k] : (int32_t)(signed char)vm->v[rm][i * 4u + k];
+				acc += a * b;
+			}
+			a64_st32(tmp + i * 4u, (uint32_t)acc);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9fc0f400u) == 0x0f80e000u) { /* ARMv8.2 SDOT / UDOT (by element) */
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, lanes = q ? 4u : 2u;
+		uint32_t idx = (((insn >> 11) & 1u) << 1) | ((insn >> 21) & 1u);
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t i = 0u; i < lanes; i++) {
+			int32_t acc = (int32_t)a64_ld32(vm->v[rd] + i * 4u);
+			for (uint32_t k = 0u; k < 4u; k++) {
+				int32_t a = u ? (int32_t)vm->v[rn][i * 4u + k] : (int32_t)(signed char)vm->v[rn][i * 4u + k];
+				int32_t b = u ? (int32_t)vm->v[rm][idx * 4u + k] : (int32_t)(signed char)vm->v[rm][idx * 4u + k];
+				acc += a * b;
+			}
+			a64_st32(tmp + i * 4u, (uint32_t)acc);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
 	if ((insn & 0xbfbffc00u) == 0x0e217800u && (((insn >> 22) & 1u) == 0u)) { /* AdvSIMD FCVTL / FCVTL2 (4h -> 4s) */
 		uint32_t hi = (insn >> 30) & 1u, off0 = hi ? 8u : 0u;
 		uint8_t tmp[16]; a64_zero(tmp, 16u);
@@ -1462,11 +1573,26 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
-	if ((insn & 0x9f20dc00u) == 0x0e20d400u || (insn & 0xbf20fc00u) == 0x2e20fc00u) {
+	if ((insn & 0x9f3fcc00u) == 0x0e208800u && !(((insn >> 29) & 1u) && (((insn >> 12) & 3u) == 2u))) {
+		/* AdvSIMD integer compare zero: CMGT / CMGE / CMEQ / CMLE / CMLT #0 */
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, size = (insn >> 22) & 3u;
+		uint32_t sub = (insn >> 12) & 3u, esz = 1u << size, bytes = q ? 16u : 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			int64_t sv = (int64_t)a64_sext(a64_vread_elem(vm->v[rn], off, esz), esz * 8u);
+			int hit = (sub == 0u) ? (u ? (sv >= 0) : (sv > 0))
+			        : (sub == 1u) ? (u ? (sv <= 0) : (sv == 0))
+			        : (sv < 0);
+			a64_vwrite_elem(tmp, off, esz, hit ? ~0ull : 0ull);
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0xbf20fc00u) == 0x0e20d400u || (insn & 0xbf20fc00u) == 0x0ea0d400u || (insn & 0xbf20fc00u) == 0x2e20dc00u || (insn & 0xbf20fc00u) == 0x2e20fc00u) {
 		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, szbit = (insn >> 22) & 1u;
 		uint32_t is_sub = ((insn >> 23) & 1u) != 0u && u == 0u;
 		uint32_t is_div = ((insn & 0xbf20fc00u) == 0x2e20fc00u);
-		uint32_t is_mul = (u == 1u && !is_div);
+		uint32_t is_mul = ((insn & 0xbf20fc00u) == 0x2e20dc00u);
 		uint32_t esz = szbit ? 8u : 4u, bytes = q ? 16u : 8u;
 		uint8_t tmp[16]; a64_zero(tmp, 16u);
 		for (uint32_t off = 0u; off < bytes; off += esz) {
@@ -1524,6 +1650,24 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 			a64_vset_s(vm, rd, (uint32_t)(is_u ? (uint32_t)(iv < 0 ? 0u : ((uint64_t)iv > 0xffffffffull ? 0xffffffffu : (uint32_t)iv))
 			                                   : (uint32_t)(iv < -2147483648ll ? -2147483648 : (iv > 2147483647ll ? 2147483647 : (int32_t)iv))));
 		}
+		vm->pc = next_pc; return 0;
+	}
+	if ((insn & 0x9fbffc00u) == 0x0ea1b800u) { /* Vector AdvSIMD FCVTZS / FCVTZU (2S/4S/2D) */
+		uint32_t q = (insn >> 30) & 1u, is_u = (insn >> 29) & 1u, is_d = (insn >> 22) & 1u;
+		uint32_t esz = is_d ? 8u : 4u, bytes = q ? 16u : 8u;
+		uint8_t tmp[16]; a64_zero(tmp, 16u);
+		for (uint32_t off = 0u; off < bytes; off += esz) {
+			if (is_d) {
+				uint64_t dv = a64_ld64(vm->v[rn] + off);
+				a64_st64(tmp + off, is_u ? a64_f64_to_u64(dv) : (uint64_t)a64_f64_to_i64(dv));
+			} else {
+				uint64_t dv = a64_f32_to_f64(a64_ld32(vm->v[rn] + off));
+				int64_t iv = is_u ? (int64_t)a64_f64_to_u64(dv) : a64_f64_to_i64(dv);
+				a64_st32(tmp + off, (uint32_t)(is_u ? (uint32_t)(iv < 0 ? 0u : ((uint64_t)iv > 0xffffffffull ? 0xffffffffu : (uint32_t)iv))
+				                                    : (uint32_t)(iv < -2147483648ll ? -2147483648 : (iv > 2147483647ll ? 2147483647 : (int32_t)iv))));
+			}
+		}
+		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;
 	}
 	if ((insn & 0xdfbffc00u) == 0x5e21d800u) { /* Scalar AdvSIMD SCVTF / UCVTF (s/d) */
@@ -1924,6 +2068,18 @@ static inline int a64_step(struct arm64_vm *vm) {
 				if (is_excl) { a64_set_x(vm, rs, do_st ? 0ull : 1ull, 0); vm->excl_valid = 0u; }
 			}
 			a64_spin_unlock(&sh_p->atomic_lock);
+			vm->pc = next_pc; return 0;
+		}
+		if (!is_vec && (insn & 0x3ffffc00u) == 0x38bfc000u) { /* ARMv8.3 RCpc LDAPRB / LDAPRH / LDAPR */
+			uint32_t size = (insn >> 30) & 3u, sz = 1u << size;
+			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u;
+			uint64_t addr = a64_get_xsp(vm, rn);
+			uint8_t *hp = a64_g2h(vm, addr, sz, 0);
+			if (!hp) return a64_fault(vm, -33, addr, insn);
+			a64_spin_lock(&sh_p->atomic_lock);
+			uint64_t v = (sz == 1u) ? hp[0] : (sz == 2u) ? a64_ld16(hp) : (sz == 4u) ? a64_ld32(hp) : a64_ld64(hp);
+			a64_spin_unlock(&sh_p->atomic_lock);
+			a64_set_x(vm, rt, v, size == 3u);
 			vm->pc = next_pc; return 0;
 		}
 		if (!is_vec && (insn & 0x3f200c00u) == 0x38200000u) {

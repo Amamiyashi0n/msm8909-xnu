@@ -2325,3 +2325,544 @@ int raise(int sig) {
 	if (fn && (unsigned long)fn > 1ul) { fn(sig); return 0; }
 	int e = 0; return (int)sc6(37, (long)sys_getpid(), (long)sig, 1, 0, 0, 0, &e);
 }
+
+/* ==== #531: Missing Darwin POSIX / Mach / libc helpers ==== */
+struct ios18_rusage {
+	struct { long tv_sec; int tv_usec; int _p; } ru_utime, ru_stime;
+	long ru_maxrss, ru_ixrss, ru_idrss, ru_isrss, ru_minflt, ru_majflt, ru_nswap;
+	long ru_inblock, ru_oublock, ru_msgsnd, ru_msgrcv, ru_nsignals, ru_nvcsw, ru_nivcsw;
+};
+uint64_t thread_selfid(void) { int e = 0; return (uint64_t)sc6(372, 0, 0, 0, 0, 0, 0, &e); }
+int issetugid(void) { int e = 0; return (int)sc6(327, 0, 0, 0, 0, 0, 0, &e); }
+int getrusage(int who, struct ios18_rusage *ru) { int e = 0; return (int)sc6(117, (long)who, (long)ru, 0, 0, 0, 0, &e); }
+int setsid(void) { int e = 0; return (int)sc6(147, 0, 0, 0, 0, 0, 0, &e); }
+int getpgrp(void) { int e = 0; return (int)sc6(81, 0, 0, 0, 0, 0, 0, &e); }
+int setpgid(int pid, int pgid) { int e = 0; return (int)sc6(82, (long)pid, (long)pgid, 0, 0, 0, 0, &e); }
+int getpgid(int pid) { int e = 0; return (int)sc6(151, (long)pid, 0, 0, 0, 0, 0, &e); }
+int getsid(int pid) { int e = 0; return (int)sc6(310, (long)pid, 0, 0, 0, 0, 0, &e); }
+int chflags(const char *path, unsigned int flags) { int e = 0; return (int)sc6(34, (long)path, (long)flags, 0, 0, 0, 0, &e); }
+int fchflags(int fd, unsigned int flags) { int e = 0; return (int)sc6(35, (long)fd, (long)flags, 0, 0, 0, 0, &e); }
+int mkfifo(const char *path, unsigned int mode) { int e = 0; return (int)sc6(132, (long)path, (long)mode, 0, 0, 0, 0, &e); }
+int clonefileat(int sfd, const char *src, int dfd, const char *dst, uint32_t flags) {
+	int e = 0; return (int)sc6(462, (long)sfd, (long)src, (long)dfd, (long)dst, (long)flags, 0, &e);
+}
+int clonefile(const char *src, const char *dst, uint32_t flags) { return clonefileat(-2, src, -2, dst, flags); }
+ssize_t getxattr(const char *path, const char *name, void *val, size_t sz, uint32_t pos, int opt) {
+	int e = 0; return (ssize_t)sc6(234, (long)path, (long)name, (long)val, (long)sz, (long)pos, (long)opt, &e);
+}
+int setxattr(const char *path, const char *name, const void *val, size_t sz, uint32_t pos, int opt) {
+	int e = 0; return (int)sc6(236, (long)path, (long)name, (long)val, (long)sz, (long)pos, (long)opt, &e);
+}
+int removexattr(const char *path, const char *name, int opt) {
+	int e = 0; return (int)sc6(238, (long)path, (long)name, (long)opt, 0, 0, 0, &e);
+}
+ssize_t listxattr(const char *path, char *buf, size_t sz, int opt) {
+	int e = 0; return (ssize_t)sc6(240, (long)path, (long)buf, (long)sz, (long)opt, 0, 0, &e);
+}
+int proc_info(int32_t callnum, int32_t pid, uint32_t flavor, uint64_t arg, void *buf, int32_t bsz) {
+	int e = 0; return (int)sc6(336, (long)callnum, (long)pid, (long)flavor, (long)arg, (long)buf, (long)bsz, &e);
+}
+int proc_listpids(uint32_t type, uint32_t typeinfo, void *buf, int bsz) {
+	return proc_info(1, (int32_t)type, typeinfo, 0ull, buf, bsz);
+}
+uint32_t mach_reply_port(void) { int e = 0; return (uint32_t)sc6(-26, 0, 0, 0, 0, 0, 0, &e); }
+uint32_t mach_task_self(void) { int e = 0; return (uint32_t)sc6(-28, 0, 0, 0, 0, 0, 0, &e); }
+uint32_t mach_thread_self(void) { int e = 0; return (uint32_t)sc6(-27, 0, 0, 0, 0, 0, 0, &e); }
+uint32_t mach_host_self(void) { int e = 0; return (uint32_t)sc6(-29, 0, 0, 0, 0, 0, 0, &e); }
+int pid_for_task(uint32_t task, int *pid) { int e = 0; return (int)sc6(-46, (long)task, (long)pid, 0, 0, 0, 0, &e); }
+int ulock_wait2_64(uint32_t op, void *addr, uint64_t val, uint64_t tmo_ns, uint64_t val2) {
+	int e = 0; return (int)sc6(544, (long)op, (long)addr, (long)val, (long)tmo_ns, (long)val2, 0, &e);
+}
+int strerror_r(int errnum, char *buf, size_t buflen) {
+	if (!buf || buflen == 0ul) return 22;
+	(void)ios18_strlcpy(buf, strerror(errnum), buflen); return 0;
+}
+void *memccpy(void *dst, const void *src, int c, size_t n) {
+	uint8_t *d = (uint8_t *)dst; const uint8_t *s = (const uint8_t *)src;
+	for (size_t i = 0ul; i < n; i++) { d[i] = s[i]; if (s[i] == (uint8_t)c) return d + i + 1ul; }
+	return (void *)0;
+}
+uint64_t mach_absolute_time(void) { return ios18_mach_absolute_time(); }
+uint64_t mach_continuous_time(void) { return ios18_mach_absolute_time(); }
+int mach_timebase_info(uint32_t out[2]) { return ios18_mach_timebase_info(out); }
+
+/* ==== #531: CommonCrypto (FIPS 180-4 SHA-256/SHA-1, RFC 1321 MD5, FIPS-197 AES-128) ==== */
+static inline uint32_t cc_ror32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32u - n)); }
+static inline uint32_t cc_rol32(uint32_t x, uint32_t n) { return (x << n) | (x >> (32u - n)); }
+static inline uint32_t cc_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static inline void cc_wbe32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+static inline uint32_t cc_le32(const uint8_t *p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static inline void cc_wle32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+
+typedef struct { uint32_t count[2]; uint32_t hash[8]; uint8_t buf[64]; } CC_SHA256_CTX;
+static const uint32_t g_sha256_k[64] = {
+	0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+	0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+	0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+	0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+	0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+	0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+	0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+	0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+};
+static void sha256_blk(CC_SHA256_CTX *c, const uint8_t b[64]) {
+	uint32_t w[64], a = c->hash[0], bv = c->hash[1], cv = c->hash[2], d = c->hash[3];
+	uint32_t e = c->hash[4], f = c->hash[5], g = c->hash[6], h = c->hash[7];
+	for (int i = 0; i < 16; i++) w[i] = cc_be32(b + i * 4);
+	for (int i = 16; i < 64; i++) {
+		uint32_t s0 = cc_ror32(w[i - 15], 7u) ^ cc_ror32(w[i - 15], 18u) ^ (w[i - 15] >> 3);
+		uint32_t s1 = cc_ror32(w[i - 2], 17u) ^ cc_ror32(w[i - 2], 19u) ^ (w[i - 2] >> 10);
+		w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+	}
+	for (int i = 0; i < 64; i++) {
+		uint32_t S1 = cc_ror32(e, 6u) ^ cc_ror32(e, 11u) ^ cc_ror32(e, 25u);
+		uint32_t ch = (e & f) ^ ((~e) & g);
+		uint32_t t1 = h + S1 + ch + g_sha256_k[i] + w[i];
+		uint32_t S0 = cc_ror32(a, 2u) ^ cc_ror32(a, 13u) ^ cc_ror32(a, 22u);
+		uint32_t maj = (a & bv) ^ (a & cv) ^ (bv & cv);
+		uint32_t t2 = S0 + maj;
+		h = g; g = f; f = e; e = d + t1; d = cv; cv = bv; bv = a; a = t1 + t2;
+	}
+	c->hash[0] += a; c->hash[1] += bv; c->hash[2] += cv; c->hash[3] += d;
+	c->hash[4] += e; c->hash[5] += f; c->hash[6] += g; c->hash[7] += h;
+}
+int CC_SHA256_Init(CC_SHA256_CTX *c) {
+	if (!c) return 0;
+	c->count[0] = c->count[1] = 0u;
+	c->hash[0] = 0x6a09e667u; c->hash[1] = 0xbb67ae85u; c->hash[2] = 0x3c6ef372u; c->hash[3] = 0xa54ff53au;
+	c->hash[4] = 0x510e527fu; c->hash[5] = 0x9b05688cu; c->hash[6] = 0x1f83d9abu; c->hash[7] = 0x5be0cd19u;
+	return 1;
+}
+int CC_SHA256_Update(CC_SHA256_CTX *c, const void *data, uint32_t len) {
+	const uint8_t *p = (const uint8_t *)data; if (!c || (!p && len)) return 0;
+	uint32_t idx = c->count[0] & 63u;
+	uint64_t tot = (((uint64_t)c->count[1] << 32) | c->count[0]) + len;
+	c->count[0] = (uint32_t)tot; c->count[1] = (uint32_t)(tot >> 32);
+	while (len > 0u) {
+		uint32_t take = 64u - idx; if (take > len) take = len;
+		ios18_memcpy(c->buf + idx, p, take); idx += take; p += take; len -= take;
+		if (idx == 64u) { sha256_blk(c, c->buf); idx = 0u; }
+	}
+	return 1;
+}
+int CC_SHA256_Final(uint8_t md[32], CC_SHA256_CTX *c) {
+	if (!md || !c) return 0;
+	uint64_t bits = (((uint64_t)c->count[1] << 32) | c->count[0]) << 3;
+	uint32_t idx = c->count[0] & 63u;
+	c->buf[idx++] = 0x80u;
+	if (idx > 56u) { ios18_memset(c->buf + idx, 0, 64u - idx); sha256_blk(c, c->buf); idx = 0u; }
+	ios18_memset(c->buf + idx, 0, 56u - idx);
+	cc_wbe32(c->buf + 56, (uint32_t)(bits >> 32));
+	cc_wbe32(c->buf + 60, (uint32_t)bits);
+	sha256_blk(c, c->buf);
+	for (int i = 0; i < 8; i++) cc_wbe32(md + i * 4, c->hash[i]);
+	return 1;
+}
+uint8_t *CC_SHA256(const void *data, uint32_t len, uint8_t md[32]) {
+	CC_SHA256_CTX c; CC_SHA256_Init(&c); CC_SHA256_Update(&c, data, len); CC_SHA256_Final(md, &c); return md;
+}
+
+typedef struct { uint32_t h[5]; uint64_t bytes; uint8_t buf[64]; } CC_SHA1_CTX;
+static void sha1_blk(CC_SHA1_CTX *c, const uint8_t b[64]) {
+	uint32_t w[80];
+	for (int i = 0; i < 16; i++) w[i] = cc_be32(b + i * 4);
+	for (int i = 16; i < 80; i++) w[i] = cc_rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1u);
+	uint32_t a = c->h[0], bv = c->h[1], cv = c->h[2], d = c->h[3], e = c->h[4];
+	for (int i = 0; i < 80; i++) {
+		uint32_t f, k;
+		if (i < 20) { f = (bv & cv) | ((~bv) & d); k = 0x5a827999u; }
+		else if (i < 40) { f = bv ^ cv ^ d; k = 0x6ed9eba1u; }
+		else if (i < 60) { f = (bv & cv) | (bv & d) | (cv & d); k = 0x8f1bbcdcu; }
+		else { f = bv ^ cv ^ d; k = 0xca62c1d6u; }
+		uint32_t t = cc_rol32(a, 5u) + f + e + k + w[i];
+		e = d; d = cv; cv = cc_rol32(bv, 30u); bv = a; a = t;
+	}
+	c->h[0] += a; c->h[1] += bv; c->h[2] += cv; c->h[3] += d; c->h[4] += e;
+}
+int CC_SHA1_Init(CC_SHA1_CTX *c) {
+	if (!c) return 0;
+	c->bytes = 0ull;
+	c->h[0] = 0x67452301u; c->h[1] = 0xefcdab89u; c->h[2] = 0x98badcfeu; c->h[3] = 0x10325476u; c->h[4] = 0xc3d2e1f0u;
+	return 1;
+}
+int CC_SHA1_Update(CC_SHA1_CTX *c, const void *data, uint32_t len) {
+	const uint8_t *p = (const uint8_t *)data; if (!c || (!p && len)) return 0;
+	uint32_t idx = (uint32_t)(c->bytes & 63ull); c->bytes += len;
+	while (len > 0u) {
+		uint32_t take = 64u - idx; if (take > len) take = len;
+		ios18_memcpy(c->buf + idx, p, take); idx += take; p += take; len -= take;
+		if (idx == 64u) { sha1_blk(c, c->buf); idx = 0u; }
+	}
+	return 1;
+}
+int CC_SHA1_Final(uint8_t md[20], CC_SHA1_CTX *c) {
+	if (!md || !c) return 0;
+	uint64_t bits = c->bytes << 3; uint32_t idx = (uint32_t)(c->bytes & 63ull);
+	c->buf[idx++] = 0x80u;
+	if (idx > 56u) { ios18_memset(c->buf + idx, 0, 64u - idx); sha1_blk(c, c->buf); idx = 0u; }
+	ios18_memset(c->buf + idx, 0, 56u - idx);
+	cc_wbe32(c->buf + 56, (uint32_t)(bits >> 32)); cc_wbe32(c->buf + 60, (uint32_t)bits);
+	sha1_blk(c, c->buf);
+	for (int i = 0; i < 5; i++) cc_wbe32(md + i * 4, c->h[i]);
+	return 1;
+}
+uint8_t *CC_SHA1(const void *data, uint32_t len, uint8_t md[20]) {
+	CC_SHA1_CTX c; CC_SHA1_Init(&c); CC_SHA1_Update(&c, data, len); CC_SHA1_Final(md, &c); return md;
+}
+
+typedef struct { uint32_t h[4]; uint64_t bytes; uint8_t buf[64]; } CC_MD5_CTX;
+static const uint32_t g_md5_k[64] = {
+	0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
+	0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
+	0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
+	0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
+	0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
+	0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
+	0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
+	0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u
+};
+static const uint8_t g_md5_r[64] = {
+	7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+	5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+	4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+	6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21
+};
+static void md5_blk(CC_MD5_CTX *c, const uint8_t b[64]) {
+	uint32_t m[16]; for (int i = 0; i < 16; i++) m[i] = cc_le32(b + i * 4);
+	uint32_t a = c->h[0], bv = c->h[1], cv = c->h[2], d = c->h[3];
+	for (uint32_t i = 0u; i < 64u; i++) {
+		uint32_t f, g;
+		if (i < 16u) { f = (bv & cv) | ((~bv) & d); g = i; }
+		else if (i < 32u) { f = (d & bv) | ((~d) & cv); g = (5u * i + 1u) & 15u; }
+		else if (i < 48u) { f = bv ^ cv ^ d; g = (3u * i + 5u) & 15u; }
+		else { f = cv ^ (bv | (~d)); g = (7u * i) & 15u; }
+		uint32_t t = d; d = cv; cv = bv;
+		bv = bv + cc_rol32(a + f + g_md5_k[i] + m[g], g_md5_r[i]); a = t;
+	}
+	c->h[0] += a; c->h[1] += bv; c->h[2] += cv; c->h[3] += d;
+}
+int CC_MD5_Init(CC_MD5_CTX *c) {
+	if (!c) return 0;
+	c->bytes = 0ull;
+	c->h[0] = 0x67452301u; c->h[1] = 0xefcdab89u; c->h[2] = 0x98badcfeu; c->h[3] = 0x10325476u;
+	return 1;
+}
+int CC_MD5_Update(CC_MD5_CTX *c, const void *data, uint32_t len) {
+	const uint8_t *p = (const uint8_t *)data; if (!c || (!p && len)) return 0;
+	uint32_t idx = (uint32_t)(c->bytes & 63ull); c->bytes += len;
+	while (len > 0u) {
+		uint32_t take = 64u - idx; if (take > len) take = len;
+		ios18_memcpy(c->buf + idx, p, take); idx += take; p += take; len -= take;
+		if (idx == 64u) { md5_blk(c, c->buf); idx = 0u; }
+	}
+	return 1;
+}
+int CC_MD5_Final(uint8_t md[16], CC_MD5_CTX *c) {
+	if (!md || !c) return 0;
+	uint64_t bits = c->bytes << 3; uint32_t idx = (uint32_t)(c->bytes & 63ull);
+	c->buf[idx++] = 0x80u;
+	if (idx > 56u) { ios18_memset(c->buf + idx, 0, 64u - idx); md5_blk(c, c->buf); idx = 0u; }
+	ios18_memset(c->buf + idx, 0, 56u - idx);
+	cc_wle32(c->buf + 56, (uint32_t)bits); cc_wle32(c->buf + 60, (uint32_t)(bits >> 32));
+	md5_blk(c, c->buf);
+	for (int i = 0; i < 4; i++) cc_wle32(md + i * 4, c->h[i]);
+	return 1;
+}
+uint8_t *CC_MD5(const void *data, uint32_t len, uint8_t md[16]) {
+	CC_MD5_CTX c; CC_MD5_Init(&c); CC_MD5_Update(&c, data, len); CC_MD5_Final(md, &c); return md;
+}
+
+/* FIPS-197 AES-128 (ECB/CBC + optional PKCS#7 padding) */
+static const uint8_t g_aes_sb[256] = {
+	0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+	0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+	0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+	0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+	0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+	0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+	0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+	0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+	0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+	0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+	0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+	0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+	0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+	0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+	0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+	0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+};
+static const uint8_t g_aes_isb[256] = {
+	0x52,0x09,0x6a,0xd5,0x30,0x36,0xa5,0x38,0xbf,0x40,0xa3,0x9e,0x81,0xf3,0xd7,0xfb,
+	0x7c,0xe3,0x39,0x82,0x9b,0x2f,0xff,0x87,0x34,0x8e,0x43,0x44,0xc4,0xde,0xe9,0xcb,
+	0x54,0x7b,0x94,0x32,0xa6,0xc2,0x23,0x3d,0xee,0x4c,0x95,0x0b,0x42,0xfa,0xc3,0x4e,
+	0x08,0x2e,0xa1,0x66,0x28,0xd9,0x24,0xb2,0x76,0x5b,0xa2,0x49,0x6d,0x8b,0xd1,0x25,
+	0x72,0xf8,0xf6,0x64,0x86,0x68,0x98,0x16,0xd4,0xa4,0x5c,0xcc,0x5d,0x65,0xb6,0x92,
+	0x6c,0x70,0x48,0x50,0xfd,0xed,0xb9,0xda,0x5e,0x15,0x46,0x57,0xa7,0x8d,0x9d,0x84,
+	0x90,0xd8,0xab,0x00,0x8c,0xbc,0xd3,0x0a,0xf7,0xe4,0x58,0x05,0xb8,0xb3,0x45,0x06,
+	0xd0,0x2c,0x1e,0x8f,0xca,0x3f,0x0f,0x02,0xc1,0xaf,0xbd,0x03,0x01,0x13,0x8a,0x6b,
+	0x3a,0x91,0x11,0x41,0x4f,0x67,0xdc,0xea,0x97,0xf2,0xcf,0xce,0xf0,0xb4,0xe6,0x73,
+	0x96,0xac,0x74,0x22,0xe7,0xad,0x35,0x85,0xe2,0xf9,0x37,0xe8,0x1c,0x75,0xdf,0x6e,
+	0x47,0xf1,0x1a,0x71,0x1d,0x29,0xc5,0x89,0x6f,0xb7,0x62,0x0e,0xaa,0x18,0xbe,0x1b,
+	0xfc,0x56,0x3e,0x4b,0xc6,0xd2,0x79,0x20,0x9a,0xdb,0xc0,0xfe,0x78,0xcd,0x5a,0xf4,
+	0x1f,0xdd,0xa8,0x33,0x88,0x07,0xc7,0x31,0xb1,0x12,0x10,0x59,0x27,0x80,0xec,0x5f,
+	0x60,0x51,0x7f,0xa9,0x19,0xb5,0x4a,0x0d,0x2d,0xe5,0x7a,0x9f,0x93,0xc9,0x9c,0xef,
+	0xa0,0xe0,0x3b,0x4d,0xae,0x2a,0xf5,0xb0,0xc8,0xeb,0xbb,0x3c,0x83,0x53,0x99,0x61,
+	0x17,0x2b,0x04,0x7e,0xba,0x77,0xd6,0x26,0xe1,0x69,0x14,0x63,0x55,0x21,0x0c,0x7d
+};
+static uint8_t cc_gf(uint8_t a, uint8_t b) {
+	uint8_t p = 0u;
+	for (int i = 0; i < 8; i++) { if (b & 1u) p ^= a; uint8_t hi = a & 0x80u; a <<= 1; if (hi) a ^= 0x1bu; b >>= 1; }
+	return p;
+}
+static void aes128_expand(const uint8_t key[16], uint8_t rk[176]) {
+	static const uint8_t rcon[10] = { 0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36 };
+	ios18_memcpy(rk, key, 16);
+	for (int i = 16; i < 176; i += 4) {
+		uint8_t t[4] = { rk[i - 4], rk[i - 3], rk[i - 2], rk[i - 1] };
+		if ((i & 15) == 0) {
+			uint8_t x = t[0];
+			t[0] = g_aes_sb[t[1]] ^ rcon[(i >> 4) - 1];
+			t[1] = g_aes_sb[t[2]]; t[2] = g_aes_sb[t[3]]; t[3] = g_aes_sb[x];
+		}
+		for (int k = 0; k < 4; k++) rk[i + k] = rk[i - 16 + k] ^ t[k];
+	}
+}
+static void aes128_enc_blk(const uint8_t rk[176], const uint8_t in[16], uint8_t out[16]) {
+	static const uint8_t sr[16] = { 0,5,10,15, 4,9,14,3, 8,13,2,7, 12,1,6,11 };
+	uint8_t st[16], tmp[16];
+	for (int i = 0; i < 16; i++) st[i] = in[i] ^ rk[i];
+	for (int r = 1; r <= 10; r++) {
+		for (int i = 0; i < 16; i++) tmp[i] = g_aes_sb[st[sr[i]]];
+		if (r < 10) {
+			for (int c = 0; c < 16; c += 4) {
+				uint8_t a0 = tmp[c], a1 = tmp[c + 1], a2 = tmp[c + 2], a3 = tmp[c + 3];
+				st[c + 0] = (uint8_t)(cc_gf(a0, 2) ^ cc_gf(a1, 3) ^ a2 ^ a3);
+				st[c + 1] = (uint8_t)(a0 ^ cc_gf(a1, 2) ^ cc_gf(a2, 3) ^ a3);
+				st[c + 2] = (uint8_t)(a0 ^ a1 ^ cc_gf(a2, 2) ^ cc_gf(a3, 3));
+				st[c + 3] = (uint8_t)(cc_gf(a0, 3) ^ a1 ^ a2 ^ cc_gf(a3, 2));
+			}
+		} else ios18_memcpy(st, tmp, 16);
+		for (int i = 0; i < 16; i++) st[i] ^= rk[r * 16 + i];
+	}
+	ios18_memcpy(out, st, 16);
+}
+static void aes128_dec_blk(const uint8_t rk[176], const uint8_t in[16], uint8_t out[16]) {
+	static const uint8_t isr[16] = { 0,13,10,7, 4,1,14,11, 8,5,2,15, 12,9,6,3 };
+	uint8_t st[16], tmp[16];
+	for (int i = 0; i < 16; i++) st[i] = in[i] ^ rk[160 + i];
+	for (int r = 9; r >= 0; r--) {
+		for (int i = 0; i < 16; i++) tmp[i] = g_aes_isb[st[isr[i]]] ^ rk[r * 16 + i];
+		if (r > 0) {
+			for (int c = 0; c < 16; c += 4) {
+				uint8_t a0 = tmp[c], a1 = tmp[c + 1], a2 = tmp[c + 2], a3 = tmp[c + 3];
+				st[c + 0] = (uint8_t)(cc_gf(a0, 14) ^ cc_gf(a1, 11) ^ cc_gf(a2, 13) ^ cc_gf(a3, 9));
+				st[c + 1] = (uint8_t)(cc_gf(a0, 9)  ^ cc_gf(a1, 14) ^ cc_gf(a2, 11) ^ cc_gf(a3, 13));
+				st[c + 2] = (uint8_t)(cc_gf(a0, 13) ^ cc_gf(a1, 9)  ^ cc_gf(a2, 14) ^ cc_gf(a3, 11));
+				st[c + 3] = (uint8_t)(cc_gf(a0, 11) ^ cc_gf(a1, 13) ^ cc_gf(a2, 9)  ^ cc_gf(a3, 14));
+			}
+		} else ios18_memcpy(st, tmp, 16);
+	}
+	ios18_memcpy(out, st, 16);
+}
+int CCCrypt(uint32_t op, uint32_t alg, uint32_t opts, const void *key, size_t keyLen,
+            const void *iv, const void *dataIn, size_t dataInLen, void *dataOut, size_t dataOutAvail, size_t *dataOutMoved) {
+	if (alg != 0u || keyLen != 16ul || !key || (!dataIn && dataInLen) || !dataOutMoved) return -4300;
+	uint8_t rk[176], blk[16], prev[16], nxt[16];
+	aes128_expand((const uint8_t *)key, rk);
+	int is_ecb = (opts & 2u) != 0u, is_pkcs7 = (opts & 1u) != 0u;
+	if (iv) ios18_memcpy(prev, iv, 16); else ios18_memset(prev, 0, 16);
+	const uint8_t *in = (const uint8_t *)dataIn; uint8_t *out = (uint8_t *)dataOut;
+	if (op == 0u /* kCCEncrypt */) {
+		size_t need = is_pkcs7 ? ((dataInLen / 16ul) + 1ul) * 16ul : dataInLen;
+		if (!is_pkcs7 && (dataInLen & 15ul)) return -4303;
+		*dataOutMoved = need;
+		if (dataOutAvail < need) return -4301;
+		for (size_t off = 0ul; off < need; off += 16ul) {
+			for (size_t i = 0ul; i < 16ul; i++) {
+				size_t idx = off + i;
+				blk[i] = (idx < dataInLen) ? in[idx] : (uint8_t)(need - dataInLen);
+				if (!is_ecb) blk[i] ^= prev[i];
+			}
+			aes128_enc_blk(rk, blk, out + off);
+			if (!is_ecb) ios18_memcpy(prev, out + off, 16);
+		}
+		return 0;
+	} else if (op == 1u /* kCCDecrypt */) {
+		if ((dataInLen & 15ul) != 0ul || dataInLen == 0ul) return -4303;
+		*dataOutMoved = dataInLen;
+		if (dataOutAvail < dataInLen) return -4301;
+		for (size_t off = 0ul; off < dataInLen; off += 16ul) {
+			if (!is_ecb) ios18_memcpy(nxt, in + off, 16);
+			aes128_dec_blk(rk, in + off, out + off);
+			if (!is_ecb) { for (size_t i = 0ul; i < 16ul; i++) out[off + i] ^= prev[i]; ios18_memcpy(prev, nxt, 16); }
+		}
+		if (is_pkcs7) {
+			uint8_t pad = out[dataInLen - 1ul];
+			if (pad == 0u || pad > 16u || pad > dataInLen) return -4304;
+			for (size_t i = 0ul; i < pad; i++) if (out[dataInLen - 1ul - i] != pad) return -4304;
+			*dataOutMoved = dataInLen - pad;
+		}
+		return 0;
+	}
+	return -4300;
+}
+
+/* ==== #531: zlib core (adler32, crc32, compressBound, compress2/uncompress RFC-1950/1951) ==== */
+const char *zlibVersion(void) { return "1.2.12-msm8909"; }
+unsigned long adler32(unsigned long adler, const uint8_t *buf, unsigned int len) {
+	if (!buf) return 1ul;
+	uint32_t s1 = (uint32_t)(adler & 0xfffful), s2 = (uint32_t)((adler >> 16) & 0xfffful);
+	for (unsigned int i = 0u; i < len; i++) {
+		s1 = (s1 + buf[i]) % 65521u;
+		s2 = (s2 + s1) % 65521u;
+	}
+	return ((unsigned long)s2 << 16) | (unsigned long)s1;
+}
+unsigned long crc32(unsigned long crc, const uint8_t *buf, unsigned int len) {
+	if (!buf) return 0ul;
+	uint32_t c = (uint32_t)(~crc);
+	for (unsigned int i = 0u; i < len; i++) {
+		c ^= (uint32_t)buf[i];
+		for (int b = 0; b < 8; b++) c = (c & 1u) ? ((c >> 1) ^ 0xedb88320u) : (c >> 1);
+	}
+	return (unsigned long)(~c);
+}
+unsigned long compressBound(unsigned long srcLen) { return srcLen + (srcLen >> 12) + (srcLen >> 14) + 32ul; }
+
+static void z_putb(uint8_t *out, size_t cap, size_t *pos, uint32_t *bb, int *nb, uint32_t val, int bits) {
+	*bb |= val << *nb; *nb += bits;
+	while (*nb >= 8) { if (*pos < cap) out[*pos] = (uint8_t)(*bb & 0xffu); (*pos)++; *bb >>= 8; *nb -= 8; }
+}
+static void z_put_rev(uint8_t *out, size_t cap, size_t *pos, uint32_t *bb, int *nb, uint32_t code, int bits) {
+	uint32_t r = 0u; for (int i = 0; i < bits; i++) r = (r << 1) | ((code >> i) & 1u);
+	z_putb(out, cap, pos, bb, nb, r, bits);
+}
+static void z_emit_lit(uint8_t *out, size_t cap, size_t *pos, uint32_t *bb, int *nb, uint32_t sym) {
+	if (sym <= 143u) z_put_rev(out, cap, pos, bb, nb, 0x30u + sym, 8);
+	else if (sym <= 255u) z_put_rev(out, cap, pos, bb, nb, 0x190u + (sym - 144u), 9);
+	else if (sym <= 279u) z_put_rev(out, cap, pos, bb, nb, sym - 256u, 7);
+	else z_put_rev(out, cap, pos, bb, nb, 0xc0u + (sym - 280u), 8);
+}
+static const uint16_t z_lbase[29] = { 3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258 };
+static const uint8_t  z_lext[29]  = { 0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0 };
+static const uint16_t z_dbase[30] = { 1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577 };
+static const uint8_t  z_dext[30]  = { 0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13 };
+
+int compress2(uint8_t *dest, unsigned long *destLen, const uint8_t *src, unsigned long srcLen, int level) {
+	if (!dest || !destLen || (!src && srcLen)) return -2;
+	size_t cap = *destLen, pos = 0ul;
+	if (cap < 6ul) return -5;
+	dest[pos++] = 0x78u; dest[pos++] = (level <= 0) ? 0x01u : 0x9cu;
+	if (level == 0) {
+		size_t off = 0ul;
+		do {
+			size_t blk = srcLen - off; if (blk > 65535ul) blk = 65535ul;
+			int last = (off + blk == srcLen);
+			if (pos + 5ul + blk > cap) return -5;
+			dest[pos++] = (uint8_t)(last ? 1u : 0u);
+			dest[pos++] = (uint8_t)(blk & 0xffu); dest[pos++] = (uint8_t)(blk >> 8);
+			uint16_t nlen = (uint16_t)~blk;
+			dest[pos++] = (uint8_t)(nlen & 0xffu); dest[pos++] = (uint8_t)(nlen >> 8);
+			if (blk) ios18_memcpy(dest + pos, src + off, blk);
+			pos += blk; off += blk;
+		} while (off < srcLen);
+	} else {
+		uint32_t bb = 0u; int nb = 0;
+		z_putb(dest, cap, &pos, &bb, &nb, 1u, 1); /* BFINAL=1 */
+		z_putb(dest, cap, &pos, &bb, &nb, 1u, 2); /* BTYPE=01 fixed Huffman */
+		for (size_t i = 0ul; i < srcLen; ) {
+			size_t best_len = 0ul, best_dist = 0ul;
+			size_t back = (i > 256ul) ? 256ul : i;
+			for (size_t d = 1ul; d <= back; d++) {
+				size_t maxl = srcLen - i; if (maxl > 258ul) maxl = 258ul;
+				size_t ml = 0ul;
+				while (ml < maxl && src[i - d + ml] == src[i + ml]) ml++;
+				if (ml >= 3ul && ml > best_len) { best_len = ml; best_dist = d; if (ml >= 64ul) break; }
+			}
+			if (best_len >= 3ul) {
+				int lc = 0; while (lc < 28 && best_len >= z_lbase[lc + 1]) lc++;
+				z_emit_lit(dest, cap, &pos, &bb, &nb, (uint32_t)(257 + lc));
+				if (z_lext[lc]) z_putb(dest, cap, &pos, &bb, &nb, (uint32_t)(best_len - z_lbase[lc]), z_lext[lc]);
+				int dc = 0; while (dc < 29 && best_dist >= z_dbase[dc + 1]) dc++;
+				z_put_rev(dest, cap, &pos, &bb, &nb, (uint32_t)dc, 5);
+				if (z_dext[dc]) z_putb(dest, cap, &pos, &bb, &nb, (uint32_t)(best_dist - z_dbase[dc]), z_dext[dc]);
+				i += best_len;
+			} else { z_emit_lit(dest, cap, &pos, &bb, &nb, src[i++]); }
+		}
+		z_emit_lit(dest, cap, &pos, &bb, &nb, 256u);
+		if (nb > 0) { if (pos < cap) dest[pos] = (uint8_t)(bb & 0xffu); pos++; }
+	}
+	if (pos + 4ul > cap) return -5;
+	uint32_t ad = (uint32_t)adler32(1ul, src, (unsigned int)srcLen);
+	cc_wbe32(dest + pos, ad); pos += 4ul;
+	*destLen = (unsigned long)pos;
+	return 0;
+}
+int compress(uint8_t *dest, unsigned long *destLen, const uint8_t *src, unsigned long srcLen) {
+	return compress2(dest, destLen, src, srcLen, 6);
+}
+static int z_getb(const uint8_t *src, size_t len, size_t *pos, uint32_t *bb, int *nb, int bits) {
+	while (*nb < bits) { if (*pos >= len) return -1; *bb |= (uint32_t)src[(*pos)++] << *nb; *nb += 8; }
+	uint32_t v = *bb & ((1u << bits) - 1u); *bb >>= bits; *nb -= bits; return (int)v;
+}
+static int z_dec_fixed_lit(const uint8_t *src, size_t len, size_t *pos, uint32_t *bb, int *nb) {
+	uint32_t code = 0u;
+	for (int b = 1; b <= 9; b++) {
+		int bit = z_getb(src, len, pos, bb, nb, 1); if (bit < 0) return -1;
+		code = (code << 1) | (uint32_t)bit;
+		if (b == 7 && code <= 0x17u) return (int)(256u + code);
+		if (b == 8 && code >= 0x30u && code <= 0xbfu) return (int)(code - 0x30u);
+		if (b == 8 && code >= 0xc0u && code <= 0xc7u) return (int)(280u + (code - 0xc0u));
+		if (b == 9 && code >= 0x190u && code <= 0x1ffu) return (int)(144u + (code - 0x190u));
+	}
+	return -1;
+}
+int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *src, unsigned long srcLen) {
+	if (!dest || !destLen || !src || srcLen < 6ul) return -3;
+	if ((src[0] & 0x0fu) != 8u || (((uint32_t)src[0] << 8) | src[1]) % 31u != 0u) return -3;
+	size_t pos = 2ul, end = srcLen - 4ul, out_pos = 0ul, out_cap = *destLen;
+	uint32_t bb = 0u; int nb = 0, bfinal = 0;
+	while (!bfinal) {
+		bfinal = z_getb(src, end, &pos, &bb, &nb, 1);
+		int btype = z_getb(src, end, &pos, &bb, &nb, 2);
+		if (bfinal < 0 || btype < 0) return -3;
+		if (btype == 0) {
+			nb = 0; bb = 0u;
+			if (pos + 4ul > end) return -3;
+			uint32_t blen = (uint32_t)src[pos] | ((uint32_t)src[pos + 1] << 8);
+			uint32_t bnlen = (uint32_t)src[pos + 2] | ((uint32_t)src[pos + 3] << 8);
+			pos += 4ul;
+			if ((blen ^ 0xffffu) != bnlen || pos + blen > end) return -3;
+			if (out_pos + blen > out_cap) return -5;
+			if (blen) ios18_memcpy(dest + out_pos, src + pos, blen);
+			pos += blen; out_pos += blen;
+		} else if (btype == 1) {
+			for (;;) {
+				int sym = z_dec_fixed_lit(src, end, &pos, &bb, &nb);
+				if (sym < 0) return -3;
+				if (sym < 256) { if (out_pos >= out_cap) return -5; dest[out_pos++] = (uint8_t)sym; }
+				else if (sym == 256) break;
+				else if (sym <= 285) {
+					int lc = sym - 257;
+					int ex = z_lext[lc] ? z_getb(src, end, &pos, &bb, &nb, z_lext[lc]) : 0;
+					if (ex < 0) return -3;
+					uint32_t mlen = z_lbase[lc] + (uint32_t)ex;
+					uint32_t dc = 0u;
+					for (int b = 0; b < 5; b++) { int bit = z_getb(src, end, &pos, &bb, &nb, 1); if (bit < 0) return -3; dc = (dc << 1) | (uint32_t)bit; }
+					if (dc >= 30u) return -3;
+					int dex = z_dext[dc] ? z_getb(src, end, &pos, &bb, &nb, z_dext[dc]) : 0;
+					if (dex < 0) return -3;
+					uint32_t dist = z_dbase[dc] + (uint32_t)dex;
+					if (dist == 0u || dist > out_pos) return -3;
+					if (out_pos + mlen > out_cap) return -5;
+					for (uint32_t k = 0u; k < mlen; k++) dest[out_pos + k] = dest[out_pos - dist + k];
+					out_pos += mlen;
+				} else return -3;
+			}
+		} else return -3;
+	}
+	uint32_t want = cc_be32(src + end), got = (uint32_t)adler32(1ul, dest, (unsigned int)out_pos);
+	if (want != got) return -3;
+	*destLen = (unsigned long)out_pos;
+	return 0;
+}
