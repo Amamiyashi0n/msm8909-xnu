@@ -64,7 +64,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_IMAGE_NAME       0x18000cu
 #define A64_HC_IMAGE_SLIDE      0x18000du
 
-#define A64_DYLIB_BUF_STRIDE    327680u /* 320 KB per dylib */
+#define A64_DYLIB_BUF_STRIDE    393216u /* 384 KB per dylib */
 #define A64_MAX_THREADS         8u
 #define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
@@ -76,7 +76,7 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[3670016]; /* 3.5 MB */
+static uint8_t g_img_arena[4194304]; /* 4.0 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
 static uint8_t g_mmap_pool[2097152]; /* 2.0 MB */
@@ -781,7 +781,13 @@ void host_syscall64(struct arm64_vm *vm) {
 		rc = sys5_cf(93, (uint32_t)vm->x[0], (uint32_t)in_p, (uint32_t)ou_p, (uint32_t)ex_p, tv64 ? (uint32_t)tv32 : 0u, &err);
 		a64_ret_bsd(vm, rc, err); return;
 	}
-	case 97u: rc = sys3_cf(97, (uint32_t)vm->x[0], (uint32_t)vm->x[1], (uint32_t)vm->x[2], &err); a64_ret_bsd(vm, rc, err); return;
+	case 97u: {
+		static volatile uint32_t g_in6_lo0_done = 0u;
+		if ((uint32_t)vm->x[0] == AF_INET6 && !g_in6_lo0_done && m_attach_in6_lo0() == 0)
+			g_in6_lo0_done = 1u;
+		rc = sys3_cf(97, (uint32_t)vm->x[0], (uint32_t)vm->x[1], (uint32_t)vm->x[2], &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
 	case 98u: case 104u: {
 		uint32_t al = (uint32_t)vm->x[2]; uint8_t *ap = al ? a64_g2h(vm, vm->x[1], al, 0) : (uint8_t *)0;
 		if (al && !ap) { a64_ret_bsd(vm, -1, 14); return; }

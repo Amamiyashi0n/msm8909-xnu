@@ -2254,10 +2254,6 @@ int __cxa_guard_acquire(volatile uint64_t *guard) {
 void __cxa_guard_release(volatile uint64_t *guard) { __atomic_store_n(guard, 1ull, __ATOMIC_RELEASE); }
 void __cxa_guard_abort(volatile uint64_t *guard) { __atomic_store_n(guard, 0ull, __ATOMIC_RELEASE); }
 void __cxa_pure_virtual(void) { sys_exit(0xee); }
-int __gxx_personality_v0(void) { return 0; }
-void _ZSt9terminatev(void) { sys_exit(0xed); }
-void *__cxa_begin_catch(void *e) { return e; }
-void __cxa_end_catch(void) {}
 void *_Znwm(size_t n) { return ios18_malloc(n); }
 void *_Znam(size_t n) { return ios18_malloc(n); }
 void _ZdlPv(void *p) { ios18_free(p); }
@@ -2839,6 +2835,11 @@ size_t CCCryptorGetOutputLength(void *ref, size_t inputLength, int final) {
 int CCCryptorUpdate(void *ref, const void *dataIn, size_t dataInLen, void *dataOut, size_t dataOutAvail, size_t *dataOutMoved) {
 	struct ios18_cryptor *c = (struct ios18_cryptor *)ref;
 	if (!c || !dataOutMoved) return -4300;
+	if (c->op == 0x43545231u) {
+		if (dataOutAvail < dataInLen) return -4301;
+		int CCCryptorCTRUpdate(void *ref, const void *in, size_t len, void *out, size_t *moved);
+		return CCCryptorCTRUpdate(ref, dataIn, dataInLen, dataOut, dataOutMoved);
+	}
 	*dataOutMoved = 0ul;
 	const uint8_t *in = (const uint8_t *)dataIn;
 	uint8_t *out = (uint8_t *)dataOut;
@@ -2883,6 +2884,7 @@ int CCCryptorFinal(void *ref, void *dataOut, size_t dataOutAvail, size_t *dataOu
 	struct ios18_cryptor *c = (struct ios18_cryptor *)ref;
 	if (!c || !dataOutMoved) return -4300;
 	*dataOutMoved = 0ul;
+	if (c->op == 0x43545231u) return 0;
 	int is_ecb = (c->options & 2u) != 0u, is_pkcs7 = (c->options & 1u) != 0u;
 	uint8_t *out = (uint8_t *)dataOut;
 	if (c->op == 0u) {
@@ -3705,4 +3707,701 @@ int deflateEnd(z_stream *s) {
 		ios18_free(p); s->state = (void *)0;
 	}
 	return 0;
+}
+
+/* ==== #534: Unified Apple ARM64 zero-cost EH unwinder (C++20 + ObjC), Itanium RTTI, Net/POSIX & Crypto ==== */
+#define A64_CXA_EXC_MAGIC 0x4358414558435054ull /* "CXAEXCPT" */
+struct a64_eh_ctx {
+	uint64_t x[10];   /* x19..x28  +0..+79   */
+	uint64_t d[8];    /* d8..d15   +80..+143 */
+	uint64_t fp;      /* x29       +144      */
+	uint64_t lr;      /* x30       +152      */
+	uint64_t sp;      /*           +160      */
+	uint64_t pc;      /* lp        +168      */
+	uint64_t exc;     /* x0        +176      */
+	uint64_t sel;     /* x1        +184      */
+};
+struct cxa_exc_hdr {
+	uint64_t magic;
+	const void *tinfo;
+	void (*dtor)(void *);
+	int refcount;
+	uint8_t rethrown;
+	uint8_t pad[3];
+	uint64_t adjusted_ptr;
+	uint64_t thrown_ptr;
+};
+struct a64_cxa_stack {
+	struct cxa_exc_hdr *hdrs[16];
+	uint32_t depth;
+};
+static uint32_t g_cxa_key = 0u;
+static struct a64_cxa_stack g_main_cxa;
+static int (*g_eh_objc_match)(void *exc, const void *ehtype_ptr) = (int (*)(void *, const void *))0;
+static void (*g_eh_objc_uncaught)(void *exc) = (void (*)(void *))0;
+static void (*g_std_terminate)(void) = (void (*)(void))0;
+
+void a64_eh_register_objc(int (*matcher)(void *exc, const void *ehtype_ptr), void (*uncaught)(void *exc)) {
+	g_eh_objc_match = matcher;
+	g_eh_objc_uncaught = uncaught;
+}
+static struct a64_cxa_stack *cur_cxa(void) {
+	if (g_cxa_key == 0u) return &g_main_cxa;
+	struct a64_cxa_stack *st = (struct a64_cxa_stack *)ios18_pthread_getspecific(g_cxa_key);
+	if (!st) {
+		st = (struct a64_cxa_stack *)ios18_calloc(1, sizeof(*st));
+		if (!st) return &g_main_cxa;
+		(void)ios18_pthread_setspecific(g_cxa_key, st);
+	}
+	return st;
+}
+static void ensure_cxa_key(void) {
+	if (g_cxa_key == 0u) {
+		uint32_t k = 0u;
+		if (ios18_pthread_key_create(&k, ios18_free) == 0) g_cxa_key = k;
+	}
+}
+static struct cxa_exc_hdr *cxa_hdr_of(void *exc) {
+	if (!exc || ((size_t)exc & 7ul) != 0ul || (size_t)exc < 0x10000ul) return (struct cxa_exc_hdr *)0;
+	struct cxa_exc_hdr *h = ((struct cxa_exc_hdr *)exc) - 1;
+	return (h->magic == A64_CXA_EXC_MAGIC) ? h : (struct cxa_exc_hdr *)0;
+}
+
+/* Itanium C++ ABI RTTI vtables & fundamental type_info */
+static void rtti_stub(void) {}
+void *_ZTVN10__cxxabiv123__fundamental_type_infoE[6] = { (void *)0, (void *)0, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub };
+void *_ZTVN10__cxxabiv117__class_type_infoE[6]       = { (void *)0, (void *)0, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub };
+void *_ZTVN10__cxxabiv120__si_class_type_infoE[6]    = { (void *)0, (void *)0, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub };
+void *_ZTVN10__cxxabiv121__vmi_class_type_infoE[6]   = { (void *)0, (void *)0, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub };
+void *_ZTVN10__cxxabiv119__pointer_type_infoE[6]     = { (void *)0, (void *)0, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub };
+void *_ZTVN10__cxxabiv116__enum_type_infoE[6]        = { (void *)0, (void *)0, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub, (void *)rtti_stub };
+
+struct rtti_basic { const void *vtbl; const char *name; };
+struct rtti_ptr   { const void *vtbl; const char *name; uint32_t flags; uint32_t pad; const void *pointee; };
+struct rtti_si    { const void *vtbl; const char *name; const void *base; };
+struct rtti_base  { const void *base; long off_flags; };
+struct rtti_vmi   { const void *vtbl; const char *name; uint32_t flags; uint32_t nbase; struct rtti_base bases[1]; };
+
+const struct rtti_basic _ZTIv = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "v" };
+const struct rtti_basic _ZTIb = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "b" };
+const struct rtti_basic _ZTIc = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "c" };
+const struct rtti_basic _ZTIi = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "i" };
+const struct rtti_basic _ZTIj = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "j" };
+const struct rtti_basic _ZTIl = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "l" };
+const struct rtti_basic _ZTIm = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "m" };
+const struct rtti_basic _ZTIf = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "f" };
+const struct rtti_basic _ZTId = { &_ZTVN10__cxxabiv123__fundamental_type_infoE[2], "d" };
+const struct rtti_ptr  _ZTIPv  = { &_ZTVN10__cxxabiv119__pointer_type_infoE[2], "Pv", 0u, 0u, &_ZTIv };
+const struct rtti_ptr  _ZTIPKc = { &_ZTVN10__cxxabiv119__pointer_type_infoE[2], "PKc", 1u, 0u, &_ZTIc };
+
+void _ZNSt9exceptionD2Ev(void *self) { (void)self; }
+void _ZNSt9exceptionD1Ev(void *self) { (void)self; }
+void _ZNSt9exceptionD0Ev(void *self) { ios18_free(self); }
+const char *_ZNKSt9exception4whatEv(const void *self) { (void)self; return "std::exception"; }
+const struct rtti_basic _ZTISt9exception = { &_ZTVN10__cxxabiv117__class_type_infoE[2], "St9exception" };
+void *_ZTVSt9exception[5] = { (void *)0, (void *)&_ZTISt9exception, (void *)_ZNSt9exceptionD1Ev, (void *)_ZNSt9exceptionD0Ev, (void *)_ZNKSt9exception4whatEv };
+
+static int rtti_name_eq(const void *a, const void *b) {
+	if (a == b) return 1;
+	if (!a || !b) return 0;
+	const struct rtti_basic *ra = (const struct rtti_basic *)a, *rb = (const struct rtti_basic *)b;
+	/* Apple ARM64 libc++abi sets bit 63 (_LIBCPP_NONUNIQUE_RTTI_BIT) on non-unique RTTI names. */
+	const char *na = (const char *)(size_t)((uint64_t)(size_t)ra->name & 0x7fffffffffffffffull);
+	const char *nb = (const char *)(size_t)((uint64_t)(size_t)rb->name & 0x7fffffffffffffffull);
+	return (na && nb && ios18_strcmp(na, nb) == 0);
+}
+static int cxa_match_type(const void *catch_ti, const void *thrown_ti, uint64_t obj, uint64_t *out_adj, int depth) {
+	if (!catch_ti || !thrown_ti || depth > 16) return 0;
+	if (rtti_name_eq(catch_ti, thrown_ti)) { *out_adj = obj; return 1; }
+	const void *cvt = *(const void *const *)catch_ti;
+	const void *tvt = *(const void *const *)thrown_ti;
+	if (cvt == &_ZTVN10__cxxabiv119__pointer_type_infoE[2] && tvt == &_ZTVN10__cxxabiv119__pointer_type_infoE[2]) {
+		const struct rtti_ptr *cp = (const struct rtti_ptr *)catch_ti;
+		const struct rtti_ptr *tp = (const struct rtti_ptr *)thrown_ti;
+		if ((tp->flags & 1u) && !(cp->flags & 1u)) return 0; /* cannot strip const */
+		if (rtti_name_eq(cp->pointee, &_ZTIv)) { *out_adj = obj; return 1; }
+		uint64_t tmp = 0ull;
+		if (cxa_match_type(cp->pointee, tp->pointee, obj, &tmp, depth + 1)) { *out_adj = tmp; return 1; }
+		return 0;
+	}
+	if (tvt == &_ZTVN10__cxxabiv120__si_class_type_infoE[2]) {
+		const struct rtti_si *si = (const struct rtti_si *)thrown_ti;
+		return cxa_match_type(catch_ti, si->base, obj, out_adj, depth + 1);
+	}
+	if (tvt == &_ZTVN10__cxxabiv121__vmi_class_type_infoE[2]) {
+		const struct rtti_vmi *vmi = (const struct rtti_vmi *)thrown_ti;
+		for (uint32_t i = 0u; i < vmi->nbase && i < 16u; i++) {
+			const struct rtti_base *bi = &vmi->bases[i];
+			if ((bi->off_flags & 2l) == 0l) continue; /* non-public base */
+			long off = bi->off_flags >> 8;
+			uint64_t sub = obj;
+			if (bi->off_flags & 1l) { /* virtual base */
+				const uint8_t *vtbl = *(const uint8_t *const *)(size_t)obj;
+				long vboff = *(const long *)(vtbl + off);
+				sub = (uint64_t)((long)obj + vboff);
+			} else {
+				sub = (uint64_t)((long)obj + off);
+			}
+			if (cxa_match_type(catch_ti, bi->base, sub, out_adj, depth + 1)) return 1;
+		}
+	}
+	return 0;
+}
+void *__dynamic_cast(const void *src, const void *src_ti, const void *dst_ti, long hint) {
+	(void)src_ti; (void)hint;
+	if (!src || !dst_ti) return (void *)0;
+	const uint8_t *vtbl = *(const uint8_t *const *)src;
+	if (!vtbl) return (void *)0;
+	long off_to_top = *(const long *)(vtbl - 16);
+	const void *complete_ti = *(const void *const *)(vtbl - 8);
+	uint64_t complete_obj = (uint64_t)((long)(size_t)src + off_to_top);
+	uint64_t adj = 0ull;
+	return cxa_match_type(dst_ti, complete_ti, complete_obj, &adj, 0) ? (void *)(size_t)adj : (void *)0;
+}
+
+/* Mach-O __unwind_info + __gcc_except_tab parser */
+struct a64_mh64 { uint32_t magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, reserved; };
+struct a64_lc_h { uint32_t cmd, cmdsize; };
+struct a64_sg64 { uint32_t cmd, cmdsize; char segname[16]; uint64_t vmaddr, vmsize, fileoff, filesize; uint32_t maxprot, initprot, nsects, flags; };
+struct a64_sc64 { char sectname[16], segname[16]; uint64_t addr, size; uint32_t offset, align, reloff, nreloc, flags, r1, r2, r3; };
+
+static uint64_t a64_eh_uleb(const uint8_t **pp) {
+	uint64_t v = 0ull; uint32_t sh = 0u;
+	for (;;) { uint8_t b = *(*pp)++; v |= (uint64_t)(b & 0x7fu) << sh; if (!(b & 0x80u)) break; sh += 7u; }
+	return v;
+}
+static long a64_eh_sleb(const uint8_t **pp) {
+	uint64_t v = 0ull; uint32_t sh = 0u; uint8_t b;
+	do { b = *(*pp)++; v |= (uint64_t)(b & 0x7fu) << sh; sh += 7u; } while (b & 0x80u);
+	if (sh < 64u && (b & 0x40u)) v |= ~((1ull << sh) - 1ull);
+	return (long)v;
+}
+static uint64_t a64_eh_read_enc(const uint8_t **pp, uint8_t enc, uint64_t base_pc) {
+	if (enc == 0xffu) return 0ull;
+	const uint8_t *orig = *pp; uint64_t val = 0ull;
+	switch (enc & 0x0fu) {
+	case 0x00u: val = *(const uint64_t *)orig; *pp += 8; break;
+	case 0x01u: val = a64_eh_uleb(pp); break;
+	case 0x02u: val = (uint64_t)*(const uint16_t *)orig; *pp += 2; break;
+	case 0x03u: val = (uint64_t)*(const uint32_t *)orig; *pp += 4; break;
+	case 0x04u: val = *(const uint64_t *)orig; *pp += 8; break;
+	case 0x09u: val = (uint64_t)a64_eh_sleb(pp); break;
+	case 0x0au: val = (uint64_t)(long)*(const int16_t *)orig; *pp += 2; break;
+	case 0x0bu: val = (uint64_t)(long)*(const int32_t *)orig; *pp += 4; break;
+	case 0x0cu: val = *(const uint64_t *)orig; *pp += 8; break;
+	default: return 0ull;
+	}
+	if (val == 0ull) return 0ull;
+	uint8_t rel = enc & 0x70u;
+	if (rel == 0x10u) val += (uint64_t)(size_t)orig;
+	else if (rel == 0x30u) val += base_pc;
+	if (enc & 0x80u) val = *(const uint64_t *)(size_t)val;
+	return val;
+}
+static int a64_eh_find_unwind(uint64_t ret_pc, uint64_t *out_fstart, uint32_t *out_enc, const uint8_t **out_lsda) {
+	*out_fstart = 0ull; *out_enc = 0u; *out_lsda = (const uint8_t *)0;
+	uint32_t nimg = ios18_dyld_image_count();
+	const struct a64_mh64 *hit_mh = (const struct a64_mh64 *)0;
+	const uint8_t *ui = (const uint8_t *)0; uint32_t ui_sz = 0u;
+	for (uint32_t i = 0u; i < nimg; i++) {
+		const struct a64_mh64 *mh = (const struct a64_mh64 *)ios18_dyld_get_image_header(i);
+		if (!mh || mh->magic != 0xfeedfacfu) continue;
+		uint64_t slide = 0ull; int in_img = 0;
+		const uint8_t *cand_ui = (const uint8_t *)0; uint32_t cand_sz = 0u;
+		const uint8_t *p = (const uint8_t *)(mh + 1);
+		for (uint32_t c = 0u; c < mh->ncmds; c++) {
+			const struct a64_lc_h *lc = (const struct a64_lc_h *)p; if (lc->cmdsize < 8u) break;
+			if (lc->cmd == 0x19u && lc->cmdsize >= sizeof(struct a64_sg64)) {
+				const struct a64_sg64 *sg = (const struct a64_sg64 *)p;
+				if (sg->fileoff == 0ull && sg->filesize > 0ull) { slide = (uint64_t)(size_t)mh - sg->vmaddr; break; }
+			}
+			p += lc->cmdsize;
+		}
+		p = (const uint8_t *)(mh + 1);
+		for (uint32_t c = 0u; c < mh->ncmds; c++) {
+			const struct a64_lc_h *lc = (const struct a64_lc_h *)p; if (lc->cmdsize < 8u) break;
+			if (lc->cmd == 0x19u && lc->cmdsize >= sizeof(struct a64_sg64)) {
+				const struct a64_sg64 *sg = (const struct a64_sg64 *)p;
+				uint64_t s0 = sg->vmaddr + slide;
+				if ((sg->initprot & 4u) && ret_pc >= s0 && ret_pc < s0 + sg->vmsize) in_img = 1;
+				const struct a64_sc64 *sc = (const struct a64_sc64 *)(sg + 1);
+				for (uint32_t s = 0u; s < sg->nsects; s++) {
+					if (ios18_strncmp(sc[s].segname, "__TEXT", 6) == 0 &&
+					    ios18_strncmp(sc[s].sectname, "__unwind_info", 13) == 0) {
+						cand_ui = (const uint8_t *)(size_t)(sc[s].addr + slide);
+						cand_sz = (uint32_t)sc[s].size;
+					}
+				}
+			}
+			p += lc->cmdsize;
+		}
+		if (in_img) { hit_mh = mh; ui = cand_ui; ui_sz = cand_sz; break; }
+	}
+	if (!hit_mh || !ui || ui_sz < 28u || *(const uint32_t *)ui != 1u) return -1;
+	uint32_t common_off = *(const uint32_t *)(ui + 4), common_cnt = *(const uint32_t *)(ui + 8);
+	uint32_t idx_off = *(const uint32_t *)(ui + 20), idx_cnt = *(const uint32_t *)(ui + 24);
+	if (idx_cnt < 2u || idx_off + idx_cnt * 12u > ui_sz) return -1;
+	uint32_t target = (uint32_t)(ret_pc - (uint64_t)(size_t)hit_mh);
+	int chosen = -1;
+	for (uint32_t i = 0u; i + 1u < idx_cnt; i++) {
+		uint32_t f0 = *(const uint32_t *)(ui + idx_off + i * 12u);
+		uint32_t f1 = *(const uint32_t *)(ui + idx_off + (i + 1u) * 12u);
+		if (target >= f0 && target < f1) { chosen = (int)i; break; }
+	}
+	if (chosen < 0) return -1;
+	uint32_t page_base = *(const uint32_t *)(ui + idx_off + (uint32_t)chosen * 12u);
+	uint32_t sl_off = *(const uint32_t *)(ui + idx_off + (uint32_t)chosen * 12u + 4u);
+	uint32_t lsda_begin = *(const uint32_t *)(ui + idx_off + (uint32_t)chosen * 12u + 8u);
+	uint32_t lsda_end = *(const uint32_t *)(ui + idx_off + ((uint32_t)chosen + 1u) * 12u + 8u);
+	if (!sl_off || sl_off + 8u > ui_sz) return -1;
+	const uint8_t *sl = ui + sl_off;
+	uint32_t kind = *(const uint32_t *)sl, ent_foff = 0u, enc = 0u; int found = 0;
+	if (kind == 2u) {
+		uint16_t eoff = *(const uint16_t *)(sl + 4), ecnt = *(const uint16_t *)(sl + 6);
+		for (uint32_t i = 0u; i < ecnt; i++) {
+			uint32_t fo = *(const uint32_t *)(sl + eoff + i * 8u);
+			uint32_t en = *(const uint32_t *)(sl + eoff + i * 8u + 4u);
+			if (fo <= target) { ent_foff = fo; enc = en; found = 1; } else break;
+		}
+	} else if (kind == 3u) {
+		uint16_t eoff = *(const uint16_t *)(sl + 4), ecnt = *(const uint16_t *)(sl + 6), encoff = *(const uint16_t *)(sl + 8);
+		for (uint32_t i = 0u; i < ecnt; i++) {
+			uint32_t w = *(const uint32_t *)(sl + eoff + i * 4u);
+			uint32_t fo = page_base + (w & 0x00ffffffu), ei = w >> 24;
+			if (fo <= target) {
+				ent_foff = fo;
+				enc = (ei < common_cnt) ? *(const uint32_t *)(ui + common_off + ei * 4u)
+				                        : *(const uint32_t *)(sl + encoff + (ei - common_cnt) * 4u);
+				found = 1;
+			} else break;
+		}
+	}
+	if (!found) return -1;
+	*out_fstart = (uint64_t)(size_t)hit_mh + ent_foff;
+	*out_enc = enc;
+	if ((enc & 0x40000000u) && lsda_end > lsda_begin && lsda_end <= ui_sz) {
+		for (uint32_t lo = lsda_begin; lo + 8u <= lsda_end; lo += 8u) {
+			if (*(const uint32_t *)(ui + lo) == ent_foff && *(const uint32_t *)(ui + lo + 4u) != 0u) {
+				*out_lsda = (const uint8_t *)hit_mh + *(const uint32_t *)(ui + lo + 4u);
+				break;
+			}
+		}
+	}
+	return 0;
+}
+static int a64_eh_match_lsda(const uint8_t *lsda, uint64_t fstart, uint64_t ret_pc, void *exc, uint64_t *out_lp, uint64_t *out_sel) {
+	if (!lsda) return 0;
+	struct cxa_exc_hdr *ch = cxa_hdr_of(exc);
+	const uint8_t *p = lsda;
+	uint8_t lp_enc = *p++;
+	uint64_t lp_start = (lp_enc == 0xffu) ? fstart : a64_eh_read_enc(&p, lp_enc, fstart);
+	uint8_t tt_enc = *p++;
+	const uint8_t *tt_end = (const uint8_t *)0;
+	if (tt_enc != 0xffu) { uint64_t tt_off = a64_eh_uleb(&p); tt_end = p + tt_off; }
+	uint8_t cs_enc = *p++;
+	uint64_t cs_len = a64_eh_uleb(&p);
+	const uint8_t *cs_end = p + cs_len, *act_tab = cs_end;
+	uint64_t match_off = (ret_pc - 1ull) - fstart;
+	uint32_t esz = ((tt_enc & 0x0fu) == 0x03u || (tt_enc & 0x0fu) == 0x0bu) ? 4u
+	             : ((tt_enc & 0x0fu) == 0x02u || (tt_enc & 0x0fu) == 0x0au) ? 2u : 8u;
+	while (p < cs_end) {
+		uint64_t cs_start = a64_eh_read_enc(&p, cs_enc, 0ull);
+		uint64_t cs_size  = a64_eh_read_enc(&p, cs_enc, 0ull);
+		uint64_t cs_lp    = a64_eh_read_enc(&p, cs_enc, 0ull);
+		uint64_t action   = a64_eh_uleb(&p);
+		if (match_off >= cs_start && match_off < cs_start + cs_size) {
+			if (cs_lp == 0ull) return 0;
+			uint64_t lp = lp_start + cs_lp;
+			if (action == 0ull) { *out_lp = lp; *out_sel = 0ull; return 1; }
+			const uint8_t *a = act_tab + (action - 1ull);
+			int has_cleanup = 0;
+			for (uint32_t guard = 0u; guard < 32u; guard++) {
+				long tidx = a64_eh_sleb(&a);
+				const uint8_t *next_pos = a;
+				long next_off = a64_eh_sleb(&a);
+				if (tidx == 0) { has_cleanup = 1; }
+				else if (tidx > 0 && tt_end) {
+					const uint8_t *tp = tt_end - (size_t)tidx * esz;
+					uint64_t ptr = a64_eh_read_enc(&tp, tt_enc, 0ull);
+					if (ptr == 0ull) { *out_lp = lp; *out_sel = (uint64_t)tidx; return 1; } /* catch(...) / @catch(...) */
+					if (ch) {
+						uint64_t adj = 0ull;
+						if (cxa_match_type((const void *)(size_t)ptr, ch->tinfo, ch->thrown_ptr, &adj, 0)) {
+							ch->adjusted_ptr = adj;
+							*out_lp = lp; *out_sel = (uint64_t)tidx; return 1;
+						}
+					} else if (g_eh_objc_match && g_eh_objc_match(exc, (const void *)(size_t)ptr)) {
+						*out_lp = lp; *out_sel = (uint64_t)tidx; return 1;
+					}
+				}
+				if (next_off == 0) break;
+				a = next_pos + next_off;
+			}
+			if (has_cleanup) { *out_lp = lp; *out_sel = 0ull; return 1; }
+			return 0;
+		}
+	}
+	return 0;
+}
+static void a64_eh_restore_regs(struct a64_eh_ctx *ctx, uint64_t fp, uint32_t enc) {
+	uint32_t mask = enc & 0x00000fffu; uint64_t p = fp;
+	if (mask & 0x001u) { p -= 16ull; ctx->x[1] = *(uint64_t *)(size_t)p; ctx->x[0] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x002u) { p -= 16ull; ctx->x[3] = *(uint64_t *)(size_t)p; ctx->x[2] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x004u) { p -= 16ull; ctx->x[5] = *(uint64_t *)(size_t)p; ctx->x[4] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x008u) { p -= 16ull; ctx->x[7] = *(uint64_t *)(size_t)p; ctx->x[6] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x010u) { p -= 16ull; ctx->x[9] = *(uint64_t *)(size_t)p; ctx->x[8] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x100u) { p -= 16ull; ctx->d[1] = *(uint64_t *)(size_t)p; ctx->d[0] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x200u) { p -= 16ull; ctx->d[3] = *(uint64_t *)(size_t)p; ctx->d[2] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x400u) { p -= 16ull; ctx->d[5] = *(uint64_t *)(size_t)p; ctx->d[4] = *(uint64_t *)(size_t)(p + 8ull); }
+	if (mask & 0x800u) { p -= 16ull; ctx->d[7] = *(uint64_t *)(size_t)p; ctx->d[6] = *(uint64_t *)(size_t)(p + 8ull); }
+}
+int a64_eh_unwind_do(void *exc, struct a64_eh_ctx *ctx, int skip_first) {
+	uint64_t cur_fp = ctx->fp, cur_lr = ctx->lr, cur_sp = ctx->sp;
+	for (uint32_t depth = 0u; depth < 64u; depth++) {
+		if (cur_lr == 0ull) break;
+		uint64_t fstart = 0ull, lp = 0ull, sel = 0ull; uint32_t enc = 0u; const uint8_t *lsda = (const uint8_t *)0;
+		if (a64_eh_find_unwind(cur_lr - 1ull, &fstart, &enc, &lsda) != 0) break;
+		uint32_t mode = (enc >> 24) & 0x0fu;
+		if (!(skip_first && depth == 0u) && lsda) {
+			if (a64_eh_match_lsda(lsda, fstart, cur_lr, exc, &lp, &sel)) {
+				ctx->fp = cur_fp; ctx->sp = cur_sp; ctx->pc = lp;
+				ctx->exc = (uint64_t)(size_t)exc; ctx->sel = sel;
+				return 1;
+			}
+		}
+		if (mode == 0x04u) {
+			if (cur_fp == 0ull || (cur_fp & 7ull) != 0ull) break;
+			a64_eh_restore_regs(ctx, cur_fp, enc);
+			uint64_t next_fp = *(const uint64_t *)(size_t)cur_fp;
+			uint64_t next_lr = *(const uint64_t *)(size_t)(cur_fp + 8ull);
+			cur_sp = cur_fp + 16ull; cur_fp = next_fp; cur_lr = next_lr;
+		} else if (mode == 0x02u && depth == 0u) {
+			cur_sp += ((enc >> 12) & 0xfffu) * 16u; break;
+		} else break;
+	}
+	if (!cxa_hdr_of(exc) && g_eh_objc_uncaught) g_eh_objc_uncaught(exc);
+	sys_exit(0xef);
+	return 0;
+}
+void _ZSt9terminatev(void) {
+	if (g_std_terminate) g_std_terminate();
+	sys_exit(0xed);
+}
+void _ZSt10unexpectedv(void) { _ZSt9terminatev(); }
+void *__cxa_allocate_exception(size_t thrown_size) {
+	size_t total = sizeof(struct cxa_exc_hdr) + ((thrown_size + 15ul) & ~15ul);
+	struct cxa_exc_hdr *h = (struct cxa_exc_hdr *)ios18_calloc(1, total);
+	if (!h) _ZSt9terminatev();
+	h->magic = A64_CXA_EXC_MAGIC;
+	return (void *)(h + 1);
+}
+void __cxa_free_exception(void *thrown) {
+	struct cxa_exc_hdr *h = cxa_hdr_of(thrown);
+	if (h) ios18_free(h);
+}
+void cxa_prep_throw(void *thrown, const void *tinfo, void (*dtor)(void *)) {
+	struct cxa_exc_hdr *h = cxa_hdr_of(thrown);
+	if (h) {
+		h->tinfo = tinfo; h->dtor = dtor; h->refcount = 0; h->rethrown = 0u;
+		h->thrown_ptr = (uint64_t)(size_t)thrown; h->adjusted_ptr = h->thrown_ptr;
+	}
+}
+void *cxa_pop_for_rethrow(void) {
+	struct a64_cxa_stack *st = cur_cxa();
+	if (st->depth > 0u) {
+		struct cxa_exc_hdr *h = st->hdrs[st->depth - 1u];
+		h->rethrown = 1u;
+		return (void *)(size_t)h->thrown_ptr;
+	}
+	_ZSt9terminatev();
+	return (void *)0;
+}
+void *__cxa_begin_catch(void *exc) {
+	struct cxa_exc_hdr *h = cxa_hdr_of(exc);
+	if (!h) return exc;
+	ensure_cxa_key();
+	struct a64_cxa_stack *st = cur_cxa();
+	h->refcount++; h->rethrown = 0u;
+	if (st->depth < 16u) st->hdrs[st->depth++] = h;
+	return (void *)(size_t)h->adjusted_ptr;
+}
+void __cxa_end_catch(void) {
+	struct a64_cxa_stack *st = cur_cxa();
+	if (st->depth == 0u) return;
+	struct cxa_exc_hdr *h = st->hdrs[--st->depth];
+	st->hdrs[st->depth] = (struct cxa_exc_hdr *)0;
+	if (h && --h->refcount <= 0 && !h->rethrown) {
+		void (*dtor)(void *) = h->dtor;
+		void *tp = (void *)(size_t)h->thrown_ptr;
+		if (dtor) dtor(tp);
+		h->magic = 0ull;
+		ios18_free(h);
+	}
+}
+void *__cxa_get_exception_ptr(void *exc) {
+	struct cxa_exc_hdr *h = cxa_hdr_of(exc);
+	return h ? (void *)(size_t)h->adjusted_ptr : exc;
+}
+const void *__cxa_current_exception_type(void) {
+	struct a64_cxa_stack *st = cur_cxa();
+	return (st->depth > 0u && st->hdrs[st->depth - 1u]) ? st->hdrs[st->depth - 1u]->tinfo : (const void *)0;
+}
+int __gxx_personality_v0(void) { return 0; }
+void _Unwind_DeleteException(void *exc) { (void)exc; }
+
+__asm__(
+	".text\n"
+	".align 4\n"
+	".globl _a64_eh_launch\n"
+	"_a64_eh_launch:\n"
+	"    mov x3, sp\n"
+	"    sub sp, sp, #192\n"
+	"    stp x19, x20, [sp, #0]\n"
+	"    stp x21, x22, [sp, #16]\n"
+	"    stp x23, x24, [sp, #32]\n"
+	"    stp x25, x26, [sp, #48]\n"
+	"    stp x27, x28, [sp, #64]\n"
+	"    stp d8,  d9,  [sp, #80]\n"
+	"    stp d10, d11, [sp, #96]\n"
+	"    stp d12, d13, [sp, #112]\n"
+	"    stp d14, d15, [sp, #128]\n"
+	"    stp x29, x30, [sp, #144]\n"
+	"    str x3, [sp, #160]\n"
+	"    mov x1, sp\n"
+	"    bl _a64_eh_unwind_do\n"
+	"    cbz w0, L_a64_eh_fail\n"
+	"    ldp x19, x20, [sp, #0]\n"
+	"    ldp x21, x22, [sp, #16]\n"
+	"    ldp x23, x24, [sp, #32]\n"
+	"    ldp x25, x26, [sp, #48]\n"
+	"    ldp x27, x28, [sp, #64]\n"
+	"    ldp d8,  d9,  [sp, #80]\n"
+	"    ldp d10, d11, [sp, #96]\n"
+	"    ldp d12, d13, [sp, #112]\n"
+	"    ldp d14, d15, [sp, #128]\n"
+	"    ldr x29, [sp, #144]\n"
+	"    ldr x16, [sp, #168]\n"
+	"    ldr x0,  [sp, #176]\n"
+	"    ldr x1,  [sp, #184]\n"
+	"    ldr x17, [sp, #160]\n"
+	"    mov sp, x17\n"
+	"    br x16\n"
+	"L_a64_eh_fail:\n"
+	"    bl __ZSt9terminatev\n"
+	"\n"
+	".align 4\n"
+	".globl __Unwind_Resume\n"
+	"__Unwind_Resume:\n"
+	"    mov x2, #1\n"
+	"    b _a64_eh_launch\n"
+	"\n"
+	".align 4\n"
+	".globl ___cxa_throw\n"
+	"___cxa_throw:\n"
+	"    stp x29, x30, [sp, #-32]!\n"
+	"    str x0, [sp, #16]\n"
+	"    bl _cxa_prep_throw\n"
+	"    ldr x0, [sp, #16]\n"
+	"    ldp x29, x30, [sp], #32\n"
+	"    mov x2, #0\n"
+	"    b _a64_eh_launch\n"
+	"\n"
+	".align 4\n"
+	".globl ___cxa_rethrow\n"
+	"___cxa_rethrow:\n"
+	"    stp x29, x30, [sp, #-16]!\n"
+	"    bl _cxa_pop_for_rethrow\n"
+	"    ldp x29, x30, [sp], #16\n"
+	"    mov x2, #0\n"
+	"    b _a64_eh_launch\n"
+);
+
+/* Network address / byte-order / DNS / poll / shutdown / sockname helpers (#534) */
+uint16_t htons(uint16_t v) { return (uint16_t)((v >> 8) | (v << 8)); }
+uint16_t ntohs(uint16_t v) { return htons(v); }
+uint32_t htonl(uint32_t v) { return ((v & 0xffu) << 24) | ((v & 0xff00u) << 8) | ((v >> 8) & 0xff00u) | (v >> 24); }
+uint32_t ntohl(uint32_t v) { return htonl(v); }
+
+int poll(void *fds, uint32_t nfds, int timeout) { return sys_poll(fds, nfds, timeout); }
+int shutdown(int s, int how) { int e = 0; return (int)sc6(134, s, how, 0, 0, 0, 0, &e); }
+int getsockname(int s, void *addr, uint32_t *len) { int e = 0; return (int)sc6(32, s, (long)addr, (long)len, 0, 0, 0, &e); }
+int getpeername(int s, void *addr, uint32_t *len) { int e = 0; return (int)sc6(31, s, (long)addr, (long)len, 0, 0, 0, &e); }
+int getsockopt(int s, int lv, int nm, void *v, uint32_t *vl) { int e = 0; return (int)sc6(118, s, lv, nm, (long)v, (long)vl, 0, &e); }
+int select(int nfds, void *rfds, void *wfds, void *efds, void *tv) { int e = 0; return (int)sc6(93, nfds, (long)rfds, (long)wfds, (long)efds, (long)tv, 0, &e); }
+
+static int hex_nibble(char c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+int inet_pton(int af, const char *src, void *dst) {
+	if (!src || !dst) return 0;
+	if (af == 2 /* AF_INET */) {
+		uint8_t out[4]; const char *p = src;
+		for (int i = 0; i < 4; i++) {
+			if (!(*p >= '0' && *p <= '9')) return 0;
+			int v = 0; while (*p >= '0' && *p <= '9') { v = v * 10 + (*p++ - '0'); if (v > 255) return 0; }
+			out[i] = (uint8_t)v;
+			if (i < 3) { if (*p++ != '.') return 0; }
+		}
+		if (*p != '\0') return 0;
+		ios18_memcpy(dst, out, 4); return 1;
+	}
+	if (af == 30 /* AF_INET6 */) {
+		uint16_t head[8] = {0}, tail[8] = {0}; int nh = 0, nt = 0, seen_dc = 0;
+		const char *p = src;
+		if (p[0] == ':' && p[1] == ':') { seen_dc = 1; p += 2; }
+		while (*p) {
+			if (!seen_dc && *p == ':') { if (p[1] == ':') { seen_dc = 1; p += 2; continue; } p++; }
+			uint32_t v = 0u; int digs = 0;
+			while (hex_nibble(*p) >= 0) { v = (v << 4) | (uint32_t)hex_nibble(*p++); digs++; if (digs > 4) return 0; }
+			if (digs == 0) return 0;
+			if (seen_dc) { if (nt >= 8) return 0; tail[nt++] = (uint16_t)v; }
+			else { if (nh >= 8) return 0; head[nh++] = (uint16_t)v; }
+			if (*p == ':') {
+				if (p[1] == ':') { if (seen_dc) return 0; seen_dc = 1; p += 2; }
+				else p++;
+			} else if (*p != '\0') return 0;
+		}
+		if (!seen_dc && nh != 8) return 0;
+		if (seen_dc && nh + nt > 7) return 0;
+		uint8_t out[16]; ios18_memset(out, 0, 16);
+		for (int i = 0; i < nh; i++) { out[i * 2] = (uint8_t)(head[i] >> 8); out[i * 2 + 1] = (uint8_t)head[i]; }
+		for (int i = 0; i < nt; i++) { int k = 8 - nt + i; out[k * 2] = (uint8_t)(tail[i] >> 8); out[k * 2 + 1] = (uint8_t)tail[i]; }
+		ios18_memcpy(dst, out, 16); return 1;
+	}
+	return -1;
+}
+const char *inet_ntop(int af, const void *src, char *dst, uint32_t size) {
+	if (!src || !dst) return (const char *)0;
+	const uint8_t *b = (const uint8_t *)src;
+	if (af == 2) {
+		int n = ios18_snprintf(dst, (size_t)size, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+		return (n >= 0 && (uint32_t)n < size) ? dst : (const char *)0;
+	}
+	if (af == 30) {
+		uint16_t w[8]; int all_z = 1;
+		for (int i = 0; i < 8; i++) { w[i] = (uint16_t)((b[i * 2] << 8) | b[i * 2 + 1]); if (w[i]) all_z = 0; }
+		if (all_z) return (size >= 3u) ? (ios18_memcpy(dst, "::", 3), dst) : (const char *)0;
+		if (!w[0]&&!w[1]&&!w[2]&&!w[3]&&!w[4]&&!w[5]&&!w[6]&&w[7]==1u)
+			return (size >= 4u) ? (ios18_memcpy(dst, "::1", 4), dst) : (const char *)0;
+		int n = ios18_snprintf(dst, (size_t)size, "%x:%x:%x:%x:%x:%x:%x:%x", w[0],w[1],w[2],w[3],w[4],w[5],w[6],w[7]);
+		return (n >= 0 && (uint32_t)n < size) ? dst : (const char *)0;
+	}
+	return (const char *)0;
+}
+uint32_t inet_addr(const char *cp) { uint32_t a = 0u; return (inet_pton(2, cp, &a) == 1) ? a : 0xffffffffu; }
+int inet_aton(const char *cp, uint32_t *out) { return out ? (inet_pton(2, cp, out) == 1) : 0; }
+
+struct ios18_addrinfo {
+	int ai_flags, ai_family, ai_socktype, ai_protocol;
+	uint32_t ai_addrlen; uint32_t _pad;
+	char *ai_canonname;
+	void *ai_addr;
+	struct ios18_addrinfo *ai_next;
+};
+const char *gai_strerror(int ecode) {
+	return (ecode == 0) ? "No error" : "Non-recoverable failure in name resolution";
+}
+int getaddrinfo(const char *node, const char *service, const struct ios18_addrinfo *hints, struct ios18_addrinfo **res) {
+	if (!res) return -1;
+	*res = (struct ios18_addrinfo *)0;
+	int fam = hints ? hints->ai_family : 0;
+	int stype = (hints && hints->ai_socktype) ? hints->ai_socktype : 1;
+	int proto = hints ? hints->ai_protocol : 0;
+	uint16_t port = 0u;
+	if (service && service[0] >= '0' && service[0] <= '9') {
+		int v = 0; const char *s = service; while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
+		port = htons((uint16_t)v);
+	}
+	const char *hn = node ? node : "127.0.0.1";
+	uint8_t addr4[4], addr6[16]; int is4 = 0, is6 = 0;
+	if (ios18_strcmp(hn, "localhost") == 0) {
+		if (fam == 0 || fam == 2) { addr4[0] = 127; addr4[1] = 0; addr4[2] = 0; addr4[3] = 1; is4 = 1; }
+		if (fam == 0 || fam == 30) { ios18_memset(addr6, 0, 16); addr6[15] = 1; is6 = 1; }
+	} else if ((fam == 0 || fam == 2) && inet_pton(2, hn, addr4) == 1) is4 = 1;
+	else if ((fam == 0 || fam == 30) && inet_pton(30, hn, addr6) == 1) is6 = 1;
+	if (!is4 && !is6) return 8; /* EAI_NONAME */
+	struct ios18_addrinfo *head = (struct ios18_addrinfo *)0, **tail = &head;
+	if (is4) {
+		struct ios18_addrinfo *ai = (struct ios18_addrinfo *)ios18_calloc(1, sizeof(*ai) + 16ul);
+		if (!ai) return -1;
+		uint8_t *sa = (uint8_t *)(ai + 1);
+		sa[0] = 16; sa[1] = 2; ios18_memcpy(sa + 2, &port, 2); ios18_memcpy(sa + 4, addr4, 4);
+		ai->ai_family = 2; ai->ai_socktype = stype; ai->ai_protocol = proto; ai->ai_addrlen = 16u; ai->ai_addr = sa;
+		*tail = ai; tail = &ai->ai_next;
+	}
+	if (is6) {
+		struct ios18_addrinfo *ai = (struct ios18_addrinfo *)ios18_calloc(1, sizeof(*ai) + 28ul);
+		if (!ai) { if (head) ios18_free(head); return -1; }
+		uint8_t *sa = (uint8_t *)(ai + 1);
+		sa[0] = 28; sa[1] = 30; ios18_memcpy(sa + 2, &port, 2); ios18_memcpy(sa + 8, addr6, 16);
+		ai->ai_family = 30; ai->ai_socktype = stype; ai->ai_protocol = proto; ai->ai_addrlen = 28u; ai->ai_addr = sa;
+		*tail = ai;
+	}
+	*res = head; return 0;
+}
+void freeaddrinfo(struct ios18_addrinfo *ai) {
+	while (ai) { struct ios18_addrinfo *nx = ai->ai_next; ios18_free(ai); ai = nx; }
+}
+
+/* CC_SHA224, CCRandomGenerateBytes, SecRandomCopyBytes, AES-CTR & dispatch_queue_attr_make_with_qos_class (#534) */
+int CC_SHA224_Init(CC_SHA256_CTX *c) {
+	if (!c) return 0;
+	c->count[0] = c->count[1] = 0u;
+	c->hash[0] = 0xc1059ed8u; c->hash[1] = 0x367cd507u; c->hash[2] = 0x3070dd17u; c->hash[3] = 0xf70e5939u;
+	c->hash[4] = 0xffc00b31u; c->hash[5] = 0x68581511u; c->hash[6] = 0x64f98fa7u; c->hash[7] = 0xbefa4fa4u;
+	return 1;
+}
+int CC_SHA224_Update(CC_SHA256_CTX *c, const void *data, uint32_t len) { return CC_SHA256_Update(c, data, len); }
+int CC_SHA224_Final(uint8_t md[28], CC_SHA256_CTX *c) {
+	uint8_t full[32]; int r = CC_SHA256_Final(full, c);
+	if (r && md) ios18_memcpy(md, full, 28);
+	return r;
+}
+uint8_t *CC_SHA224(const void *data, uint32_t len, uint8_t md[28]) {
+	CC_SHA256_CTX c; CC_SHA224_Init(&c); CC_SHA224_Update(&c, data, len); CC_SHA224_Final(md, &c); return md;
+}
+int CCRandomGenerateBytes(void *bytes, size_t count) {
+	if (!bytes && count > 0ul) return -4300;
+	int e = 0; return (sc6(500, (long)bytes, (long)count, 0, 0, 0, 0, &e) == 0 && e == 0) ? 0 : -4301;
+}
+int SecRandomCopyBytes(const void *rnd, size_t count, void *bytes) {
+	(void)rnd; return CCRandomGenerateBytes(bytes, count);
+}
+struct ios18_ctr_ctx { uint32_t is_ctr; uint32_t klen; uint8_t rk[240]; uint8_t ctr[16]; uint8_t ks[16]; size_t ks_pos; };
+int CCCryptorCreateWithMode(uint32_t op, uint32_t mode, uint32_t alg, uint32_t pad, const void *iv, const void *key, size_t keyLen, const void *tweak, size_t tweakLen, int numRounds, uint32_t options, void **outRef) {
+	(void)tweak; (void)tweakLen; (void)numRounds; (void)options;
+	if (!outRef || alg != 0u || (keyLen != 16ul && keyLen != 24ul && keyLen != 32ul)) return -4300;
+	if (mode == 1u /* ECB */) return CCCryptorCreate(op, alg, (pad ? 1u : 0u) | 2u, key, keyLen, iv, outRef);
+	if (mode == 2u /* CBC */) return CCCryptorCreate(op, alg, (pad ? 1u : 0u), key, keyLen, iv, outRef);
+	if (mode == 4u /* CTR */) {
+		struct ios18_ctr_ctx *c = (struct ios18_ctr_ctx *)ios18_calloc(1, sizeof(*c));
+		if (!c) return -4301;
+		c->is_ctr = 0x43545231u; c->klen = (uint32_t)keyLen;
+		aes_expand((const uint8_t *)key, (int)(keyLen / 4ul), c->rk);
+		if (iv) ios18_memcpy(c->ctr, iv, 16);
+		c->ks_pos = 16ul;
+		*outRef = c; return 0;
+	}
+	return -4305;
+}
+int CCCryptorCTRUpdate(void *ref, const void *in, size_t len, void *out, size_t *moved) {
+	struct ios18_ctr_ctx *c = (struct ios18_ctr_ctx *)ref;
+	if (!c || c->is_ctr != 0x43545231u || !moved) return -4300;
+	const uint8_t *pi = (const uint8_t *)in; uint8_t *po = (uint8_t *)out;
+	int nr = (c->klen == 16u) ? 10 : (c->klen == 24u) ? 12 : 14;
+	for (size_t i = 0ul; i < len; i++) {
+		if (c->ks_pos >= 16ul) {
+			aes_enc_blk(c->rk, nr, c->ctr, c->ks);
+			for (int k = 15; k >= 0; k--) if (++c->ctr[k] != 0u) break;
+			c->ks_pos = 0ul;
+		}
+		po[i] = (uint8_t)(pi[i] ^ c->ks[c->ks_pos++]);
+	}
+	*moved = len; return 0;
+}
+void *dispatch_queue_attr_make_with_qos_class(void *attr, uint32_t qos_class, int rel_pri) {
+	(void)qos_class; (void)rel_pri; return attr;
 }

@@ -58,6 +58,8 @@ extern void *opendir(const char *path);
 extern struct f64_dirent *readdir(void *d);
 extern int   closedir(void *d);
 extern const void *class_getInstanceVariable(Class cls, const char *name);
+extern const void *class_getInstanceMethod(Class cls, SEL sel);
+extern const char *method_getTypeEncoding(const void *m);
 extern long  ivar_getOffset(const void *iv);
 extern int   sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
 extern double strtod(const char *s, char **endp);
@@ -113,6 +115,7 @@ extern void   objc_exception_throw(id exc);
 extern void   objc_set_slow_fwd_tramp(void *tramp);
 extern void   objc_setUncaughtExceptionHandler(void (*fn)(id exc));
 extern void  *ios18_memmove(void *dst, const void *src, size_t n);
+extern int    inet_pton(int af, const char *src, void *dst);
 static void   cf_ensure_singletons(void);
 static void   ns_install_slow_fwd(void);
 typedef struct { NSUInteger location; NSUInteger length; } NSRange;
@@ -205,7 +208,32 @@ __attribute__((objc_root_class))
 	const char *k = (const char *)objc_msgSend(key, sel_registerName("UTF8String"));
 	if (!k || !k[0]) return (id)0;
 	SEL gs = sel_registerName(k);
-	if (class_respondsToSelector(object_getClass(self), gs)) return objc_msgSend(self, gs);
+	if (class_respondsToSelector(object_getClass(self), gs)) {
+		const void *mh = class_getInstanceMethod(object_getClass(self), gs);
+		const char *te = mh ? method_getTypeEncoding(mh) : "";
+		while (te && (*te == 'r' || *te == 'n' || *te == 'N' || *te == 'o' || *te == 'O' || *te == 'R' || *te == 'V')) te++;
+		char tc = (te && te[0]) ? te[0] : '@';
+		Class nsc = objc_getClass("NSNumber");
+		if (nsc) {
+			if (tc == 'i' || tc == 'I' || tc == 's' || tc == 'S' || tc == 'c' || tc == 'C' || tc == 'B') {
+				int v = ((int (*)(id, SEL))objc_msgSend)(self, gs);
+				return ((id (*)(id, SEL, int))objc_msgSend)((id)nsc, sel_registerName("numberWithInt:"), v);
+			}
+			if (tc == 'q' || tc == 'Q' || tc == 'l' || tc == 'L') {
+				long long v = ((long long (*)(id, SEL))objc_msgSend)(self, gs);
+				return ((id (*)(id, SEL, long long))objc_msgSend)((id)nsc, sel_registerName("numberWithLongLong:"), v);
+			}
+			if (tc == 'd') {
+				double v = ((double (*)(id, SEL))objc_msgSend)(self, gs);
+				return ((id (*)(id, SEL, double))objc_msgSend)((id)nsc, sel_registerName("numberWithDouble:"), v);
+			}
+			if (tc == 'f') {
+				float v = ((float (*)(id, SEL))objc_msgSend)(self, gs);
+				return ((id (*)(id, SEL, double))objc_msgSend)((id)nsc, sel_registerName("numberWithDouble:"), (double)v);
+			}
+		}
+		return objc_msgSend(self, gs);
+	}
 	char ub[96]; ub[0] = '_'; size_t kl = ios18_strlen(k); if (kl > 93ul) kl = 93ul;
 	ios18_memcpy(ub + 1, k, kl + 1ul);
 	const void *iv = class_getInstanceVariable(object_getClass(self), ub);
@@ -2160,9 +2188,23 @@ static NSBundle *g_bundle = (NSBundle *)0;
 		size_t hlen = (size_t)(hend - rest);
 		char hp[128]; if (hlen >= sizeof(hp)) hlen = sizeof(hp) - 1ul;
 		ios18_memcpy(hp, rest, hlen); hp[hlen] = '\0';
-		char *colon = strrchr(hp, ':');
-		if (colon) { *colon = '\0'; int pv = 0; for (const char *q = colon + 1; *q >= '0' && *q <= '9'; q++) pv = pv * 10 + (*q - '0'); u->_port = (NSNumber *)objc_retain([NSNumber numberWithInt:pv]); }
-		u->_host = (NSString *)objc_retain([NSString stringWithUTF8String:hp]);
+		if (hp[0] == '[') {
+			char *rb = ios18_strchr(hp, ']');
+			if (rb) {
+				*rb = '\0';
+				if (rb[1] == ':') {
+					int pv = 0; for (const char *q = rb + 2; *q >= '0' && *q <= '9'; q++) pv = pv * 10 + (*q - '0');
+					u->_port = (NSNumber *)objc_retain([NSNumber numberWithInt:pv]);
+				}
+				u->_host = (NSString *)objc_retain([NSString stringWithUTF8String:hp + 1]);
+			} else {
+				u->_host = (NSString *)objc_retain([NSString stringWithUTF8String:hp]);
+			}
+		} else {
+			char *colon = strrchr(hp, ':');
+			if (colon) { *colon = '\0'; int pv = 0; for (const char *q = colon + 1; *q >= '0' && *q <= '9'; q++) pv = pv * 10 + (*q - '0'); u->_port = (NSNumber *)objc_retain([NSNumber numberWithInt:pv]); }
+			u->_host = (NSString *)objc_retain([NSString stringWithUTF8String:hp]);
+		}
 		if (slash && (!qm || slash < qm)) {
 			const char *pend = qm ? qm : (slash + ios18_strlen(slash));
 			size_t pl = (size_t)(pend - slash); char pb[256]; if (pl >= sizeof(pb)) pl = sizeof(pb) - 1ul;
@@ -3548,25 +3590,40 @@ static int f64_is_chunked(const NSDictionary *hdrs) {
 		int errCode = 0;
 
 		for (int hop = 0; hop < 5; hop++) {
-			uint8_t ip[4];
-			if (!curURL || f64_parse_ipv4([[curURL host] UTF8String], ip) != 0) { errCode = -1003; break; }
+			const char *hstr = (curURL && [curURL host]) ? [[curURL host] UTF8String] : (const char *)0;
+			if (!curURL || !hstr) { errCode = -1003; break; }
+			uint8_t ip4[4], ip6[16]; int is6 = 0;
+			if (f64_parse_ipv4(hstr, ip4) != 0) {
+				if (inet_pton(30 /* AF_INET6 */, hstr, ip6) == 1) is6 = 1;
+				else { errCode = -1003; break; }
+			}
 			int port = [curURL port] ? [[curURL port] intValue] : 80;
-			int fd = sys_socket(2 /* AF_INET */, 1 /* SOCK_STREAM */, 0);
+			int fd = sys_socket(is6 ? 30 : 2, 1 /* SOCK_STREAM */, 0);
 			if (fd < 0) { errCode = -1004; break; }
-			uint8_t sa[16]; ios18_memset(sa, 0, sizeof(sa));
-			sa[0] = 16; sa[1] = 2;
-			sa[2] = (uint8_t)((port >> 8) & 0xff); sa[3] = (uint8_t)(port & 0xff);
-			sa[4] = ip[0]; sa[5] = ip[1]; sa[6] = ip[2]; sa[7] = ip[3];
-			if (sys_connect(fd, sa, 16u) != 0) { (void)sys_close(fd); errCode = -1004; break; }
+			if (is6) {
+				uint8_t sa6[28]; ios18_memset(sa6, 0, sizeof(sa6));
+				sa6[0] = 28; sa6[1] = 30;
+				sa6[2] = (uint8_t)((port >> 8) & 0xff); sa6[3] = (uint8_t)(port & 0xff);
+				ios18_memcpy(sa6 + 8, ip6, 16);
+				if (sys_connect(fd, sa6, 28u) != 0) { (void)sys_close(fd); errCode = -1004; break; }
+			} else {
+				uint8_t sa[16]; ios18_memset(sa, 0, sizeof(sa));
+				sa[0] = 16; sa[1] = 2;
+				sa[2] = (uint8_t)((port >> 8) & 0xff); sa[3] = (uint8_t)(port & 0xff);
+				sa[4] = ip4[0]; sa[5] = ip4[1]; sa[6] = ip4[2]; sa[7] = ip4[3];
+				if (sys_connect(fd, sa, 16u) != 0) { (void)sys_close(fd); errCode = -1004; break; }
+			}
 
 			const char *path = ([curURL path] && [[curURL path] length] > 0ul) ? [[curURL path] UTF8String] : "/";
 			const char *query = ([curURL query] && [[curURL query] length] > 0ul) ? [[curURL query] UTF8String] : (const char *)0;
-			const char *host = ([curURL host] && [[curURL host] length] > 0ul) ? [[curURL host] UTF8String] : "127.0.0.1";
+			const char *host = (hstr && hstr[0]) ? hstr : "127.0.0.1";
 			NSMutableData *wire = [NSMutableData dataWithCapacity:256];
 			char hdr[512];
-			int hl = query
-			    ? ios18_snprintf(hdr, sizeof(hdr), "%s %s?%s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n", curMethod, path, query, host, port)
-			    : ios18_snprintf(hdr, sizeof(hdr), "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n", curMethod, path, host, port);
+			int hl = is6
+			    ? (query ? ios18_snprintf(hdr, sizeof(hdr), "%s %s?%s HTTP/1.1\r\nHost: [%s]:%d\r\nConnection: close\r\n", curMethod, path, query, host, port)
+			             : ios18_snprintf(hdr, sizeof(hdr), "%s %s HTTP/1.1\r\nHost: [%s]:%d\r\nConnection: close\r\n", curMethod, path, host, port))
+			    : (query ? ios18_snprintf(hdr, sizeof(hdr), "%s %s?%s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n", curMethod, path, query, host, port)
+			             : ios18_snprintf(hdr, sizeof(hdr), "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n", curMethod, path, host, port));
 			if (hl > 0) [wire appendBytes:hdr length:(NSUInteger)hl];
 			if (hdrs) {
 				NSArray *ks = [hdrs allKeys];
@@ -3667,7 +3724,7 @@ static int f64_is_chunked(const NSDictionary *hdrs) {
 				if (loc && [loc length] > 0ul) {
 					NSURL *nextURL = ios18_strstr([loc UTF8String], "://")
 					    ? [NSURL URLWithString:loc]
-					    : [NSURL URLWithString:[NSString stringWithFormat:@"%@://%@:%d%@", [curURL scheme], [curURL host], [curURL port] ? [[curURL port] intValue] : 80, loc]];
+					    : [NSURL URLWithString:[NSString stringWithFormat:(is6 ? @"%@://[%@]:%d%@" : @"%@://%@:%d%@"), [curURL scheme], [curURL host], [curURL port] ? [[curURL port] intValue] : 80, loc]];
 					objc_release(curURL);
 					curURL = (NSURL *)objc_retain(nextURL);
 					if (status == 303) { curMethod = "GET"; curBody = (NSData *)0; }
@@ -4553,3 +4610,260 @@ const void *CFSetCreate(const void *alloc, const void **vals, long n, const void
 }
 long CFSetGetCount(const void *set) { return set ? (long)[(NSSet *)set count] : 0l; }
 unsigned char CFSetContainsValue(const void *set, const void *val) { return (set && val && [(NSSet *)set containsObject:(id)val]) ? 1u : 0u; }
+
+/* ==== #534: KVO, NSString/NSArray/NSDictionary Extensions, NSCountedSet, NSHashTable, NSMapTable ==== */
+struct f64_kvo_ent {
+	id target;
+	id observer;
+	char keyPath[64];
+	void *ctx;
+	NSUInteger opts;
+	int used;
+};
+typedef struct { uint32_t _os_unfair_lock_opaque; } os_unfair_lock;
+extern void os_unfair_lock_lock(os_unfair_lock *lk);
+extern void os_unfair_lock_unlock(os_unfair_lock *lk);
+static os_unfair_lock g_kvo_lk = { 0u };
+static struct f64_kvo_ent g_kvo[64];
+
+@interface NSObject (KVO534)
+- (void)addObserver:(id)observer forKeyPath:(NSString *)keyPath options:(NSUInteger)options context:(void *)context;
+- (void)removeObserver:(id)observer forKeyPath:(NSString *)keyPath;
+- (void)willChangeValueForKey:(NSString *)key;
+- (void)didChangeValueForKey:(NSString *)key;
+@end
+@implementation NSObject (KVO534)
+- (void)addObserver:(id)observer forKeyPath:(NSString *)keyPath options:(NSUInteger)options context:(void *)context {
+	if (!observer || !keyPath) return;
+	const char *kp = [keyPath UTF8String]; if (!kp) return;
+	os_unfair_lock_lock(&g_kvo_lk);
+	for (int i = 0; i < 64; i++) {
+		if (!g_kvo[i].used) {
+			g_kvo[i].used = 1; g_kvo[i].target = self; g_kvo[i].observer = observer;
+			g_kvo[i].opts = options; g_kvo[i].ctx = context;
+			ios18_strlcpy(g_kvo[i].keyPath, kp, sizeof(g_kvo[i].keyPath));
+			break;
+		}
+	}
+	os_unfair_lock_unlock(&g_kvo_lk);
+}
+- (void)removeObserver:(id)observer forKeyPath:(NSString *)keyPath {
+	const char *kp = keyPath ? [keyPath UTF8String] : (const char *)0;
+	os_unfair_lock_lock(&g_kvo_lk);
+	for (int i = 0; i < 64; i++) {
+		if (g_kvo[i].used && g_kvo[i].target == self && g_kvo[i].observer == observer &&
+		    (!kp || ios18_strcmp(g_kvo[i].keyPath, kp) == 0)) g_kvo[i].used = 0;
+	}
+	os_unfair_lock_unlock(&g_kvo_lk);
+}
+- (void)willChangeValueForKey:(NSString *)key { (void)key; }
+- (void)didChangeValueForKey:(NSString *)key {
+	if (!key) return;
+	const char *kp = [key UTF8String]; if (!kp) return;
+	struct f64_kvo_ent hits[16]; int nh = 0;
+	os_unfair_lock_lock(&g_kvo_lk);
+	for (int i = 0; i < 64 && nh < 16; i++) {
+		if (g_kvo[i].used && g_kvo[i].target == self && ios18_strcmp(g_kvo[i].keyPath, kp) == 0) hits[nh++] = g_kvo[i];
+	}
+	os_unfair_lock_unlock(&g_kvo_lk);
+	if (nh == 0) return;
+	id val = [self valueForKey:key];
+	NSMutableDictionary *chg = [NSMutableDictionary dictionary];
+	[chg setObject:[NSNumber numberWithInt:1] forKey:@"kind"];
+	if (val) [chg setObject:val forKey:@"new"];
+	SEL sel = sel_registerName("observeValueForKeyPath:ofObject:change:context:");
+	for (int i = 0; i < nh; i++) {
+		if (hits[i].observer && class_respondsToSelector(object_getClass(hits[i].observer), sel)) {
+			((void (*)(id, SEL, id, id, id, void *))objc_msgSend)(hits[i].observer, sel, key, self, chg, hits[i].ctx);
+		}
+	}
+}
+@end
+
+@interface NSString (Ext534)
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)sub;
+- (NSRange)rangeOfString:(NSString *)sub options:(NSUInteger)mask;
+@end
+@implementation NSString (Ext534)
+- (BOOL)localizedCaseInsensitiveContainsString:(NSString *)sub {
+	if (!sub) return NO;
+	return ([[self lowercaseString] containsString:[sub lowercaseString]]) ? YES : NO;
+}
+- (NSRange)rangeOfString:(NSString *)sub options:(NSUInteger)mask {
+	if (!sub) return (NSRange){ (NSUInteger)(~0ul), 0ul };
+	if (mask & 1ul /* NSCaseInsensitiveSearch */) {
+		return [[self lowercaseString] rangeOfString:[sub lowercaseString]];
+	}
+	return [self rangeOfString:sub];
+}
+@end
+
+@interface NSArray (Ext534)
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))pred;
+- (NSArray *)sortedArrayUsingComparator:(NSInteger (^)(id a, id b))cmp;
+- (id)mutableCopy;
+@end
+@implementation NSArray (Ext534)
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))pred {
+	if (!pred) return (NSUInteger)(~0ul);
+	BOOL stop = NO;
+	for (NSUInteger i = 0ul; i < [self count]; i++) {
+		if (pred([self objectAtIndex:i], i, &stop)) return i;
+		if (stop) break;
+	}
+	return (NSUInteger)(~0ul);
+}
+- (NSArray *)sortedArrayUsingComparator:(NSInteger (^)(id a, id b))cmp {
+	NSMutableArray *m = (NSMutableArray *)[self mutableCopy];
+	if (m && cmp) [m sortUsingComparator:(id)cmp];
+	return m;
+}
+- (id)mutableCopy {
+	NSMutableArray *m = (NSMutableArray *)[NSMutableArray array];
+	for (NSUInteger i = 0ul; i < [self count]; i++) [m addObject:[self objectAtIndex:i]];
+	return m;
+}
+@end
+
+@interface NSDictionary (Ext534)
+- (id)mutableCopy;
+@end
+@implementation NSDictionary (Ext534)
+- (id)mutableCopy {
+	NSMutableDictionary *m = [NSMutableDictionary dictionary];
+	NSArray *ks = [self allKeys];
+	for (NSUInteger i = 0ul; i < [ks count]; i++) {
+		id k = [ks objectAtIndex:i];
+		id v = [self objectForKey:k];
+		if (k && v) [m setObject:v forKey:k];
+	}
+	return m;
+}
+@end
+
+@interface NSConstantArray (Ext534)
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))pred;
+- (NSArray *)sortedArrayUsingComparator:(NSInteger (^)(id a, id b))cmp;
+- (id)mutableCopy;
+@end
+@implementation NSConstantArray (Ext534)
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))pred {
+	if (!pred) return (NSUInteger)(~0ul);
+	BOOL stop = NO;
+	for (NSUInteger i = 0ul; i < [self count]; i++) {
+		if (pred([self objectAtIndex:i], i, &stop)) return i;
+		if (stop) break;
+	}
+	return (NSUInteger)(~0ul);
+}
+- (NSArray *)sortedArrayUsingComparator:(NSInteger (^)(id a, id b))cmp {
+	NSMutableArray *m = (NSMutableArray *)[self mutableCopy];
+	if (m && cmp) [m sortUsingComparator:(id)cmp];
+	return m;
+}
+- (id)mutableCopy {
+	NSMutableArray *m = (NSMutableArray *)[NSMutableArray array];
+	for (NSUInteger i = 0ul; i < [self count]; i++) [m addObject:[self objectAtIndex:i]];
+	return m;
+}
+@end
+
+@interface NSConstantDictionary (Ext534)
+- (id)mutableCopy;
+@end
+@implementation NSConstantDictionary (Ext534)
+- (id)mutableCopy {
+	NSMutableDictionary *m = [NSMutableDictionary dictionary];
+	NSArray *ks = [self allKeys];
+	for (NSUInteger i = 0ul; i < [ks count]; i++) {
+		id k = [ks objectAtIndex:i];
+		id v = [self objectForKey:k];
+		if (k && v) [m setObject:v forKey:k];
+	}
+	return m;
+}
+@end
+
+@interface NSCountedSet : NSMutableSet {
+	NSMutableDictionary *_counts;
+}
++ (NSCountedSet *)set;
+- (NSUInteger)countForObject:(id)obj;
+@end
+@implementation NSCountedSet
++ (NSCountedSet *)set { return [[self alloc] init]; }
+- (id)init { self = [super init]; if (self) _counts = (NSMutableDictionary *)objc_retain([NSMutableDictionary dictionary]); return self; }
+- (void)addObject:(id)obj {
+	if (!obj) return;
+	[super addObject:obj];
+	NSNumber *prev = (NSNumber *)[_counts objectForKey:obj];
+	[_counts setObject:[NSNumber numberWithInt:(prev ? [prev intValue] : 0) + 1] forKey:obj];
+}
+- (void)removeObject:(id)obj {
+	if (!obj) return;
+	NSNumber *prev = (NSNumber *)[_counts objectForKey:obj];
+	int n = prev ? [prev intValue] : 0;
+	if (n <= 1) { [_counts removeObjectForKey:obj]; [super removeObject:obj]; }
+	else [_counts setObject:[NSNumber numberWithInt:n - 1] forKey:obj];
+}
+- (NSUInteger)countForObject:(id)obj {
+	if (!obj) return 0ul;
+	NSNumber *prev = (NSNumber *)[_counts objectForKey:obj];
+	return prev ? (NSUInteger)[prev intValue] : 0ul;
+}
+- (void)dealloc { objc_release(_counts); [super dealloc]; }
+@end
+
+@interface NSHashTable : NSObject { NSMutableSet *_set; }
++ (NSHashTable *)weakObjectsHashTable;
++ (NSHashTable *)hashTableWithOptions:(NSUInteger)opts;
+- (void)addObject:(id)obj;
+- (void)removeObject:(id)obj;
+- (BOOL)containsObject:(id)obj;
+- (NSUInteger)count;
+- (NSArray *)allObjects;
+@end
+@implementation NSHashTable
++ (NSHashTable *)weakObjectsHashTable { return [[self alloc] init]; }
++ (NSHashTable *)hashTableWithOptions:(NSUInteger)opts { (void)opts; return [[self alloc] init]; }
+- (id)init { self = [super init]; if (self) _set = (NSMutableSet *)objc_retain([NSMutableSet set]); return self; }
+- (void)addObject:(id)obj { if (obj) [_set addObject:obj]; }
+- (void)removeObject:(id)obj { if (obj) [_set removeObject:obj]; }
+- (BOOL)containsObject:(id)obj { return obj ? [_set containsObject:obj] : NO; }
+- (NSUInteger)count { return [_set count]; }
+- (NSArray *)allObjects { return [_set allObjects]; }
+- (void)dealloc { objc_release(_set); [super dealloc]; }
+@end
+
+@interface NSMapTable : NSObject { NSMutableDictionary *_dict; }
++ (NSMapTable *)strongToStrongObjectsMapTable;
++ (NSMapTable *)weakToStrongObjectsMapTable;
+- (void)setObject:(id)val forKey:(id)key;
+- (id)objectForKey:(id)key;
+- (void)removeObjectForKey:(id)key;
+- (NSUInteger)count;
+@end
+@implementation NSMapTable
++ (NSMapTable *)strongToStrongObjectsMapTable { return [[self alloc] init]; }
++ (NSMapTable *)weakToStrongObjectsMapTable { return [[self alloc] init]; }
+- (id)init { self = [super init]; if (self) _dict = (NSMutableDictionary *)objc_retain([NSMutableDictionary dictionary]); return self; }
+- (void)setObject:(id)val forKey:(id)key { if (key && val) [_dict setObject:val forKey:key]; }
+- (id)objectForKey:(id)key { return key ? [_dict objectForKey:key] : (id)0; }
+- (void)removeObjectForKey:(id)key { if (key) [_dict removeObjectForKey:key]; }
+- (NSUInteger)count { return [_dict count]; }
+- (void)dealloc { objc_release(_dict); [super dealloc]; }
+@end
+
+@interface NSURLSessionDataTask (State534)
+- (NSInteger)state;
+- (NSUInteger)taskIdentifier;
+@end
+@implementation NSURLSessionDataTask (State534)
+- (NSInteger)state { return __atomic_load_n(&_cancelled, __ATOMIC_ACQUIRE) ? 2 : 0; }
+- (NSUInteger)taskIdentifier {
+	NSUInteger v = 0ul;
+	id s = self;
+	ios18_memcpy(&v, &s, sizeof(v));
+	return v & 0xfffful;
+}
+@end

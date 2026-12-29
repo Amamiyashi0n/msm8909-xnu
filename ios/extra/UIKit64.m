@@ -27,6 +27,8 @@ extern int sys_ioctl(int fd, unsigned long req, void *arg);
 extern int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen);
 extern void *_Block_copy(const void *b);
 extern void _Block_release(const void *b);
+extern id objc_retain(id obj);
+extern void objc_release(id obj);
 extern id objc_msgSend(id self, SEL sel);
 static inline void uik_msg1(id target, SEL sel, id arg) {
 	(void)((id (*)(id, SEL, id))objc_msgSend)(target, sel, arg);
@@ -146,7 +148,7 @@ CGRect CGRectApplyAffineTransform(CGRect r, CGAffineTransform t) {
 
 struct cg_color_space { uint32_t kind; };
 struct cg_image { size_t w, h; uint8_t *rgba; };
-struct cg_gstate { CGAffineTransform ctm; uint8_t fill[4], stroke[4]; double line_w; };
+struct cg_gstate { CGAffineTransform ctm; uint8_t fill[4], stroke[4]; double line_w; int has_clip, cx0, cy0, cx1, cy1; };
 struct cg_bctx {
 	uint8_t *data;
 	int owns_data;
@@ -163,6 +165,7 @@ void  CGColorSpaceRelease(void *cs) { (void)cs; }
 static uint8_t cg_clamp_u8(double v) { if (v <= 0.0) return 0u; if (v >= 1.0) return 255u; return (uint8_t)(v * 255.0 + 0.5); }
 static void cg_blend_px(struct cg_bctx *ctx, int x, int y, const uint8_t col[4]) {
 	if (x < 0 || y < 0 || (size_t)x >= ctx->w || (size_t)y >= ctx->h) return;
+	if (ctx->st.has_clip && (x < ctx->st.cx0 || y < ctx->st.cy0 || x >= ctx->st.cx1 || y >= ctx->st.cy1)) return;
 	uint8_t *p = ctx->data + (size_t)y * ctx->bpr + (size_t)x * 4ul;
 	uint32_t a = col[3];
 	if (a == 255u) { p[0] = col[0]; p[1] = col[1]; p[2] = col[2]; p[3] = 255u; }
@@ -447,9 +450,57 @@ void CGContextDrawLinearGradientH(void *c, CGRect r, const uint8_t c0[4], const 
 		for (int y = 0; y < dh; y++) cg_blend_px(ctx, (int)tr.origin.x + x, (int)tr.origin.y + y, col);
 	}
 }
+void CGContextClipToRect(void *c, CGRect r) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	CGPoint p0 = CGPointApplyAffineTransform(r.origin, ctx->st.ctm);
+	CGPoint p1 = CGPointApplyAffineTransform((CGPoint){ r.origin.x + r.size.width, r.origin.y + r.size.height }, ctx->st.ctm);
+	int x0 = (int)((p0.x < p1.x) ? p0.x : p1.x), x1 = (int)((p0.x < p1.x) ? p1.x : p0.x);
+	int y0 = (int)((p0.y < p1.y) ? p0.y : p1.y), y1 = (int)((p0.y < p1.y) ? p1.y : p0.y);
+	if (ctx->st.has_clip) {
+		if (x0 < ctx->st.cx0) x0 = ctx->st.cx0; if (y0 < ctx->st.cy0) y0 = ctx->st.cy0;
+		if (x1 > ctx->st.cx1) x1 = ctx->st.cx1; if (y1 > ctx->st.cy1) y1 = ctx->st.cy1;
+	}
+	ctx->st.has_clip = 1; ctx->st.cx0 = x0; ctx->st.cy0 = y0; ctx->st.cx1 = x1; ctx->st.cy1 = y1;
+}
+void CGPathAddCurveToPoint(void *p, const CGAffineTransform *m, double cp1x, double cp1y, double cp2x, double cp2y, double x, double y) {
+	struct cg_path *cp = (struct cg_path *)p; if (!cp || cp->n == 0u) return;
+	double x0 = cp->cmds[cp->n - 1u].x, y0 = cp->cmds[cp->n - 1u].y;
+	for (int i = 1; i <= 16; i++) {
+		double t = (double)i / 16.0, u = 1.0 - t;
+		double px = u*u*u*x0 + 3.0*u*u*t*cp1x + 3.0*u*t*t*cp2x + t*t*t*x;
+		double py = u*u*u*y0 + 3.0*u*u*t*cp1y + 3.0*u*t*t*cp2y + t*t*t*y;
+		CGPathAddLineToPoint(p, m, px, py);
+	}
+}
+void CGContextAddCurveToPoint(void *c, double cp1x, double cp1y, double cp2x, double cp2y, double x, double y) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx || ctx->npts == 0u) return;
+	double x0 = ctx->pts[ctx->npts - 1u].x, y0 = ctx->pts[ctx->npts - 1u].y;
+	for (int i = 1; i <= 16; i++) {
+		double t = (double)i / 16.0, u = 1.0 - t;
+		double px = u*u*u*x0 + 3.0*u*u*t*cp1x + 3.0*u*t*t*cp2x + t*t*t*x;
+		double py = u*u*u*y0 + 3.0*u*u*t*cp1y + 3.0*u*t*t*cp2y + t*t*t*y;
+		CGContextAddLineToPoint(c, px, py);
+	}
+}
+void CGContextDrawLinearGradient(void *c, CGRect r, CGPoint p0, CGPoint p1, const uint8_t c0[4], const uint8_t c1[4]) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	double vx = p1.x - p0.x, vy = p1.y - p0.y, len2 = vx * vx + vy * vy;
+	if (len2 <= 1e-6) { CGContextDrawLinearGradientH(c, r, c0, c1); return; }
+	int x0 = (int)r.origin.x, y0 = (int)r.origin.y, x1 = x0 + (int)r.size.width, y1 = y0 + (int)r.size.height;
+	for (int y = y0; y < y1; y++) {
+		for (int x = x0; x < x1; x++) {
+			double t = (((double)x - p0.x) * vx + ((double)y - p0.y) * vy) / len2;
+			if (t < 0.0) t = 0.0; else if (t > 1.0) t = 1.0;
+			uint8_t col[4];
+			for (int k = 0; k < 4; k++) col[k] = (uint8_t)((double)c0[k] * (1.0 - t) + (double)c1[k] * t + 0.5);
+			cg_blend_px(ctx, x, y, col);
+		}
+	}
+}
 
 @interface NSObject { void *_isa; }
 + (id)alloc;
++ (Class)class;
 - (id)init;
 - (void)dealloc;
 @end
@@ -462,6 +513,7 @@ void CGContextDrawLinearGradientH(void *c, CGRect r, const uint8_t c0[4], const 
 - (void)addObject:(id)obj;
 - (id)objectAtIndex:(NSUInteger)idx;
 - (NSUInteger)count;
+- (NSUInteger)indexOfObject:(id)obj;
 @end
 @interface NSMutableArray : NSArray
 - (void)removeObjectAtIndex:(NSUInteger)idx;
@@ -2039,4 +2091,151 @@ static double alc_read(UIView *v, NSInteger attr) {
 - (NSArray *)windows { return _windows; }
 - (void)activate { _activationState = 0 /* ForegroundActive */; }
 - (NSInteger)activationState { return _activationState; }
+@end
+
+/* ==== #534: Modern iOS 18 NSLayoutAnchor, Cell Reuse Pools & UIView hitTest/z-order ==== */
+@interface NSLayoutAnchor : NSObject {
+	@public UIView *_view;
+	@public NSInteger _attr;
+}
++ (id)anchorWithView:(UIView *)v attr:(NSInteger)attr;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)other;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)other constant:(double)c;
+@end
+@implementation NSLayoutAnchor
++ (id)anchorWithView:(UIView *)v attr:(NSInteger)attr {
+	NSLayoutAnchor *a = [[self alloc] init]; if (a) { a->_view = v; a->_attr = attr; } return a;
+}
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)other {
+	return [self constraintEqualToAnchor:other constant:0.0];
+}
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutAnchor *)other constant:(double)c {
+	return [NSLayoutConstraint constraintWithItem:_view attribute:_attr relatedBy:0
+	                                       toItem:(other ? other->_view : (UIView *)0)
+	                                    attribute:(other ? other->_attr : 0) multiplier:1.0 constant:c];
+}
+@end
+@interface NSLayoutXAxisAnchor : NSLayoutAnchor @end
+@implementation NSLayoutXAxisAnchor @end
+@interface NSLayoutYAxisAnchor : NSLayoutAnchor @end
+@implementation NSLayoutYAxisAnchor @end
+@interface NSLayoutDimension : NSLayoutAnchor
+- (NSLayoutConstraint *)constraintEqualToConstant:(double)c;
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)other multiplier:(double)m constant:(double)c;
+@end
+@implementation NSLayoutDimension
+- (NSLayoutConstraint *)constraintEqualToConstant:(double)c {
+	return [NSLayoutConstraint constraintWithItem:_view attribute:_attr relatedBy:0 toItem:(UIView *)0 attribute:0 multiplier:1.0 constant:c];
+}
+- (NSLayoutConstraint *)constraintEqualToAnchor:(NSLayoutDimension *)other multiplier:(double)m constant:(double)c {
+	return [NSLayoutConstraint constraintWithItem:_view attribute:_attr relatedBy:0
+	                                       toItem:(other ? other->_view : (UIView *)0)
+	                                    attribute:(other ? other->_attr : 0) multiplier:m constant:c];
+}
+@end
+
+@interface UIView (AnchorsAndHit534)
+- (NSLayoutXAxisAnchor *)leftAnchor;
+- (NSLayoutXAxisAnchor *)rightAnchor;
+- (NSLayoutXAxisAnchor *)leadingAnchor;
+- (NSLayoutXAxisAnchor *)trailingAnchor;
+- (NSLayoutYAxisAnchor *)topAnchor;
+- (NSLayoutYAxisAnchor *)bottomAnchor;
+- (NSLayoutDimension *)widthAnchor;
+- (NSLayoutDimension *)heightAnchor;
+- (NSLayoutXAxisAnchor *)centerXAnchor;
+- (NSLayoutYAxisAnchor *)centerYAnchor;
+- (BOOL)pointInside:(CGPoint)p withEvent:(id)ev;
+- (UIView *)hitTest:(CGPoint)p withEvent:(id)ev;
+- (void)bringSubviewToFront:(UIView *)v;
+@end
+@implementation UIView (AnchorsAndHit534)
+- (NSLayoutXAxisAnchor *)leftAnchor     { return [NSLayoutXAxisAnchor anchorWithView:self attr:1]; }
+- (NSLayoutXAxisAnchor *)rightAnchor    { return [NSLayoutXAxisAnchor anchorWithView:self attr:2]; }
+- (NSLayoutYAxisAnchor *)topAnchor      { return [NSLayoutYAxisAnchor anchorWithView:self attr:3]; }
+- (NSLayoutYAxisAnchor *)bottomAnchor   { return [NSLayoutYAxisAnchor anchorWithView:self attr:4]; }
+- (NSLayoutXAxisAnchor *)leadingAnchor  { return [NSLayoutXAxisAnchor anchorWithView:self attr:5]; }
+- (NSLayoutXAxisAnchor *)trailingAnchor { return [NSLayoutXAxisAnchor anchorWithView:self attr:6]; }
+- (NSLayoutDimension *)widthAnchor      { return [NSLayoutDimension anchorWithView:self attr:7]; }
+- (NSLayoutDimension *)heightAnchor     { return [NSLayoutDimension anchorWithView:self attr:8]; }
+- (NSLayoutXAxisAnchor *)centerXAnchor  { return [NSLayoutXAxisAnchor anchorWithView:self attr:9]; }
+- (NSLayoutYAxisAnchor *)centerYAnchor  { return [NSLayoutYAxisAnchor anchorWithView:self attr:10]; }
+- (BOOL)pointInside:(CGPoint)p withEvent:(id)ev {
+	(void)ev;
+	return (!_hidden && p.x >= 0.0 && p.y >= 0.0 && p.x < (double)_w && p.y < (double)_h) ? YES : NO;
+}
+- (UIView *)hitTest:(CGPoint)p withEvent:(id)ev {
+	if (![self pointInside:p withEvent:ev]) return (UIView *)0;
+	for (NSInteger i = (NSInteger)[_subviews count] - 1; i >= 0; i--) {
+		UIView *sub = (UIView *)[_subviews objectAtIndex:(NSUInteger)i];
+		CGRect sf = [sub frame];
+		CGPoint sp = { p.x - (sf.origin.x - (double)_x), p.y - (sf.origin.y - (double)_y) };
+		UIView *hit = [sub hitTest:sp withEvent:ev];
+		if (hit) return hit;
+	}
+	return self;
+}
+- (void)bringSubviewToFront:(UIView *)v {
+	if (!v || !_subviews) return;
+	NSUInteger idx = [_subviews indexOfObject:v];
+	if (idx != (NSUInteger)(~0ul) && idx + 1ul < [_subviews count]) {
+		id keep = objc_retain(v);
+		[_subviews removeObjectAtIndex:idx];
+		[_subviews addObject:keep];
+		objc_release(keep);
+	}
+}
+@end
+
+struct ui_reuse_ent { id owner; Class cls; char rid[48]; };
+static struct ui_reuse_ent g_reuse_reg[32];
+static void ui_reuse_set(id owner, Class cls, NSString *rid) {
+	if (!owner || !cls || !rid) return;
+	const char *rs = [rid UTF8String]; if (!rs) return;
+	size_t rl = ios18_strlen(rs); if (rl > 47ul) rl = 47ul;
+	for (int i = 0; i < 32; i++) {
+		if (g_reuse_reg[i].owner == owner && ios18_strcmp(g_reuse_reg[i].rid, rs) == 0) { g_reuse_reg[i].cls = cls; return; }
+	}
+	for (int i = 0; i < 32; i++) {
+		if (!g_reuse_reg[i].owner) {
+			g_reuse_reg[i].owner = owner; g_reuse_reg[i].cls = cls;
+			ios18_memcpy(g_reuse_reg[i].rid, rs, rl); g_reuse_reg[i].rid[rl] = '\0';
+			return;
+		}
+	}
+}
+static Class ui_reuse_get(id owner, NSString *rid) {
+	if (!owner || !rid) return (Class)0;
+	const char *rs = [rid UTF8String]; if (!rs) return (Class)0;
+	for (int i = 0; i < 32; i++) {
+		if (g_reuse_reg[i].owner == owner && ios18_strcmp(g_reuse_reg[i].rid, rs) == 0) return g_reuse_reg[i].cls;
+	}
+	return (Class)0;
+}
+
+@interface UITableView (Reuse534)
+- (void)registerClass:(Class)cellClass forCellReuseIdentifier:(NSString *)rid;
+- (UITableViewCell *)dequeueReusableCellWithIdentifier:(NSString *)rid;
+@end
+@implementation UITableView (Reuse534)
+- (void)registerClass:(Class)cellClass forCellReuseIdentifier:(NSString *)rid { ui_reuse_set(self, cellClass, rid); }
+- (UITableViewCell *)dequeueReusableCellWithIdentifier:(NSString *)rid {
+	Class c = ui_reuse_get(self, rid); if (!c) c = [UITableViewCell class];
+	return (UITableViewCell *)[[c alloc] init];
+}
+@end
+
+@interface UICollectionView (Reuse534)
+- (void)registerClass:(Class)cellClass forCellWithReuseIdentifier:(NSString *)rid;
+- (UICollectionViewCell *)dequeueReusableCellWithReuseIdentifier:(NSString *)rid forIndexPath:(id)ip;
+- (void)reloadData;
+@end
+@implementation UICollectionView (Reuse534)
+- (void)registerClass:(Class)cellClass forCellWithReuseIdentifier:(NSString *)rid { ui_reuse_set(self, cellClass, rid); }
+- (UICollectionViewCell *)dequeueReusableCellWithReuseIdentifier:(NSString *)rid forIndexPath:(id)ip {
+	(void)ip;
+	Class c = ui_reuse_get(self, rid); if (!c) c = [UICollectionViewCell class];
+	return (UICollectionViewCell *)[[c alloc] init];
+}
+- (void)reloadData { (void)[self numberOfItems]; }
 @end
