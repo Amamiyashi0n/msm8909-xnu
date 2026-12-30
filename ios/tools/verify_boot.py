@@ -209,6 +209,10 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_ED25519_OBJC_FOUND_OK!' in txt
     assert 'CON:IOS18_ED25519_CG_UIKIT_FB0_OK!' in txt
     assert 'CON:IOS18_ED25519_KERNEL_OK!' in txt
+    assert 'CON:IOS18_P256_HKDF_POSIX_OK!' in txt
+    assert 'CON:IOS18_P256_OBJC_FOUND_OK!' in txt
+    assert 'CON:IOS18_P256_LAYER_UIKIT_FB0_OK!' in txt
+    assert 'CON:IOS18_P256_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -311,6 +315,10 @@ assert 'CON:IOS18_ED25519_SIGN_SHAKE_OK!' in txt
 assert 'CON:IOS18_ED25519_OBJC_FOUND_OK!' in txt
 assert 'CON:IOS18_ED25519_CG_UIKIT_FB0_OK!' in txt
 assert 'CON:IOS18_ED25519_KERNEL_OK!' in txt
+assert 'CON:IOS18_P256_HKDF_POSIX_OK!' in txt
+assert 'CON:IOS18_P256_OBJC_FOUND_OK!' in txt
+assert 'CON:IOS18_P256_LAYER_UIKIT_FB0_OK!' in txt
+assert 'CON:IOS18_P256_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

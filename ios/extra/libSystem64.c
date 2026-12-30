@@ -5654,3 +5654,461 @@ int sigprocmask(int how, const uint32_t *set, uint32_t *oset) {
 	else return -1;
 	return 0;
 }
+
+/* ==== #538: HKDF-SHA384/512, NIST P-256 (secp256r1) ECDH/ECDSA (RFC 6979), POSIX TSD/attr/IO/qsort_r/yield ==== */
+static int hkdf_alg_extract(uint32_t alg, size_t hlen, const uint8_t *salt, size_t salt_len,
+                            const uint8_t *ikm, size_t ikm_len, uint8_t *prk) {
+	if (!prk || (!ikm && ikm_len)) return -1;
+	uint8_t zsalt[64];
+	if (!salt || salt_len == 0ul) { ios18_memset(zsalt, 0, hlen); salt = zsalt; salt_len = hlen; }
+	CCHmac(alg, salt, salt_len, ikm, ikm_len, prk);
+	return 0;
+}
+static int hkdf_alg_expand(uint32_t alg, size_t hlen, const uint8_t *prk,
+                           const uint8_t *info, size_t info_len, uint8_t *okm, size_t okm_len) {
+	if (!prk || !okm || okm_len > 255ul * hlen) return -1;
+	uint8_t t[64]; size_t tlen = 0ul, done = 0ul; uint8_t ctr = 1u;
+	while (done < okm_len) {
+		CCHmacContext hc;
+		CCHmacInit(&hc, alg, prk, hlen);
+		if (tlen) CCHmacUpdate(&hc, t, tlen);
+		if (info && info_len) CCHmacUpdate(&hc, info, info_len);
+		CCHmacUpdate(&hc, &ctr, 1ul);
+		CCHmacFinal(&hc, t);
+		tlen = hlen;
+		size_t take = okm_len - done; if (take > hlen) take = hlen;
+		ios18_memcpy(okm + done, t, take);
+		done += take; ctr++;
+	}
+	explicit_bzero(t, sizeof(t));
+	return 0;
+}
+int hkdf_sha384(const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size_t ikm_len,
+                const uint8_t *info, size_t info_len, uint8_t *okm, size_t okm_len) {
+	uint8_t prk[48];
+	if (hkdf_alg_extract(3u, 48ul, salt, salt_len, ikm, ikm_len, prk) != 0) return -1;
+	int r = hkdf_alg_expand(3u, 48ul, prk, info, info_len, okm, okm_len);
+	explicit_bzero(prk, sizeof(prk));
+	return r;
+}
+int hkdf_sha512(const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size_t ikm_len,
+                const uint8_t *info, size_t info_len, uint8_t *okm, size_t okm_len) {
+	uint8_t prk[64];
+	if (hkdf_alg_extract(4u, 64ul, salt, salt_len, ikm, ikm_len, prk) != 0) return -1;
+	int r = hkdf_alg_expand(4u, 64ul, prk, info, info_len, okm, okm_len);
+	explicit_bzero(prk, sizeof(prk));
+	return r;
+}
+
+typedef uint64_t p256_fe[4];
+typedef struct { p256_fe x, y, z; } p256_jac;
+static const p256_fe P256_P  = { 0xffffffffffffffffull, 0x00000000ffffffffull, 0x0000000000000000ull, 0xffffffff00000001ull };
+static const p256_fe P256_N  = { 0xf3b9cac2fc632551ull, 0xbce6faada7179e84ull, 0xffffffffffffffffull, 0xffffffff00000000ull };
+static const p256_fe P256_GX = { 0xf4a13945d898c296ull, 0x77037d812deb33a0ull, 0xf8bce6e563a440f2ull, 0x6b17d1f2e12c4247ull };
+static const p256_fe P256_GY = { 0xcbb6406837bf51f5ull, 0x2bce33576b315eceull, 0x8ee7eb4a7c0f9e16ull, 0x4fe342e2fe1a7f9bull };
+static const p256_fe P256_B  = { 0x3bce3c3e27d2604bull, 0x651d06b0cc53b0f6ull, 0xb3ebbd55769886bcull, 0x5ac635d8aa3a93e7ull };
+
+static inline void p256_copy(p256_fe o, const p256_fe a) { o[0]=a[0]; o[1]=a[1]; o[2]=a[2]; o[3]=a[3]; }
+static inline int p256_is_zero(const p256_fe a) { return (a[0]|a[1]|a[2]|a[3]) == 0ull; }
+static int p256_cmp(const p256_fe a, const p256_fe b) {
+	for (int i = 3; i >= 0; i--) { if (a[i] < b[i]) return -1; if (a[i] > b[i]) return 1; }
+	return 0;
+}
+static void p256_from_be(p256_fe o, const uint8_t b[32]) {
+	for (int i = 0; i < 4; i++) {
+		const uint8_t *p = b + (3 - i) * 8;
+		o[i] = ((uint64_t)p[0]<<56)|((uint64_t)p[1]<<48)|((uint64_t)p[2]<<40)|((uint64_t)p[3]<<32)|
+		       ((uint64_t)p[4]<<24)|((uint64_t)p[5]<<16)|((uint64_t)p[6]<<8)|(uint64_t)p[7];
+	}
+}
+static void p256_to_be(uint8_t b[32], const p256_fe a) {
+	for (int i = 0; i < 4; i++) {
+		uint8_t *p = b + (3 - i) * 8; uint64_t w = a[i];
+		for (int j = 0; j < 8; j++) p[j] = (uint8_t)(w >> ((7 - j) * 8));
+	}
+}
+static uint64_t p256_raw_add(p256_fe o, const p256_fe a, const p256_fe b) {
+	typedef unsigned __int128 u128;
+	u128 s = (u128)a[0] + b[0]; o[0] = (uint64_t)s;
+	s = (u128)a[1] + b[1] + (s >> 64); o[1] = (uint64_t)s;
+	s = (u128)a[2] + b[2] + (s >> 64); o[2] = (uint64_t)s;
+	s = (u128)a[3] + b[3] + (s >> 64); o[3] = (uint64_t)s;
+	return (uint64_t)(s >> 64);
+}
+static uint64_t p256_raw_sub(p256_fe o, const p256_fe a, const p256_fe b) {
+	typedef unsigned __int128 u128;
+	u128 d = (u128)a[0] - b[0]; o[0] = (uint64_t)d; uint64_t br = (uint64_t)((d >> 127) & 1u);
+	d = (u128)a[1] - b[1] - br; o[1] = (uint64_t)d; br = (uint64_t)((d >> 127) & 1u);
+	d = (u128)a[2] - b[2] - br; o[2] = (uint64_t)d; br = (uint64_t)((d >> 127) & 1u);
+	d = (u128)a[3] - b[3] - br; o[3] = (uint64_t)d; br = (uint64_t)((d >> 127) & 1u);
+	return br;
+}
+static void p256_add_mod(p256_fe o, const p256_fe a, const p256_fe b, const p256_fe m) {
+	uint64_t c = p256_raw_add(o, a, b);
+	if (c || p256_cmp(o, m) >= 0) (void)p256_raw_sub(o, o, m);
+}
+static void p256_sub_mod(p256_fe o, const p256_fe a, const p256_fe b, const p256_fe m) {
+	if (p256_raw_sub(o, a, b)) (void)p256_raw_add(o, o, m);
+}
+static void p256_mul4x4(uint64_t t[8], const p256_fe a, const p256_fe b) {
+	typedef unsigned __int128 u128;
+	uint64_t a0=a[0], a1=a[1], a2=a[2], a3=a[3];
+	uint64_t b0=b[0], b1=b[1], b2=b[2], b3=b[3];
+	u128 p, c;
+	p = (u128)a0*b0; t[0] = (uint64_t)p; c = p >> 64;
+	p = (u128)a0*b1 + c; uint64_t r1 = (uint64_t)p; c = p >> 64;
+	p = (u128)a0*b2 + c; uint64_t r2 = (uint64_t)p; c = p >> 64;
+	p = (u128)a0*b3 + c; uint64_t r3 = (uint64_t)p; uint64_t r4 = (uint64_t)(p >> 64);
+
+	p = (u128)a1*b0 + r1; t[1] = (uint64_t)p; c = p >> 64;
+	p = (u128)a1*b1 + r2 + c; r2 = (uint64_t)p; c = p >> 64;
+	p = (u128)a1*b2 + r3 + c; r3 = (uint64_t)p; c = p >> 64;
+	p = (u128)a1*b3 + r4 + c; r4 = (uint64_t)p; uint64_t r5 = (uint64_t)(p >> 64);
+
+	p = (u128)a2*b0 + r2; t[2] = (uint64_t)p; c = p >> 64;
+	p = (u128)a2*b1 + r3 + c; r3 = (uint64_t)p; c = p >> 64;
+	p = (u128)a2*b2 + r4 + c; r4 = (uint64_t)p; c = p >> 64;
+	p = (u128)a2*b3 + r5 + c; r5 = (uint64_t)p; uint64_t r6 = (uint64_t)(p >> 64);
+
+	p = (u128)a3*b0 + r3; t[3] = (uint64_t)p; c = p >> 64;
+	p = (u128)a3*b1 + r4 + c; t[4] = (uint64_t)p; c = p >> 64;
+	p = (u128)a3*b2 + r5 + c; t[5] = (uint64_t)p; c = p >> 64;
+	p = (u128)a3*b3 + r6 + c; t[6] = (uint64_t)p; t[7] = (uint64_t)(p >> 64);
+}
+static void p256_sqr4(uint64_t t[8], const p256_fe a) {
+	typedef unsigned __int128 u128;
+	uint64_t a0=a[0], a1=a[1], a2=a[2], a3=a[3];
+	u128 p, c;
+	p = (u128)a0*a1; uint64_t r1=(uint64_t)p; c=p>>64;
+	p = (u128)a0*a2 + c; uint64_t r2=(uint64_t)p; c=p>>64;
+	p = (u128)a0*a3 + c; uint64_t r3=(uint64_t)p; uint64_t r4=(uint64_t)(p>>64);
+	p = (u128)a1*a2 + r3; r3=(uint64_t)p; c=p>>64;
+	p = (u128)a1*a3 + r4 + c; r4=(uint64_t)p; uint64_t r5=(uint64_t)(p>>64);
+	p = (u128)a2*a3 + r5; r5=(uint64_t)p; uint64_t r6=(uint64_t)(p>>64);
+	uint64_t r7 = r6 >> 63;
+	r6 = (r6 << 1) | (r5 >> 63); r5 = (r5 << 1) | (r4 >> 63); r4 = (r4 << 1) | (r3 >> 63);
+	r3 = (r3 << 1) | (r2 >> 63); r2 = (r2 << 1) | (r1 >> 63); r1 = (r1 << 1);
+	p = (u128)a0*a0; t[0]=(uint64_t)p; c=p>>64;
+	p = (u128)r1 + c; t[1]=(uint64_t)p; c=p>>64;
+	p = (u128)a1*a1 + r2 + c; t[2]=(uint64_t)p; c=p>>64;
+	p = (u128)r3 + c; t[3]=(uint64_t)p; c=p>>64;
+	p = (u128)a2*a2 + r4 + c; t[4]=(uint64_t)p; c=p>>64;
+	p = (u128)r5 + c; t[5]=(uint64_t)p; c=p>>64;
+	p = (u128)a3*a3 + r6 + c; t[6]=(uint64_t)p; t[7]=r7 + (uint64_t)(p>>64);
+}
+static void p256_f_reduce(p256_fe o, const uint64_t t[8]) {
+	uint32_t c0=(uint32_t)t[0], c1=(uint32_t)(t[0]>>32), c2=(uint32_t)t[1], c3=(uint32_t)(t[1]>>32);
+	uint32_t c4=(uint32_t)t[2], c5=(uint32_t)(t[2]>>32), c6=(uint32_t)t[3], c7=(uint32_t)(t[3]>>32);
+	uint32_t c8=(uint32_t)t[4], c9=(uint32_t)(t[4]>>32), c10=(uint32_t)t[5], c11=(uint32_t)(t[5]>>32);
+	uint32_t c12=(uint32_t)t[6], c13=(uint32_t)(t[6]>>32), c14=(uint32_t)t[7], c15=(uint32_t)(t[7]>>32);
+	/* Add 4*p bias? No, fast single signed carry propagation in registers */
+	int64_t w0 = (int64_t)c0 + c8 + c9 - c11 - c12 - c13 - c14;
+	int64_t w1 = (int64_t)c1 + c9 + c10 - c12 - c13 - c14 - c15 + (w0 >> 32); w0 = (int64_t)(uint32_t)w0;
+	int64_t w2 = (int64_t)c2 + c10 + c11 - c13 - c14 - c15 + (w1 >> 32); w1 = (int64_t)(uint32_t)w1;
+	int64_t w3 = (int64_t)c3 + 2ll*c11 + 2ll*c12 + c13 - c15 - c8 - c9 + (w2 >> 32); w2 = (int64_t)(uint32_t)w2;
+	int64_t w4 = (int64_t)c4 + 2ll*c12 + 2ll*c13 + c14 - c9 - c10 + (w3 >> 32); w3 = (int64_t)(uint32_t)w3;
+	int64_t w5 = (int64_t)c5 + 2ll*c13 + 2ll*c14 + c15 - c10 - c11 + (w4 >> 32); w4 = (int64_t)(uint32_t)w4;
+	int64_t w6 = (int64_t)c6 + 3ll*c14 + 2ll*c15 + c13 - c8 - c9 + (w5 >> 32); w5 = (int64_t)(uint32_t)w5;
+	int64_t w7 = (int64_t)c7 + 3ll*c15 + c8 - c10 - c11 - c12 - c13 + (w6 >> 32); w6 = (int64_t)(uint32_t)w6;
+	int64_t car = w7 >> 32; w7 = (int64_t)(uint32_t)w7;
+	o[0] = (uint64_t)(uint32_t)w0 | ((uint64_t)(uint32_t)w1 << 32);
+	o[1] = (uint64_t)(uint32_t)w2 | ((uint64_t)(uint32_t)w3 << 32);
+	o[2] = (uint64_t)(uint32_t)w4 | ((uint64_t)(uint32_t)w5 << 32);
+	o[3] = (uint64_t)(uint32_t)w6 | ((uint64_t)(uint32_t)w7 << 32);
+	while (car > 0) car -= (int64_t)p256_raw_sub(o, o, P256_P);
+	while (car < 0) car += (int64_t)p256_raw_add(o, o, P256_P);
+	while (p256_cmp(o, P256_P) >= 0) (void)p256_raw_sub(o, o, P256_P);
+}
+static void p256_f_mul(p256_fe o, const p256_fe a, const p256_fe b) {
+	uint64_t t[8]; p256_mul4x4(t, a, b); p256_f_reduce(o, t);
+}
+static void p256_f_sqr(p256_fe o, const p256_fe a) {
+	uint64_t t[8]; p256_sqr4(t, a); p256_f_reduce(o, t);
+}
+static void p256_f_sqrn(p256_fe o, const p256_fe a, int n) {
+	p256_copy(o, a);
+	for (int i = 0; i < n; i++) p256_f_sqr(o, o);
+}
+static void p256_f_inv(p256_fe o, const p256_fe a) {
+	p256_fe t2, t3, t6, t12, t15, t30, t32, r;
+	p256_f_sqr(t2, a);  p256_f_mul(t2, t2, a);
+	p256_f_sqr(t3, t2); p256_f_mul(t3, t3, a);
+	p256_f_sqrn(t6, t3, 3);   p256_f_mul(t6, t6, t3);
+	p256_f_sqrn(t12, t6, 6);  p256_f_mul(t12, t12, t6);
+	p256_f_sqrn(t15, t12, 3); p256_f_mul(t15, t15, t3);
+	p256_f_sqrn(t30, t15, 15); p256_f_mul(t30, t30, t15);
+	p256_f_sqrn(t32, t30, 2); p256_f_mul(t32, t32, t2);
+	p256_f_sqrn(r, t32, 32);  p256_f_mul(r, r, a);
+	p256_f_sqrn(r, r, 128);   p256_f_mul(r, r, t32);
+	p256_f_sqrn(r, r, 32);    p256_f_mul(r, r, t32);
+	p256_f_sqrn(r, r, 30);    p256_f_mul(r, r, t30);
+	p256_f_sqrn(r, r, 2);     p256_f_mul(o, r, a);
+}
+static const p256_fe P256_NC = { 0x0c46353d039cdaafull, 0x4319055258e8617bull, 0x0000000000000000ull, 0x00000000ffffffffull };
+static void p256_n_mod512(p256_fe o, const uint64_t t[8]) {
+	typedef unsigned __int128 u128;
+	uint64_t a[8];
+	for (int i = 0; i < 8; i++) a[i] = t[i];
+	while ((a[4] | a[5] | a[6] | a[7]) != 0ull) {
+		uint64_t hi[4] = { a[4], a[5], a[6], a[7] };
+		a[4] = a[5] = a[6] = a[7] = 0ull;
+		for (int i = 0; i < 4; i++) {
+			if (!hi[i]) continue;
+			uint64_t car = 0ull;
+			for (int j = 0; j < 4; j++) {
+				u128 p = (u128)hi[i] * P256_NC[j] + a[i + j] + car;
+				a[i + j] = (uint64_t)p;
+				car = (uint64_t)(p >> 64);
+			}
+			for (int k = i + 4; car && k < 8; k++) {
+				u128 s = (u128)a[k] + car;
+				a[k] = (uint64_t)s;
+				car = (uint64_t)(s >> 64);
+			}
+		}
+	}
+	p256_copy(o, a);
+	while (p256_cmp(o, P256_N) >= 0) (void)p256_raw_sub(o, o, P256_N);
+}
+static void p256_n_mul(p256_fe o, const p256_fe a, const p256_fe b) {
+	uint64_t t[8]; p256_mul4x4(t, a, b); p256_n_mod512(o, t);
+}
+static void p256_n_inv(p256_fe o, const p256_fe a) {
+	p256_fe r = { 1ull, 0ull, 0ull, 0ull }, base; p256_copy(base, a);
+	p256_fe exp = { P256_N[0] - 2ull, P256_N[1], P256_N[2], P256_N[3] };
+	for (int i = 0; i < 256; i++) {
+		if ((exp[i >> 6] >> (i & 63)) & 1ull) p256_n_mul(r, r, base);
+		if (i < 255) p256_n_mul(base, base, base);
+	}
+	p256_copy(o, r);
+}
+static void p256_j_inf(p256_jac *p) { ios18_memset(p, 0, sizeof(*p)); }
+static void p256_j_dbl(p256_jac *r, const p256_jac *p) {
+	if (p256_is_zero(p->z) || p256_is_zero(p->y)) { p256_j_inf(r); return; }
+	p256_fe delta, gamma, beta, alpha, t0, t1, x3, y3, z3;
+	p256_f_sqr(delta, p->z);
+	p256_f_sqr(gamma, p->y);
+	p256_f_mul(beta, p->x, gamma);
+	p256_sub_mod(t0, p->x, delta, P256_P);
+	p256_add_mod(t1, p->x, delta, P256_P);
+	p256_f_mul(alpha, t0, t1);
+	p256_add_mod(t0, alpha, alpha, P256_P);
+	p256_add_mod(alpha, t0, alpha, P256_P); /* 3*(X-Z^2)*(X+Z^2) for a=-3 */
+	p256_f_sqr(x3, alpha);
+	p256_add_mod(t0, beta, beta, P256_P);
+	p256_add_mod(t0, t0, t0, P256_P); /* 4*beta */
+	p256_add_mod(t1, t0, t0, P256_P); /* 8*beta */
+	p256_sub_mod(x3, x3, t1, P256_P);
+	p256_add_mod(z3, p->y, p->z, P256_P);
+	p256_f_sqr(z3, z3);
+	p256_sub_mod(z3, z3, gamma, P256_P);
+	p256_sub_mod(z3, z3, delta, P256_P);
+	p256_sub_mod(t0, t0, x3, P256_P);
+	p256_f_mul(y3, alpha, t0);
+	p256_f_sqr(t1, gamma);
+	p256_add_mod(t1, t1, t1, P256_P);
+	p256_add_mod(t1, t1, t1, P256_P);
+	p256_add_mod(t1, t1, t1, P256_P); /* 8*gamma^2 */
+	p256_sub_mod(y3, y3, t1, P256_P);
+	p256_copy(r->x, x3); p256_copy(r->y, y3); p256_copy(r->z, z3);
+}
+static void p256_j_add(p256_jac *r, const p256_jac *p, const p256_jac *q) {
+	if (p256_is_zero(p->z)) { *r = *q; return; }
+	if (p256_is_zero(q->z)) { *r = *p; return; }
+	p256_fe z1z1, z2z2, u1, u2, s1, s2, h, hh, i, j, rr, v, t0, x3, y3, z3;
+	p256_f_sqr(z1z1, p->z); p256_f_sqr(z2z2, q->z);
+	p256_f_mul(u1, p->x, z2z2); p256_f_mul(u2, q->x, z1z1);
+	p256_f_mul(s1, p->y, q->z); p256_f_mul(s1, s1, z2z2);
+	p256_f_mul(s2, q->y, p->z); p256_f_mul(s2, s2, z1z1);
+	if (p256_cmp(u1, u2) == 0) {
+		if (p256_cmp(s1, s2) == 0) p256_j_dbl(r, p);
+		else p256_j_inf(r);
+		return;
+	}
+	p256_sub_mod(h, u2, u1, P256_P);
+	p256_add_mod(t0, h, h, P256_P); p256_f_sqr(i, t0);
+	p256_f_mul(j, h, i);
+	p256_sub_mod(rr, s2, s1, P256_P); p256_add_mod(rr, rr, rr, P256_P);
+	p256_f_mul(v, u1, i);
+	p256_f_sqr(x3, rr); p256_sub_mod(x3, x3, j, P256_P);
+	p256_add_mod(t0, v, v, P256_P); p256_sub_mod(x3, x3, t0, P256_P);
+	p256_sub_mod(t0, v, x3, P256_P); p256_f_mul(y3, rr, t0);
+	p256_f_mul(t0, s1, j); p256_add_mod(t0, t0, t0, P256_P);
+	p256_sub_mod(y3, y3, t0, P256_P);
+	p256_add_mod(z3, p->z, q->z, P256_P); p256_f_sqr(z3, z3);
+	p256_sub_mod(z3, z3, z1z1, P256_P); p256_sub_mod(z3, z3, z2z2, P256_P);
+	p256_f_mul(z3, z3, h);
+	(void)hh;
+	p256_copy(r->x, x3); p256_copy(r->y, y3); p256_copy(r->z, z3);
+}
+static void p256_j_to_affine(p256_fe x, p256_fe y, const p256_jac *p) {
+	p256_fe zi, zi2, zi3;
+	p256_f_inv(zi, p->z); p256_f_sqr(zi2, zi); p256_f_mul(zi3, zi2, zi);
+	p256_f_mul(x, p->x, zi2); p256_f_mul(y, p->y, zi3);
+}
+static int p256_on_curve(const p256_fe x, const p256_fe y) {
+	if (p256_cmp(x, P256_P) >= 0 || p256_cmp(y, P256_P) >= 0) return 0;
+	p256_fe lhs, rhs, t;
+	p256_f_sqr(lhs, y);
+	p256_f_sqr(rhs, x); p256_f_mul(rhs, rhs, x);
+	p256_add_mod(t, x, x, P256_P); p256_add_mod(t, t, x, P256_P);
+	p256_sub_mod(rhs, rhs, t, P256_P);
+	p256_add_mod(rhs, rhs, P256_B, P256_P);
+	return p256_cmp(lhs, rhs) == 0;
+}
+static void p256_scalarmult(p256_jac *out, const p256_jac *base, const p256_fe k) {
+	p256_jac r; p256_j_inf(&r);
+	for (int i = 255; i >= 0; i--) {
+		if (!p256_is_zero(r.z)) p256_j_dbl(&r, &r);
+		if ((k[i >> 6] >> (i & 63)) & 1ull) p256_j_add(&r, &r, base);
+	}
+	*out = r;
+}
+static void p256_double_scalarmult(p256_jac *out, const p256_jac *p1, const p256_fe s1,
+                                   const p256_jac *p2, const p256_fe s2) {
+	p256_jac p12, r; p256_j_add(&p12, p1, p2); p256_j_inf(&r);
+	for (int i = 255; i >= 0; i--) {
+		if (!p256_is_zero(r.z)) p256_j_dbl(&r, &r);
+		int b1 = (int)((s1[i >> 6] >> (i & 63)) & 1ull);
+		int b2 = (int)((s2[i >> 6] >> (i & 63)) & 1ull);
+		int idx = b1 | (b2 << 1);
+		if (idx == 1) p256_j_add(&r, &r, p1);
+		else if (idx == 2) p256_j_add(&r, &r, p2);
+		else if (idx == 3) p256_j_add(&r, &r, &p12);
+	}
+	*out = r;
+}
+int p256_public_key(uint8_t pub[65], const uint8_t priv[32]) {
+	if (!pub || !priv) return -1;
+	p256_fe d; p256_from_be(d, priv);
+	if (p256_is_zero(d) || p256_cmp(d, P256_N) >= 0) return -1;
+	p256_jac g, q;
+	p256_copy(g.x, P256_GX); p256_copy(g.y, P256_GY);
+	g.z[0] = 1ull; g.z[1] = g.z[2] = g.z[3] = 0ull;
+	p256_scalarmult(&q, &g, d);
+	if (p256_is_zero(q.z)) return -1;
+	p256_fe x, y; p256_j_to_affine(x, y, &q);
+	pub[0] = 0x04u; p256_to_be(pub + 1, x); p256_to_be(pub + 33, y);
+	explicit_bzero(d, sizeof(d));
+	return 0;
+}
+int p256_ecdh(uint8_t shared[32], const uint8_t priv[32], const uint8_t peer_pub[65]) {
+	if (!shared || !priv || !peer_pub || peer_pub[0] != 0x04u) return -1;
+	p256_fe d, px, py; p256_from_be(d, priv);
+	if (p256_is_zero(d) || p256_cmp(d, P256_N) >= 0) return -1;
+	p256_from_be(px, peer_pub + 1); p256_from_be(py, peer_pub + 33);
+	if (!p256_on_curve(px, py)) return -1;
+	p256_jac peer, s;
+	p256_copy(peer.x, px); p256_copy(peer.y, py);
+	peer.z[0] = 1ull; peer.z[1] = peer.z[2] = peer.z[3] = 0ull;
+	p256_scalarmult(&s, &peer, d);
+	explicit_bzero(d, sizeof(d));
+	if (p256_is_zero(s.z)) return -1;
+	p256_fe sx, sy; p256_j_to_affine(sx, sy, &s);
+	p256_to_be(shared, sx);
+	return 0;
+}
+int p256_ecdsa_sign_hash(uint8_t sig[64], const uint8_t hash32[32], const uint8_t priv[32], const uint8_t k32[32]) {
+	if (!sig || !hash32 || !priv || !k32) return -1;
+	p256_fe d, k, z, r, s, kinv, t;
+	p256_from_be(d, priv); p256_from_be(k, k32); p256_from_be(z, hash32);
+	if (p256_is_zero(d) || p256_cmp(d, P256_N) >= 0) return -1;
+	if (p256_is_zero(k) || p256_cmp(k, P256_N) >= 0) return -1;
+	while (p256_cmp(z, P256_N) >= 0) (void)p256_raw_sub(z, z, P256_N);
+	p256_jac g, R;
+	p256_copy(g.x, P256_GX); p256_copy(g.y, P256_GY);
+	g.z[0] = 1ull; g.z[1] = g.z[2] = g.z[3] = 0ull;
+	p256_scalarmult(&R, &g, k);
+	if (p256_is_zero(R.z)) return -1;
+	p256_fe rx, ry; p256_j_to_affine(rx, ry, &R);
+	p256_copy(r, rx); while (p256_cmp(r, P256_N) >= 0) (void)p256_raw_sub(r, r, P256_N);
+	if (p256_is_zero(r)) return -1;
+	p256_n_mul(t, r, d);
+	p256_add_mod(t, t, z, P256_N);
+	p256_n_inv(kinv, k);
+	p256_n_mul(s, kinv, t);
+	explicit_bzero(d, sizeof(d)); explicit_bzero(k, sizeof(k)); explicit_bzero(kinv, sizeof(kinv));
+	if (p256_is_zero(s)) return -1;
+	p256_to_be(sig, r); p256_to_be(sig + 32, s);
+	return 0;
+}
+int p256_ecdsa_sign_sha256(uint8_t sig[64], const uint8_t *msg, size_t mlen, const uint8_t priv[32]) {
+	if (!sig || !priv || (!msg && mlen)) return -1;
+	uint8_t h[32], h1[32], V[32], K[32], buf[97];
+	CC_SHA256(msg, (uint32_t)mlen, h);
+	p256_fe z; p256_from_be(z, h);
+	while (p256_cmp(z, P256_N) >= 0) (void)p256_raw_sub(z, z, P256_N);
+	p256_to_be(h1, z);
+	ios18_memset(V, 0x01, 32); ios18_memset(K, 0x00, 32);
+	ios18_memcpy(buf, V, 32); buf[32] = 0x00u; ios18_memcpy(buf + 33, priv, 32); ios18_memcpy(buf + 65, h1, 32);
+	CCHmac(2u, K, 32ul, buf, 97ul, K);
+	CCHmac(2u, K, 32ul, V, 32ul, V);
+	ios18_memcpy(buf, V, 32); buf[32] = 0x01u;
+	CCHmac(2u, K, 32ul, buf, 97ul, K);
+	CCHmac(2u, K, 32ul, V, 32ul, V);
+	for (int tries = 0; tries < 16; tries++) {
+		CCHmac(2u, K, 32ul, V, 32ul, V);
+		p256_fe k; p256_from_be(k, V);
+		if (!p256_is_zero(k) && p256_cmp(k, P256_N) < 0) {
+			if (p256_ecdsa_sign_hash(sig, h, priv, V) == 0) {
+				explicit_bzero(K, 32); explicit_bzero(V, 32); explicit_bzero(buf, sizeof(buf));
+				return 0;
+			}
+		}
+		ios18_memcpy(buf, V, 32); buf[32] = 0x00u;
+		CCHmac(2u, K, 32ul, buf, 33ul, K);
+		CCHmac(2u, K, 32ul, V, 32ul, V);
+	}
+	return -1;
+}
+int p256_ecdsa_verify(const uint8_t sig[64], const uint8_t hash32[32], const uint8_t pub[65]) {
+	if (!sig || !hash32 || !pub || pub[0] != 0x04u) return -1;
+	p256_fe r, s, z, qx, qy, w, u1, u2;
+	p256_from_be(r, sig); p256_from_be(s, sig + 32); p256_from_be(z, hash32);
+	if (p256_is_zero(r) || p256_cmp(r, P256_N) >= 0) return -1;
+	if (p256_is_zero(s) || p256_cmp(s, P256_N) >= 0) return -1;
+	p256_from_be(qx, pub + 1); p256_from_be(qy, pub + 33);
+	if (!p256_on_curve(qx, qy)) return -1;
+	while (p256_cmp(z, P256_N) >= 0) (void)p256_raw_sub(z, z, P256_N);
+	p256_n_inv(w, s);
+	p256_n_mul(u1, z, w); p256_n_mul(u2, r, w);
+	p256_jac g, q, pt;
+	p256_copy(g.x, P256_GX); p256_copy(g.y, P256_GY); g.z[0]=1ull; g.z[1]=g.z[2]=g.z[3]=0ull;
+	p256_copy(q.x, qx); p256_copy(q.y, qy); q.z[0]=1ull; q.z[1]=q.z[2]=q.z[3]=0ull;
+	p256_double_scalarmult(&pt, &g, u1, &q, u2);
+	if (p256_is_zero(pt.z)) return -1;
+	p256_fe vx, vy; p256_j_to_affine(vx, vy, &pt);
+	while (p256_cmp(vx, P256_N) >= 0) (void)p256_raw_sub(vx, vx, P256_N);
+	return (p256_cmp(vx, r) == 0) ? 0 : -1;
+}
+
+/* POSIX TSD aliases, pthread_attr_*, pread/pwrite/fsync/ftruncate, qsort_r, sched_yield (#538) */
+int pthread_key_create(uint32_t *k, void (*d)(void *)) { return ios18_pthread_key_create(k, d); }
+int pthread_key_delete(uint32_t k) { return ios18_pthread_key_delete(k); }
+int pthread_setspecific(uint32_t k, const void *v) { return ios18_pthread_setspecific(k, v); }
+void *pthread_getspecific(uint32_t k) { return ios18_pthread_getspecific(k); }
+typedef struct { size_t stacksize; int detachstate; } ios18_pthread_attr_t;
+int pthread_attr_init(ios18_pthread_attr_t *a) { if (!a) return 22; a->stacksize = 131072ul; a->detachstate = 0; return 0; }
+int pthread_attr_destroy(ios18_pthread_attr_t *a) { (void)a; return 0; }
+int pthread_attr_setstacksize(ios18_pthread_attr_t *a, size_t sz) { if (!a || sz < 16384ul) return 22; a->stacksize = sz; return 0; }
+int pthread_attr_getstacksize(const ios18_pthread_attr_t *a, size_t *sz) { if (!a || !sz) return 22; *sz = a->stacksize; return 0; }
+int pthread_attr_setdetachstate(ios18_pthread_attr_t *a, int ds) { if (!a || (ds != 0 && ds != 1)) return 22; a->detachstate = ds; return 0; }
+int pthread_attr_getdetachstate(const ios18_pthread_attr_t *a, int *ds) { if (!a || !ds) return 22; *ds = a->detachstate; return 0; }
+long pread(int fd, void *buf, size_t n, int64_t off) { return sys_pread(fd, buf, n, off); }
+long pwrite(int fd, const void *buf, size_t n, int64_t off) { return sys_pwrite(fd, buf, n, off); }
+int fsync(int fd) { int e = 0; return (int)sc6(95, fd, 0, 0, 0, 0, 0, &e); }
+int ftruncate(int fd, int64_t len) { return sys_ftruncate(fd, len); }
+int sched_yield(void) { return ios18_sched_yield(); }
+void qsort_r(void *base, size_t nmemb, size_t size, void *thunk,
+             int (*cmp)(void *, const void *, const void *)) {
+	if (!base || nmemb < 2ul || size == 0ul || !cmp) return;
+	uint8_t *b = (uint8_t *)base;
+	for (size_t i = 1ul; i < nmemb; i++) {
+		size_t j = i;
+		while (j > 0ul && cmp(thunk, b + (j - 1ul) * size, b + j * size) > 0) {
+			uint8_t *pa = b + (j - 1ul) * size, *pb = b + j * size;
+			for (size_t k = 0ul; k < size; k++) { uint8_t t = pa[k]; pa[k] = pb[k]; pb[k] = t; }
+			j--;
+		}
+	}
+}

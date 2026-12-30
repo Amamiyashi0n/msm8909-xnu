@@ -1416,6 +1416,64 @@ int class_getVersion(Class cls) {
 	return 0;
 }
 SEL sel_getUid(const char *str) { return sel_registerName(str); }
+int sel_isMapped(SEL sel) {
+	if (!sel) return 0;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < g_nsels; i++) {
+		if (g_sels[i] == sel || ios18_strcmp(g_sels[i], sel) == 0) {
+			os_unfair_lock_unlock(&g_objc_lock);
+			return 1;
+		}
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return 0;
+}
+typedef struct { const char *name; const char *value; } objc_property_attribute_t;
+static char *objc_dup_slice(const char *s, size_t len) {
+	char *p = (char *)ios18_malloc(len + 1ul);
+	if (!p) return (char *)0;
+	if (len) ios18_memcpy(p, s, len);
+	p[len] = '\0';
+	return p;
+}
+objc_property_attribute_t *property_copyAttributeList(const struct objc_prop_raw *pr, uint32_t *outCount) {
+	if (outCount) *outCount = 0u;
+	if (!pr || !pr->attrs || !pr->attrs[0]) return (objc_property_attribute_t *)0;
+	const char *s = pr->attrs;
+	uint32_t cap = 1u;
+	for (const char *p = s; *p; p++) if (*p == ',') cap++;
+	objc_property_attribute_t *arr = (objc_property_attribute_t *)ios18_malloc((size_t)(cap + 1u) * sizeof(*arr));
+	if (!arr) return (objc_property_attribute_t *)0;
+	uint32_t n = 0u;
+	while (*s && n < cap) {
+		const char *comma = s;
+		while (*comma && *comma != ',') comma++;
+		if (comma > s) {
+			size_t len = (size_t)(comma - s);
+			arr[n].name = objc_dup_slice(s, 1ul);
+			arr[n].value = objc_dup_slice(s + 1, (len > 1ul) ? (len - 1ul) : 0ul);
+			n++;
+		}
+		s = (*comma == ',') ? (comma + 1) : comma;
+	}
+	arr[n].name = (const char *)0; arr[n].value = (const char *)0;
+	if (outCount) *outCount = n;
+	return arr;
+}
+char *property_copyAttributeValue(const struct objc_prop_raw *pr, const char *attrName) {
+	if (!pr || !pr->attrs || !attrName || !attrName[0]) return (char *)0;
+	const char *s = pr->attrs;
+	while (*s) {
+		const char *comma = s;
+		while (*comma && *comma != ',') comma++;
+		if (comma > s && s[0] == attrName[0] && attrName[1] == '\0') {
+			size_t len = (size_t)(comma - s);
+			return objc_dup_slice(s + 1, (len > 1ul) ? (len - 1ul) : 0ul);
+		}
+		s = (*comma == ',') ? (comma + 1) : comma;
+	}
+	return (char *)0;
+}
 void *object_getIndexedIvars(id obj) {
 	if (!obj) return (void *)0;
 	return (void *)((uint8_t *)obj + class_getInstanceSize(obj->isa));

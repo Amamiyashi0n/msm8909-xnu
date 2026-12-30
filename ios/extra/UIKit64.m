@@ -154,6 +154,7 @@ struct cg_gstate {
 	int line_cap, line_join;
 	double dash_phase, dash[4];
 	int dash_n;
+	double alpha;
 };
 struct cg_bctx {
 	uint8_t *data;
@@ -173,7 +174,8 @@ static void cg_blend_px(struct cg_bctx *ctx, int x, int y, const uint8_t col[4])
 	if (x < 0 || y < 0 || (size_t)x >= ctx->w || (size_t)y >= ctx->h) return;
 	if (ctx->st.has_clip && (x < ctx->st.cx0 || y < ctx->st.cy0 || x >= ctx->st.cx1 || y >= ctx->st.cy1)) return;
 	uint8_t *p = ctx->data + (size_t)y * ctx->bpr + (size_t)x * 4ul;
-	uint32_t a = col[3];
+	uint32_t a = (uint32_t)((double)col[3] * ctx->st.alpha + 0.5);
+	if (a > 255u) a = 255u;
 	if (a == 255u) { p[0] = col[0]; p[1] = col[1]; p[2] = col[2]; p[3] = 255u; }
 	else if (a > 0u) {
 		uint32_t ia = 255u - a;
@@ -198,7 +200,7 @@ void *CGBitmapContextCreate(void *data, size_t w, size_t h, size_t bpc, size_t b
 	}
 	ctx->w = w; ctx->h = h; ctx->bpr = bpr;
 	ctx->st.ctm = CGAffineTransformIdentity;
-	ctx->st.fill[3] = 255u; ctx->st.stroke[3] = 255u; ctx->st.line_w = 1.0;
+	ctx->st.fill[3] = 255u; ctx->st.stroke[3] = 255u; ctx->st.line_w = 1.0; ctx->st.alpha = 1.0;
 	return ctx;
 }
 void *CGBitmapContextGetData(void *c) { return c ? ((struct cg_bctx *)c)->data : (void *)0; }
@@ -2569,4 +2571,144 @@ NSString *NSStringFromCGRect(CGRect r) {
 - (void)setWraps:(BOOL)w { _wraps = w; }
 - (void)increment { [self setValue:_val + _step]; }
 - (void)decrement { [self setValue:_val - _step]; }
+@end
+
+/* ==== #538: CGContextSetAlpha, CAShapeLayer, CAGradientLayer, UIPickerView ==== */
+void CGContextSetAlpha(void *c, double alpha) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (!ctx) return;
+	if (alpha < 0.0) alpha = 0.0; else if (alpha > 1.0) alpha = 1.0;
+	ctx->st.alpha = alpha;
+}
+
+@interface CAShapeLayer : CALayer {
+	UIBezierPath *_path;
+	UIColor *_fillColor;
+	UIColor *_strokeColor;
+	double _lineWidth;
+}
+- (void)setPath:(UIBezierPath *)p;
+- (UIBezierPath *)path;
+- (void)setFillColor:(UIColor *)c;
+- (UIColor *)fillColor;
+- (void)setStrokeColor:(UIColor *)c;
+- (UIColor *)strokeColor;
+- (void)setLineWidth:(double)w;
+- (double)lineWidth;
+- (void)drawInContext:(void *)bctx;
+@end
+@implementation CAShapeLayer
+- (id)init { self = [super init]; if (self) _lineWidth = 1.0; return self; }
+- (void)setPath:(UIBezierPath *)p { objc_release(_path); _path = (UIBezierPath *)objc_retain(p); }
+- (UIBezierPath *)path { return _path; }
+- (void)setFillColor:(UIColor *)c { objc_release(_fillColor); _fillColor = (UIColor *)objc_retain(c); }
+- (UIColor *)fillColor { return _fillColor; }
+- (void)setStrokeColor:(UIColor *)c { objc_release(_strokeColor); _strokeColor = (UIColor *)objc_retain(c); }
+- (UIColor *)strokeColor { return _strokeColor; }
+- (void)setLineWidth:(double)w { _lineWidth = (w > 0.0) ? w : 1.0; }
+- (double)lineWidth { return _lineWidth; }
+- (void)drawInContext:(void *)bctx {
+	if (!bctx || !_path || _hidden) return;
+	CGContextSaveGState(bctx);
+	CGContextSetAlpha(bctx, _opacity);
+	CGContextSetLineWidth(bctx, _lineWidth);
+	if (_fillColor) {
+		double r=0, g=0, b=0, a=1; [_fillColor getRed:&r green:&g blue:&b alpha:&a];
+		CGContextSetRGBFillColor(bctx, r, g, b, a);
+		[_path fillInContext:bctx];
+	}
+	if (_strokeColor) {
+		double r=0, g=0, b=0, a=1; [_strokeColor getRed:&r green:&g blue:&b alpha:&a];
+		CGContextSetRGBStrokeColor(bctx, r, g, b, a);
+		[_path strokeInContext:bctx];
+	}
+	CGContextRestoreGState(bctx);
+}
+- (void)dealloc { objc_release(_path); objc_release(_fillColor); objc_release(_strokeColor); [super dealloc]; }
+@end
+
+@interface CAGradientLayer : CALayer {
+	NSArray *_colors;
+	CGPoint _startPoint;
+	CGPoint _endPoint;
+}
+- (void)setColors:(NSArray *)cols;
+- (NSArray *)colors;
+- (void)setStartPoint:(CGPoint)p;
+- (CGPoint)startPoint;
+- (void)setEndPoint:(CGPoint)p;
+- (CGPoint)endPoint;
+- (void)drawInContext:(void *)bctx inRect:(CGRect)rect;
+@end
+@implementation CAGradientLayer
+- (id)init {
+	self = [super init];
+	if (self) { _startPoint = (CGPoint){ 0.5, 0.0 }; _endPoint = (CGPoint){ 0.5, 1.0 }; }
+	return self;
+}
+- (void)setColors:(NSArray *)cols { objc_release(_colors); _colors = (NSArray *)objc_retain(cols); }
+- (NSArray *)colors { return _colors; }
+- (void)setStartPoint:(CGPoint)p { _startPoint = p; }
+- (CGPoint)startPoint { return _startPoint; }
+- (void)setEndPoint:(CGPoint)p { _endPoint = p; }
+- (CGPoint)endPoint { return _endPoint; }
+- (void)drawInContext:(void *)bctx inRect:(CGRect)rect {
+	if (!bctx || !_colors || [_colors count] < 2ul || _hidden) return;
+	UIColor *u0 = (UIColor *)[_colors objectAtIndex:0ul];
+	UIColor *u1 = (UIColor *)[_colors objectAtIndex:[_colors count] - 1ul];
+	double r0=0, g0=0, b0=0, a0=1, r1=0, g1=0, b1=0, a1=1;
+	[u0 getRed:&r0 green:&g0 blue:&b0 alpha:&a0];
+	[u1 getRed:&r1 green:&g1 blue:&b1 alpha:&a1];
+	uint8_t c0[4] = { cg_clamp_u8(r0), cg_clamp_u8(g0), cg_clamp_u8(b0), cg_clamp_u8(a0) };
+	uint8_t c1[4] = { cg_clamp_u8(r1), cg_clamp_u8(g1), cg_clamp_u8(b1), cg_clamp_u8(a1) };
+	CGPoint p0 = { rect.origin.x + _startPoint.x * rect.size.width, rect.origin.y + _startPoint.y * rect.size.height };
+	CGPoint p1 = { rect.origin.x + _endPoint.x * rect.size.width, rect.origin.y + _endPoint.y * rect.size.height };
+	CGContextSaveGState(bctx);
+	CGContextSetAlpha(bctx, _opacity);
+	CGContextDrawLinearGradient(bctx, rect, p0, p1, c0, c1);
+	CGContextRestoreGState(bctx);
+}
+- (void)dealloc { objc_release(_colors); [super dealloc]; }
+@end
+
+@interface UIPickerView : UIView {
+	id _dataSource;
+	id _delegate;
+	NSInteger _sel[8];
+}
+- (void)setDataSource:(id)ds;
+- (id)dataSource;
+- (void)setDelegate:(id)del;
+- (id)delegate;
+- (NSInteger)numberOfComponents;
+- (void)selectRow:(NSInteger)row inComponent:(NSInteger)comp animated:(BOOL)anim;
+- (NSInteger)selectedRowInComponent:(NSInteger)comp;
+- (void)reloadAllComponents;
+@end
+@implementation UIPickerView
+- (void)setDataSource:(id)ds { _dataSource = ds; }
+- (id)dataSource { return _dataSource; }
+- (void)setDelegate:(id)del { _delegate = del; }
+- (id)delegate { return _delegate; }
+- (NSInteger)numberOfComponents {
+	if (_dataSource && class_respondsToSelector(object_getClass(_dataSource), @selector(numberOfComponentsInPickerView:))) {
+		return ((NSInteger (*)(id, SEL, id))objc_msgSend)(_dataSource, @selector(numberOfComponentsInPickerView:), self);
+	}
+	return 1;
+}
+- (void)selectRow:(NSInteger)row inComponent:(NSInteger)comp animated:(BOOL)anim {
+	(void)anim;
+	if (comp >= 0 && comp < 8) {
+		_sel[comp] = row;
+		if (_delegate && class_respondsToSelector(object_getClass(_delegate), @selector(pickerView:didSelectRow:inComponent:))) {
+			((void (*)(id, SEL, id, NSInteger, NSInteger))objc_msgSend)(_delegate, @selector(pickerView:didSelectRow:inComponent:), self, row, comp);
+		}
+	}
+}
+- (NSInteger)selectedRowInComponent:(NSInteger)comp { return (comp >= 0 && comp < 8) ? _sel[comp] : -1; }
+- (void)reloadAllComponents {
+	NSInteger nc = [self numberOfComponents];
+	if (nc > 8) nc = 8;
+	for (NSInteger i = 0; i < nc; i++) if (_sel[i] < 0) _sel[i] = 0;
+}
 @end

@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 19 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#537) */
-	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[19] = {
+	/* Transparent kernel execve() of 20 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#538) */
+	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[20] = {
 		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
 		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u },
 		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
@@ -275,8 +275,9 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_stdcxx64",   "IOS18_STDCXX64_KERNEL_OK!",   0x18u },
 		{ "/extra/ios18_crypto64",   "IOS18_CRYPTO64_KERNEL_OK!",   0x18u },
 		{ "/extra/ios18_ed25519_64", "IOS18_ED25519_KERNEL_OK!",    0x18u },
+		{ "/extra/ios18_p256_64",    "IOS18_P256_KERNEL_OK!",       0x18u },
 	};
-	for (uint32_t i = 0u; i < 19u; i++) {
+	for (uint32_t i = 0u; i < 20u; i++) {
 		int32_t ic64 = 0;
 		int p64 = sys_fork_pair(&ic64);
 		if (ic64) {

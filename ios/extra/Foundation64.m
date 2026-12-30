@@ -44,6 +44,8 @@ extern long  sys_write(int fd, const void *b, size_t n);
 extern int   sys_close(int fd);
 extern int   sys_access(const char *p, int m);
 extern int   sys_unlink(const char *p);
+extern int   sys_symlink(const char *t, const char *l);
+extern long  sys_readlink(const char *p, char *b, size_t n);
 extern int   sys_mkdir(const char *p, int m);
 extern int   sys_rmdir(const char *p);
 extern int   sys_fstatat(int dirfd, const char *path, void *st144, int flags);
@@ -5323,4 +5325,156 @@ static NSUInteger g_sess_cfg_policy = 0ul;
 - (BOOL)allowsCellularAccess { return g_sess_cfg_cell; }
 - (void)setRequestCachePolicy:(NSUInteger)policy { g_sess_cfg_policy = policy; }
 - (NSUInteger)requestCachePolicy { return g_sess_cfg_policy; }
+@end
+
+/* ==== #538: NSDateInterval, NSCachedURLResponse, NSURLCache, NSFileManager symlink ==== */
+@interface NSDateInterval : NSObject {
+	NSDate *_start;
+	double _duration;
+}
+- (id)initWithStartDate:(NSDate *)start endDate:(NSDate *)end;
+- (id)initWithStartDate:(NSDate *)start duration:(double)dur;
+- (NSDate *)startDate;
+- (NSDate *)endDate;
+- (double)duration;
+- (BOOL)containsDate:(NSDate *)date;
+- (BOOL)intersectsDateInterval:(NSDateInterval *)other;
+- (NSDateInterval *)intersectionWithDateInterval:(NSDateInterval *)other;
+@end
+@implementation NSDateInterval
+- (id)initWithStartDate:(NSDate *)start endDate:(NSDate *)end {
+	double s = start ? [start timeIntervalSince1970] : 0.0;
+	double e = end ? [end timeIntervalSince1970] : s;
+	if (e < s) e = s;
+	return [self initWithStartDate:[NSDate dateWithTimeIntervalSince1970:s] duration:(e - s)];
+}
+- (id)initWithStartDate:(NSDate *)start duration:(double)dur {
+	self = [super init];
+	if (self) {
+		_start = (NSDate *)objc_retain(start ? start : [NSDate dateWithTimeIntervalSince1970:0.0]);
+		_duration = (dur >= 0.0) ? dur : 0.0;
+	}
+	return self;
+}
+- (NSDate *)startDate { return _start; }
+- (NSDate *)endDate { return [_start dateByAddingTimeInterval:_duration]; }
+- (double)duration { return _duration; }
+- (BOOL)containsDate:(NSDate *)date {
+	if (!date) return NO;
+	double t = [date timeIntervalSince1970], s = [_start timeIntervalSince1970];
+	return (t >= s && t <= s + _duration) ? YES : NO;
+}
+- (BOOL)intersectsDateInterval:(NSDateInterval *)other {
+	if (!other) return NO;
+	double s1 = [_start timeIntervalSince1970], e1 = s1 + _duration;
+	double s2 = [[other startDate] timeIntervalSince1970], e2 = s2 + [other duration];
+	return (s1 <= e2 && s2 <= e1) ? YES : NO;
+}
+- (NSDateInterval *)intersectionWithDateInterval:(NSDateInterval *)other {
+	if (![self intersectsDateInterval:other]) return (NSDateInterval *)0;
+	double s1 = [_start timeIntervalSince1970], e1 = s1 + _duration;
+	double s2 = [[other startDate] timeIntervalSince1970], e2 = s2 + [other duration];
+	double ns = (s1 > s2) ? s1 : s2, ne = (e1 < e2) ? e1 : e2;
+	return [[NSDateInterval alloc] initWithStartDate:[NSDate dateWithTimeIntervalSince1970:ns] duration:(ne - ns)];
+}
+- (void)dealloc { objc_release(_start); [super dealloc]; }
+@end
+
+@interface NSCachedURLResponse : NSObject {
+	id _resp;
+	NSData *_data;
+}
+- (id)initWithResponse:(id)resp data:(NSData *)data;
+- (id)response;
+- (NSData *)data;
+@end
+@implementation NSCachedURLResponse
+- (id)initWithResponse:(id)resp data:(NSData *)data {
+	self = [super init];
+	if (self) {
+		_resp = objc_retain(resp);
+		_data = (NSData *)objc_retain(data);
+	}
+	return self;
+}
+- (id)response { return _resp; }
+- (NSData *)data { return _data; }
+- (void)dealloc { objc_release(_resp); objc_release(_data); [super dealloc]; }
+@end
+
+@interface NSURLCache : NSObject {
+	NSMutableDictionary *_store;
+	NSUInteger _memUsed;
+}
++ (NSURLCache *)sharedURLCache;
+- (NSCachedURLResponse *)cachedResponseForRequest:(NSURLRequest *)req;
+- (void)storeCachedResponse:(NSCachedURLResponse *)cr forRequest:(NSURLRequest *)req;
+- (void)removeCachedResponseForRequest:(NSURLRequest *)req;
+- (void)removeAllCachedResponses;
+- (NSUInteger)currentMemoryUsage;
+@end
+static NSURLCache *g_shared_url_cache = (NSURLCache *)0;
+@implementation NSURLCache
++ (NSURLCache *)sharedURLCache {
+	if (!g_shared_url_cache) g_shared_url_cache = [[NSURLCache alloc] init];
+	return g_shared_url_cache;
+}
+- (id)init {
+	self = [super init];
+	if (self) _store = (NSMutableDictionary *)objc_retain([NSMutableDictionary dictionary]);
+	return self;
+}
+static NSString *cache_key_for_req(NSURLRequest *req) {
+	if (!req) return (NSString *)0;
+	NSURL *u = [req URL];
+	return u ? [u absoluteString] : (NSString *)0;
+}
+- (NSCachedURLResponse *)cachedResponseForRequest:(NSURLRequest *)req {
+	NSString *k = cache_key_for_req(req);
+	return k ? (NSCachedURLResponse *)[_store objectForKey:k] : (NSCachedURLResponse *)0;
+}
+- (void)storeCachedResponse:(NSCachedURLResponse *)cr forRequest:(NSURLRequest *)req {
+	NSString *k = cache_key_for_req(req);
+	if (!k || !cr) return;
+	NSCachedURLResponse *old = (NSCachedURLResponse *)[_store objectForKey:k];
+	if (old && [old data]) _memUsed -= [[old data] length];
+	[_store setObject:cr forKey:k];
+	if ([cr data]) _memUsed += [[cr data] length];
+}
+- (void)removeCachedResponseForRequest:(NSURLRequest *)req {
+	NSString *k = cache_key_for_req(req);
+	if (!k) return;
+	NSCachedURLResponse *old = (NSCachedURLResponse *)[_store objectForKey:k];
+	if (old && [old data]) _memUsed -= [[old data] length];
+	[_store removeObjectForKey:k];
+}
+- (void)removeAllCachedResponses { [_store removeAllObjects]; _memUsed = 0ul; }
+- (NSUInteger)currentMemoryUsage { return _memUsed; }
+- (void)dealloc { objc_release(_store); [super dealloc]; }
+@end
+
+@interface NSFileManager (Symlink538)
+- (BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)dest error:(id *)err;
+- (NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(id *)err;
+@end
+@implementation NSFileManager (Symlink538)
+- (BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)dest error:(id *)err {
+	if (err) *err = (id)0;
+	if (!path || !dest) return NO;
+	if (sys_symlink([dest UTF8String], [path UTF8String]) == 0) return YES;
+	if (err) *err = [NSError errorWithDomain:[NSString stringWithUTF8String:"NSPOSIXErrorDomain"] code:17 userInfo:(id)0];
+	return NO;
+}
+- (NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(id *)err {
+	if (err) *err = (id)0;
+	if (!path) return (NSString *)0;
+	char buf[256];
+	long n = sys_readlink([path UTF8String], buf, sizeof(buf) - 1ul);
+	if (n < 0) {
+		if (err) *err = [NSError errorWithDomain:[NSString stringWithUTF8String:"NSPOSIXErrorDomain"] code:2 userInfo:(id)0];
+		return (NSString *)0;
+	}
+	buf[n] = '\0';
+	return [NSString stringWithUTF8String:buf];
+}
 @end

@@ -3160,6 +3160,79 @@ static inline int a64_run_until_halt(struct arm64_vm *vm) {
 			pc += 4ull;
 			continue;
 		}
+		if ((insn & 0xffe0fc00u) == 0x9b007c00u) { /* MUL Xd, Xn, Xm */
+			uint32_t rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u, rd = insn & 31u;
+			steps++;
+			if (rd < 31u) vm->x[rd] = ((rn < 31u) ? vm->x[rn] : 0ull) * ((rm < 31u) ? vm->x[rm] : 0ull);
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xffe0fc00u) == 0x9bc07c00u) { /* UMULH Xd, Xn, Xm */
+			uint32_t rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u, rd = insn & 31u;
+			uint64_t hi = 0ull, lo = 0ull;
+			a64_u64_mul128((rn < 31u) ? vm->x[rn] : 0ull, (rm < 31u) ? vm->x[rm] : 0ull, &hi, &lo);
+			steps++;
+			if (rd < 31u) vm->x[rd] = hi;
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xbfe0fc00u) == 0xab000000u) { /* ADDS/SUBS Xd, Xn, Xm (shift=0) */
+			uint32_t is_sub = (insn >> 30) & 1u;
+			uint32_t rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u, rd = insn & 31u;
+			uint64_t r = a64_addsub((rn < 31u) ? vm->x[rn] : 0ull, (rm < 31u) ? vm->x[rm] : 0ull, (int)is_sub, 1, is_sub, 1, &vm->nzcv);
+			steps++;
+			if (rd < 31u) vm->x[rd] = r;
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xffe0fc00u) == 0x9a000000u) { /* ADC Xd, Xn, Xm */
+			uint32_t rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u, rd = insn & 31u;
+			uint64_t r = ((rn < 31u) ? vm->x[rn] : 0ull) + ((rm < 31u) ? vm->x[rm] : 0ull) + ((vm->nzcv & A64_NZCV_C) ? 1ull : 0ull);
+			steps++;
+			if (rd < 31u) vm->x[rd] = r;
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0x9fe0fc00u) == 0x8a000000u && ((insn >> 29) & 3u) != 3u) { /* AND/ORR/EOR Xd, Xn, Xm (shift=0, N=0) */
+			uint32_t opc = (insn >> 29) & 3u, rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u, rd = insn & 31u;
+			uint64_t a = (rn < 31u) ? vm->x[rn] : 0ull, b = (rm < 31u) ? vm->x[rm] : 0ull;
+			steps++;
+			if (rd < 31u) vm->x[rd] = (opc == 0u) ? (a & b) : (opc == 1u) ? (a | b) : (a ^ b);
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xffe00000u) == 0x93c00000u) { /* EXTR/ROR Xd, Xn, Xm, #imms */
+			uint32_t rm = (insn >> 16) & 31u, imms = (insn >> 10) & 0x3fu, rn = (insn >> 5) & 31u, rd = insn & 31u;
+			uint64_t a = (rn < 31u) ? vm->x[rn] : 0ull, b = (rm < 31u) ? vm->x[rm] : 0ull;
+			steps++;
+			if (rd < 31u) vm->x[rd] = (imms == 0u) ? b : ((b >> imms) | (a << (64u - imms)));
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xffc00000u) == 0xd3400000u) { /* UBFM 64-bit (LSL/LSR imm) */
+			uint32_t immr = (insn >> 16) & 0x3fu, imms = (insn >> 10) & 0x3fu, rn = (insn >> 5) & 31u, rd = insn & 31u;
+			uint64_t s = (rn < 31u) ? vm->x[rn] : 0ull;
+			steps++;
+			if (rd < 31u) vm->x[rd] = (imms == 63u) ? (s >> immr) : a64_bfm(vm->x[rd], s, 2u, immr, imms, 1);
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xffe00800u) == 0x9a800000u) { /* CSEL/CSINC Xd, Xn, Xm, cond */
+			uint32_t rn = (insn >> 5) & 31u, rm = (insn >> 16) & 31u, rd = insn & 31u, o2 = (insn >> 10) & 1u;
+			uint64_t r = a64_cond(vm->nzcv, (insn >> 12) & 0xfu)
+			    ? ((rn < 31u) ? vm->x[rn] : 0ull)
+			    : (o2 ? (((rm < 31u) ? vm->x[rm] : 0ull) + 1ull) : ((rm < 31u) ? vm->x[rm] : 0ull));
+			steps++;
+			if (rd < 31u) vm->x[rd] = r;
+			pc += 4ull;
+			continue;
+		}
+		if ((insn & 0xfffffc1fu) == 0xd61f0000u) { /* BR Xn */
+			uint32_t rn = (insn >> 5) & 31u;
+			steps++;
+			pc = (rn < 31u) ? vm->x[rn] : 0ull;
+			continue;
+		}
 		vm->pc = pc; vm->steps = steps;
 		int rc = a64_step_insn(vm, insn);
 		steps = vm->steps;
