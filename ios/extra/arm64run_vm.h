@@ -2782,6 +2782,18 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 			a64_spin_unlock(&sh_p->atomic_lock);
 			vm->pc = next_pc; return 0;
 		}
+		if (!is_vec && (insn & 0xff200400u) == 0xf8200400u) { /* ARMv8.3 LDRAA / LDRAB */
+			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u, w = (insn >> 11) & 1u;
+			uint32_t imm10 = (((insn >> 22) & 1u) << 9) | ((insn >> 12) & 0x1ffu);
+			int64_t off = a64_sext((uint64_t)imm10, 10u) << 3;
+			uint64_t base = a64_get_xsp(vm, rn) & A64_PAC_MASK;
+			uint64_t addr = (uint64_t)((int64_t)base + off);
+			uint8_t *hp = a64_g2h(vm, addr, 8u, 0);
+			if (!hp) return a64_fault(vm, -34, addr, insn);
+			a64_set_x(vm, rt, a64_ld64(hp), 1);
+			if (w) a64_set_xsp(vm, rn, addr, 1);
+			vm->pc = next_pc; return 0;
+		}
 		if (!is_vec && (insn & 0x3ffffc00u) == 0x38bfc000u) { /* ARMv8.3 RCpc LDAPRB / LDAPRH / LDAPR */
 			uint32_t size = (insn >> 30) & 3u, sz = 1u << size;
 			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u;
@@ -2897,14 +2909,19 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 		} else if (op1_bit == 1u && op2 == 0x6u) {
 			uint32_t opcode2 = (insn >> 10) & 0x3fu;
 			if (((insn >> 30) & 1u) == 1u) {
+				uint32_t op_hi = (insn >> 16) & 0x1fu;
 				uint64_t v = a64_get_x(vm, rn), res = 0ull;
-				if (opcode2 == 0x0u) { uint32_t bits = is64 ? 64u : 32u; for (uint32_t i = 0u; i < bits; i++) res = (res << 1) | ((v >> i) & 1ull); }
+				if (is64 && op_hi == 1u && opcode2 <= 0x11u) {
+					/* ARMv8.3-A PAC/AUT/XPAC (0xdac1____): pointer operand is Xd, non-crypto strip */
+					res = a64_get_x(vm, rd) & A64_PAC_MASK;
+				}
+				else if (op_hi != 0u) return a64_fault(vm, -40, vm->pc, insn);
+				else if (opcode2 == 0x0u) { uint32_t bits = is64 ? 64u : 32u; for (uint32_t i = 0u; i < bits; i++) res = (res << 1) | ((v >> i) & 1ull); }
 				else if (opcode2 == 0x1u) res = is64 ? (((v & 0x00ff00ff00ff00ffull) << 8) | ((v >> 8) & 0x00ff00ff00ff00ffull)) : (uint64_t)((((uint32_t)v & 0x00ff00ffu) << 8) | (((uint32_t)v >> 8) & 0x00ff00ffu));
 				else if (opcode2 == 0x2u) { res = (uint64_t)(((v & 0xffu) << 24) | ((v & 0xff00u) << 8) | ((v >> 8) & 0xff00u) | ((v >> 24) & 0xffu)); if (is64) { uint64_t hi = v >> 32; res |= (((hi & 0xffu) << 24) | ((hi & 0xff00u) << 8) | ((hi >> 8) & 0xff00u) | ((hi >> 24) & 0xffu)) << 32; } }
 				else if (opcode2 == 0x3u) { for (uint32_t i = 0u; i < 8u; i++) res = (res << 8) | ((v >> (i * 8u)) & 0xffull); }
 				else if (opcode2 == 0x4u) res = is64 ? a64_fp_clz64(v) : (a64_fp_clz64((uint64_t)(uint32_t)v) - 32u);
 				else if (opcode2 == 0x5u) { uint64_t top = is64 ? (v >> 63) : ((v >> 31) & 1ull); uint64_t x = top ? ~v : v; res = (is64 ? a64_fp_clz64(x) : (a64_fp_clz64((uint64_t)(uint32_t)x) - 32u)) - 1u; }
-				else if (opcode2 == 0x10u || opcode2 == 0x11u) res = a64_strip_pac(vm, v);
 				else return a64_fault(vm, -40, vm->pc, insn);
 				a64_set_x(vm, rd, res, is64);
 			} else {

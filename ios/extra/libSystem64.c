@@ -1436,7 +1436,7 @@ static int pthread_create_flags(uint64_t *out_tid, void *(*fn)(void *), void *ar
 		else __atomic_store_n(&tcb->in_use, 0u, __ATOMIC_RELEASE);
 		return err ? err : 11;
 	}
-	tcb->tid = (uint64_t)tid;
+	__atomic_store_n(&tcb->tid, (uint64_t)tid, __ATOMIC_RELEASE);
 	if (out_tid) *out_tid = (uint64_t)tid;
 	return 0;
 }
@@ -1450,7 +1450,7 @@ int ios18_pthread_join(uint64_t tid, void **out_ret) {
 	int err = 0;
 	return (int)sc6(A64_HC_THREAD_JOIN, (long)tid, (long)out_ret, 0, 0, 0, 0, &err);
 }
-uint64_t ios18_pthread_self(void) { return cur_tcb()->tid; }
+uint64_t ios18_pthread_self(void) { return __atomic_load_n(&cur_tcb()->tid, __ATOMIC_ACQUIRE); }
 int ios18_pthread_key_create(uint32_t *out_key, void (*dtor)(void *)) {
 	uint32_t k = __atomic_fetch_add(&g_next_key, 1u, __ATOMIC_RELAXED);
 	if (k >= 32u) return 11;
@@ -6667,3 +6667,76 @@ void *malloc(size_t n) { return ios18_malloc(n); }
 void *calloc(size_t nmemb, size_t sz) { return ios18_calloc(nmemb, sz); }
 void *realloc(void *p, size_t n) { return ios18_realloc(p, n); }
 void  free(void *p) { ios18_free(p); }
+
+/* ==== #542: All 20+1 missing standard unprefixed POSIX pthread_* exports ==== */
+int pthread_create(uint64_t *t, const void *a, void *(*fn)(void *), void *arg) { return ios18_pthread_create(t, a, fn, arg); }
+int pthread_detach(uint64_t t) { return ios18_pthread_detach(t); }
+int pthread_join(uint64_t t, void **r) { return ios18_pthread_join(t, r); }
+uint64_t pthread_self(void) { return ios18_pthread_self(); }
+int pthread_mutex_init(ios18_mutex_t *m, const void *a) { return ios18_pthread_mutex_init(m, a); }
+int pthread_mutex_destroy(ios18_mutex_t *m) { return ios18_pthread_mutex_destroy(m); }
+int pthread_mutex_lock(ios18_mutex_t *m) { return ios18_pthread_mutex_lock(m); }
+int pthread_mutex_trylock(ios18_mutex_t *m) { return ios18_pthread_mutex_trylock(m); }
+int pthread_mutex_unlock(ios18_mutex_t *m) { return ios18_pthread_mutex_unlock(m); }
+int pthread_cond_init(ios18_cond_t *c, const void *a) { return ios18_pthread_cond_init(c, a); }
+int pthread_cond_destroy(ios18_cond_t *c) { (void)c; return 0; }
+int pthread_cond_wait(ios18_cond_t *c, ios18_mutex_t *m) { return ios18_pthread_cond_wait(c, m); }
+int pthread_cond_timedwait(ios18_cond_t *c, ios18_mutex_t *m, const int64_t absts[2]) { return ios18_pthread_cond_timedwait(c, m, absts); }
+int pthread_cond_signal(ios18_cond_t *c) { return ios18_pthread_cond_signal(c); }
+int pthread_cond_broadcast(ios18_cond_t *c) { return ios18_pthread_cond_broadcast(c); }
+int pthread_rwlock_init(ios18_rwlock_t *rw, const void *a) { return ios18_pthread_rwlock_init(rw, a); }
+int pthread_rwlock_destroy(ios18_rwlock_t *rw) { return ios18_pthread_rwlock_destroy(rw); }
+int pthread_rwlock_rdlock(ios18_rwlock_t *rw) { return ios18_pthread_rwlock_rdlock(rw); }
+int pthread_rwlock_wrlock(ios18_rwlock_t *rw) { return ios18_pthread_rwlock_wrlock(rw); }
+int pthread_rwlock_unlock(ios18_rwlock_t *rw) { return ios18_pthread_rwlock_unlock(rw); }
+
+/* ==== #542: IDA-style wildcard AOB byte-pattern scanner for stripped iOS 18.0 Mach-O binaries ==== */
+static int aob_hex_nib(char c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+const uint8_t *ios18_scan_pattern(
+	const uint8_t *buf, size_t buf_len,
+	const uint8_t *pat, const char *mask, size_t pat_len)
+{
+	if (!buf || !pat || pat_len == 0ul || pat_len > buf_len) return (const uint8_t *)0;
+	size_t lim = buf_len - pat_len;
+	for (size_t i = 0ul; i <= lim; i++) {
+		size_t j = 0ul;
+		for (; j < pat_len; j++) {
+			if (mask && mask[j] == '?') continue;
+			if (buf[i + j] != pat[j]) break;
+		}
+		if (j == pat_len) return buf + i;
+	}
+	return (const uint8_t *)0;
+}
+const uint8_t *ios18_scan_image_pattern(
+	const void *mhp, const char *segname, const char *sectname, const char *ida_sig)
+{
+	if (!mhp || !segname || !sectname || !ida_sig) return (const uint8_t *)0;
+	uint8_t pat[64]; char mask[65]; size_t plen = 0ul;
+	const char *p = ida_sig;
+	while (*p && plen < 64ul) {
+		while (*p == ' ' || *p == '\t') p++;
+		if (!*p) break;
+		if (*p == '?') {
+			pat[plen] = 0u; mask[plen] = '?'; plen++;
+			p++; if (*p == '?') p++;
+		} else {
+			int hi = aob_hex_nib(p[0]), lo = p[1] ? aob_hex_nib(p[1]) : -1;
+			if (hi < 0 || lo < 0) return (const uint8_t *)0;
+			pat[plen] = (uint8_t)((hi << 4) | lo); mask[plen] = 'x'; plen++;
+			p += 2;
+		}
+	}
+	mask[plen] = '\0';
+	if (plen == 0ul) return (const uint8_t *)0;
+	unsigned long ssz = 0ul;
+	const uint8_t *base = getsegmentdata(mhp, segname, &ssz);
+	if (!sectname[0]) return ios18_scan_pattern(base, (size_t)ssz, pat, mask, plen);
+	base = getsectiondata(mhp, segname, sectname, &ssz);
+	return ios18_scan_pattern(base, (size_t)ssz, pat, mask, plen);
+}

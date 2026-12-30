@@ -391,6 +391,19 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_tweak64"
 echo "  /extra/ios18_tweak64: $(wc -c < "${EXTRA_STAGE}/ios18_tweak64") bytes (arm64 Substrate/MSFind/chain-hook tweak64)"
+
+# Unprefixed POSIX pthread_*, IDA wildcard AOB scanner + MSHookFunction & ARMv8.3-A PAC/AUT/XPAC/LDRAA (#542)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_aob64.mm" -o "${STAGE_DIR}/ios18_aob64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_aob64" "${STAGE_DIR}/ios18_aob64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_aob64"
+echo "  /extra/ios18_aob64: $(wc -c < "${EXTRA_STAGE}/ios18_aob64") bytes (arm64 pthread/AOB/PAC aob64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

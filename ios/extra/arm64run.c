@@ -483,6 +483,10 @@ void host_syscall64(struct arm64_vm *vm) {
 		ts->vm.x[30] = A64_RET_SENTINEL;
 		ts->vm.sp = (sbase + A64_STACK_SIZE - 256ull) & ~15ull;
 		ts->vm.tpidr_el0 = tcb;
+		if (tcb) {
+			uint8_t *tcb_hp = a64_g2h(vm, tcb, 8u, 1);
+			if (tcb_hp) a64_st64(tcb_hp, (uint64_t)(slot + 2u));
+		}
 		ts->retval = 0ull; ts->done = 0u; ts->detached = (flags & 1ull) ? 1u : 0u; ts->active = 1u;
 		g_spawn_slot = (uint32_t)slot; g_spawn_ack = 0u;
 		a64_dmb();
