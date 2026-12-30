@@ -253,6 +253,10 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_CURL_MSHOOK_OK!' in txt
     assert 'CON:IOS18_CURL_KERNEL_OK!' in txt
     assert re.search(r'CON:JIT_STAT ios18_curl64 blk=\d+ fl=\d+ pct=\d+% dis=0!', txt)
+    assert 'CON:IOS18_ECO2_BUNDLE_OK!' in txt
+    assert 'CON:IOS18_ECO2_LIBS_OK!' in txt
+    assert 'CON:IOS18_ECO2_LV_HOOK_OK!' in txt
+    assert 'CON:IOS18_ECO2_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -399,6 +403,10 @@ assert 'CON:IOS18_CURL_HTTPS_GZIP_OK!' in txt
 assert 'CON:IOS18_CURL_MSHOOK_OK!' in txt
 assert 'CON:IOS18_CURL_KERNEL_OK!' in txt
 assert re.search(r'CON:JIT_STAT ios18_curl64 blk=\d+ fl=\d+ pct=\d+% dis=0!', txt)
+assert 'CON:IOS18_ECO2_BUNDLE_OK!' in txt
+assert 'CON:IOS18_ECO2_LIBS_OK!' in txt
+assert 'CON:IOS18_ECO2_LV_HOOK_OK!' in txt
+assert 'CON:IOS18_ECO2_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

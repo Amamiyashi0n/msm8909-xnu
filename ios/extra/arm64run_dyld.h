@@ -407,6 +407,14 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 		return "/extra/libz.1.dylib";
 	if (a64_streq(name, "/usr/lib/libmbedtls.dylib"))
 		return "/extra/libmbedtls.dylib";
+	if (a64_streq(name, "/usr/lib/libbz2.1.0.dylib") ||
+	    a64_streq(name, "/usr/lib/libbz2.dylib"))
+		return "/extra/libbz2.1.0.dylib";
+	if (a64_streq(name, "/usr/lib/libexpat.1.dylib") ||
+	    a64_streq(name, "/usr/lib/libexpat.dylib"))
+		return "/extra/libexpat.1.dylib";
+	if (a64_streq(name, "/usr/lib/libjson-c.dylib"))
+		return "/extra/libjson-c.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";

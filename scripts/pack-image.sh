@@ -512,7 +512,82 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/lib
 strip -x "${EXTRA_STAGE}/libmbedtls.dylib" 2>/dev/null || true
 echo "  /extra/libmbedtls.dylib: $(wc -c < "${EXTRA_STAGE}/libmbedtls.dylib") bytes (unmodified upstream mbedTLS 2.28.0)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 6 system dylibs (#545/#547)
+# Unmodified upstream bzip2 1.0.8 (/usr/lib/libbz2.1.0.dylib) inside shared cache (#548)
+BZ2_TARBALL="${BZ2_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/bzip2-1.0.8.tar.gz}"
+BZ2_SHA256="ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269"
+test -f "${BZ2_TARBALL}" || { echo "[ERROR] bzip2 1.0.8 tarball missing: ${BZ2_TARBALL}" >&2; exit 1; }
+echo "${BZ2_SHA256}  ${BZ2_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/eco2_inc" "${STAGE_DIR}/bz2_build" "${STAGE_DIR}/bz2_obj"
+mkdir -p "${STAGE_DIR}/eco2_inc" "${STAGE_DIR}/bz2_build" "${STAGE_DIR}/bz2_obj"
+tar -xzf "${BZ2_TARBALL}" -C "${STAGE_DIR}/bz2_build"
+BZ2_SRC="${STAGE_DIR}/bz2_build/bzip2-1.0.8"
+printf 'void bz_internal_error(int errcode) { (void)errcode; for (;;) {} }\n' > "${STAGE_DIR}/eco2_inc/bz_glue.c"
+BZ2_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DBZ_NO_STDIO -w
+  -isystem "${CLANG_RES_INC}" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+  -I"${BZ2_SRC}"
+)
+for f in blocksort bzlib compress crctable decompress huffman randtable; do
+  clang "${BZ2_CFLAGS[@]}" -c "${BZ2_SRC}/${f}.c" -o "${STAGE_DIR}/bz2_obj/${f}.o"
+done
+clang "${BZ2_CFLAGS[@]}" -c "${STAGE_DIR}/eco2_inc/bz_glue.c" -o "${STAGE_DIR}/bz2_obj/bz_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libbz2.1.0.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libbz2.1.0.dylib" "${STAGE_DIR}/bz2_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libbz2.1.0.dylib" 2>/dev/null || true
+echo "  /extra/libbz2.1.0.dylib: $(wc -c < "${EXTRA_STAGE}/libbz2.1.0.dylib") bytes (unmodified upstream bzip2 1.0.8)"
+
+# Unmodified upstream expat 2.4.7 (/usr/lib/libexpat.1.dylib) inside shared cache (#548)
+EXPAT_TARBALL="${EXPAT_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/expat-2.4.7.tar.bz2}"
+EXPAT_SHA256="e149bdd8b90254c62b3d195da53a09bd531a4d63a963b0d8a5268d48dd2f6a65"
+test -f "${EXPAT_TARBALL}" || { echo "[ERROR] expat 2.4.7 tarball missing: ${EXPAT_TARBALL}" >&2; exit 1; }
+echo "${EXPAT_SHA256}  ${EXPAT_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/expat_build" "${STAGE_DIR}/expat_obj"
+mkdir -p "${STAGE_DIR}/expat_build" "${STAGE_DIR}/expat_obj"
+tar -xjf "${EXPAT_TARBALL}" -C "${STAGE_DIR}/expat_build"
+EXPAT_SRC="${STAGE_DIR}/expat_build/expat-2.4.7"
+cp "${IOS_DIR}/extra/ios18_expat_config.h" "${STAGE_DIR}/eco2_inc/expat_config.h"
+EXPAT_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_EXPAT_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/eco2_inc" -I"${IOS_DIR}/extra/ios18_curl_inc"
+  -isystem "${IOS_DIR}/extra/ios18_sdk_inc" -I"${EXPAT_SRC}/lib"
+)
+for f in xmlparse xmlrole xmltok; do
+  clang "${EXPAT_CFLAGS[@]}" -c "${EXPAT_SRC}/lib/${f}.c" -o "${STAGE_DIR}/expat_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libexpat.1.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libexpat.1.dylib" "${STAGE_DIR}/expat_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libexpat.1.dylib" 2>/dev/null || true
+echo "  /extra/libexpat.1.dylib: $(wc -c < "${EXTRA_STAGE}/libexpat.1.dylib") bytes (unmodified upstream expat 2.4.7)"
+
+# Unmodified upstream json-c 0.15 (/usr/lib/libjson-c.dylib) inside shared cache (#548)
+JSONC_TARBALL="${JSONC_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/json-c-0.15-nodoc.tar.gz}"
+JSONC_SHA256="99bca4f944b8ced8ae0bbc6310d6a3528ca715e69541793a1ef51f8c5b4b0878"
+test -f "${JSONC_TARBALL}" || { echo "[ERROR] json-c 0.15 tarball missing: ${JSONC_TARBALL}" >&2; exit 1; }
+echo "${JSONC_SHA256}  ${JSONC_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/jsonc_build" "${STAGE_DIR}/jsonc_obj"
+mkdir -p "${STAGE_DIR}/jsonc_build" "${STAGE_DIR}/jsonc_obj"
+tar -xzf "${JSONC_TARBALL}" -C "${STAGE_DIR}/jsonc_build"
+JSONC_SRC="${STAGE_DIR}/jsonc_build/json-c-0.15"
+cp "${IOS_DIR}/extra/ios18_jsonc_config.h" "${STAGE_DIR}/eco2_inc/config.h"
+printf '#define JSON_C_HAVE_INTTYPES_H 1\n' > "${STAGE_DIR}/eco2_inc/json_config.h"
+JSONC_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/eco2_inc" -I"${IOS_DIR}/extra/ios18_curl_inc"
+  -isystem "${IOS_DIR}/extra/ios18_sdk_inc" -I"${JSONC_SRC}"
+)
+for f in arraylist debug json_c_version json_object json_object_iterator json_pointer json_tokener json_util json_visit linkhash printbuf; do
+  clang "${JSONC_CFLAGS[@]}" -c "${JSONC_SRC}/${f}.c" -o "${STAGE_DIR}/jsonc_obj/${f}.o"
+done
+clang "${JSONC_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_eco2_glue.c" -o "${STAGE_DIR}/jsonc_obj/ios18_eco2_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libjson-c.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libjson-c.dylib" "${STAGE_DIR}/jsonc_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libjson-c.dylib" 2>/dev/null || true
+echo "  /extra/libjson-c.dylib: $(wc -c < "${EXTRA_STAGE}/libjson-c.dylib") bytes (unmodified upstream json-c 0.15)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 9 system dylibs (#545/#547/#548)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -520,8 +595,32 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/Foundation64.dylib" \
   "${EXTRA_STAGE}/UIKit64.dylib" \
   "${EXTRA_STAGE}/libz.1.dylib" \
-  "${EXTRA_STAGE}/libmbedtls.dylib"
+  "${EXTRA_STAGE}/libmbedtls.dylib" \
+  "${EXTRA_STAGE}/libbz2.1.0.dylib" \
+  "${EXTRA_STAGE}/libexpat.1.dylib" \
+  "${EXTRA_STAGE}/libjson-c.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
+
+# Real bundle Info.plist parsed by NSBundle.mainBundle (#548)
+cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.msm8909.ios18.runtime</string>
+	<key>CFBundleDisplayName</key>
+	<string>MSM8909 iOS 18</string>
+	<key>CFBundleShortVersionString</key>
+	<string>18.0</string>
+	<key>MinimumOSVersion</key>
+	<string>18.0</string>
+	<key>MSM8909SharedCacheCount</key>
+	<string>9</string>
+</dict>
+</plist>
+PLIST
+chmod 0644 "${EXTRA_STAGE}/Info.plist"
 
 # QARMA-64 PAC + dyld_v1 arm64e shared cache + IOKit64 + software Metal64 3D + SwiftUI64 (#545)
 clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
@@ -585,7 +684,19 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_stri
 chmod 0755 "${EXTRA_STAGE}/ios18_curl64"
 echo "  /extra/ios18_curl64: $(wc -c < "${EXTRA_STAGE}/ios18_curl64") bytes (unmodified upstream curl 7.83.1 + DSC mbedTLS/zlib)"
 
-# Sign all thin arm64 Mach-O-64 executables with real Apple LC_CODE_SIGNATURE (SHA-256 4KB pages, CDHash) (#547)
+# Real /extra/Info.plist + 9-image DSC (bzip2/expat/json-c) + MSHookFunction + Library Validation (#548)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -c "${IOS_DIR}/extra/ios18_eco2_64.mm" -o "${STAGE_DIR}/ios18_eco2_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_eco2_64" "${STAGE_DIR}/ios18_eco2_64.o" \
+  "${EXTRA_STAGE}/libbz2.1.0.dylib" "${EXTRA_STAGE}/libexpat.1.dylib" "${EXTRA_STAGE}/libjson-c.dylib" \
+  "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_eco2_64"
+echo "  /extra/ios18_eco2_64: $(wc -c < "${EXTRA_STAGE}/ios18_eco2_64") bytes (arm64 Info.plist/bz2/expat/json-c/LV eco2_64)"
+
+# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547/#548)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
@@ -593,18 +704,23 @@ for bin in "${EXTRA_STAGE}"/ios18_*; do
   case "${bn}" in
     *.dylib|ios18_univ) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
   fi
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables (with entitlements on cs64/curl64)"
+for plug in ios18_plug64.dylib ios18_hook64.dylib; do
+  python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
+done
+echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64)"
 
-# True iOS 18 shared-cache-only layout (#546/#547): drop all 6 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546/#547/#548): drop all 9 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
-      "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib"
+      "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
+      "${EXTRA_STAGE}/libbz2.1.0.dylib" "${EXTRA_STAGE}/libexpat.1.dylib" \
+      "${EXTRA_STAGE}/libjson-c.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

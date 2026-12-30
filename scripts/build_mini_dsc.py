@@ -35,20 +35,25 @@ def macho_vm_span(data: bytes) -> int:
     return page_up(hi - lo)
 
 def main() -> int:
-    if len(sys.argv) not in (6, 7, 8):
-        print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [libz.1.dylib] [libmbedtls.dylib]", file=sys.stderr)
+    if len(sys.argv) < 6 or len(sys.argv) > 11:
+        print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [libz] [libmbedtls] [libbz2] [libexpat] [libjson-c]", file=sys.stderr)
         return 2
     out_path = sys.argv[1]
+    opt_names = [
+        "/usr/lib/libz.1.dylib",
+        "/usr/lib/libmbedtls.dylib",
+        "/usr/lib/libbz2.1.0.dylib",
+        "/usr/lib/libexpat.1.dylib",
+        "/usr/lib/libjson-c.dylib",
+    ]
     specs = [
         ("/usr/lib/libSystem.B.dylib", sys.argv[2]),
         ("/usr/lib/libobjc.A.dylib", sys.argv[3]),
         ("/System/Library/Frameworks/Foundation.framework/Foundation", sys.argv[4]),
         ("/System/Library/Frameworks/UIKit.framework/UIKit", sys.argv[5]),
     ]
-    if len(sys.argv) >= 7:
-        specs.append(("/usr/lib/libz.1.dylib", sys.argv[6]))
-    if len(sys.argv) >= 8:
-        specs.append(("/usr/lib/libmbedtls.dylib", sys.argv[7]))
+    for idx, fpath in enumerate(sys.argv[6:]):
+        specs.append((opt_names[idx], fpath))
     blobs = []
     for install_name, fpath in specs:
         data = open(fpath, "rb").read()

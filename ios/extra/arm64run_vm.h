@@ -98,11 +98,20 @@ struct a64_tlv_tmpl {
 
 #include "arm64run_pac.h"
 
+struct a64_inval_ent {
+	uint64_t va;
+	uint32_t len;
+	uint32_t _pad;
+};
+#define A64_INVAL_RING_SZ 16u
+
 struct arm64_shared {
 	volatile uint32_t vm_lock;
 	volatile uint32_t atomic_lock;
 	volatile uint32_t vm_epoch;
 	volatile uint32_t code_epoch;
+	volatile uint32_t inval_seq;
+	struct a64_inval_ent inval_ring[A64_INVAL_RING_SZ];
 	uint64_t excl_seq;
 	struct arm64_seg segs[A64_MAX_SEGS];
 	volatile uint32_t nsegs;
@@ -403,7 +412,11 @@ static inline int a64_guest_munmap(struct arm64_vm *vm, uint64_t gva, uint64_t l
 			}
 			a64_dmb();
 			if (old_prot & 4u) {
-				sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
+				uint32_t sidx = sh->inval_seq & (A64_INVAL_RING_SZ - 1u);
+				sh->inval_ring[sidx].va = gva;
+				sh->inval_ring[sidx].len = (uint32_t)((len > 0x01000000ull) ? 0x01000000ull : len);
+				a64_dmb();
+				sh->inval_seq++;
 			}
 			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			break;
@@ -425,7 +438,11 @@ static inline int a64_guest_mprotect(struct arm64_vm *vm, uint64_t gva, uint64_t
 			s->prot = prot & 7u;
 			a64_dmb();
 			if ((old_prot | s->prot) & 4u) {
-				sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
+				uint32_t sidx = sh->inval_seq & (A64_INVAL_RING_SZ - 1u);
+				sh->inval_ring[sidx].va = gva;
+				sh->inval_ring[sidx].len = (uint32_t)((len > 0x01000000ull) ? 0x01000000ull : len);
+				a64_dmb();
+				sh->inval_seq++;
 			}
 			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			a64_spin_unlock(&sh->vm_lock);

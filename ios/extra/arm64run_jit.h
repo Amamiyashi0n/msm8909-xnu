@@ -82,6 +82,7 @@ struct a64_jit_ctx {
 	uint32_t code_is_rx;   /* 1 when RX alias active */
 	uint32_t task_port;
 	uint32_t epoch;       /* matches sh->code_epoch */
+	uint32_t inval_seq;   /* matches sh->inval_seq */
 	uint32_t gen;
 	uint32_t disabled;
 	uint32_t blocks_compiled;
@@ -287,6 +288,21 @@ static inline void a64_jit_flush(struct a64_jit_ctx *jc, uint32_t new_ep) {
 	jc->js.ep = new_ep;
 	jc->flushes++;
 	a64_zero(jc->prof, sizeof(jc->prof));
+}
+
+static inline void a64_jit_inval_range(struct a64_jit_ctx *jc, uint64_t va, uint32_t len) {
+	if (len == 0u || len > 0x01000000u) { a64_jit_flush(jc, jc->epoch); return; }
+	uint64_t pad = (uint64_t)A64_JIT_MAX_INSNS * 4ull;
+	uint64_t lo = (va > pad) ? (va - pad) : 0ull;
+	uint64_t hi = va + (uint64_t)len;
+	if (hi < va) { a64_jit_flush(jc, jc->epoch); return; }
+	for (uint32_t i = 0u; i < A64_JIT_TBL_SZ; i++) {
+		uint64_t gpc = jc->tbl[i].gpc;
+		if (gpc != 0ull && jc->tbl[i].gen == jc->gen && gpc >= lo && gpc < hi) {
+			jc->tbl[i].gpc = 0ull;
+			jc->tbl[i].gen = 0u;
+		}
+	}
 }
 
 /* ---- ARMv7 ARM32 pure-C instruction emitter (100% 0-blx!) ---- */

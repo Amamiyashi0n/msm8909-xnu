@@ -250,6 +250,16 @@ uint64_t host_dsc_base(const char *path) {
 	return e ? e->cache_va : 0ull;
 }
 
+static int try_load_verified(const char *path, uint8_t *out_buf, uint32_t cap, uint32_t *out_sz, char out_path[128]) {
+	if (try_load_path(path, out_buf, cap, out_sz, out_path) != 0) return 1;
+	struct a64_cs_info dcs;
+	if (a64_cs_verify(out_buf, *out_sz, &dcs) < 0 || !dcs.present) {
+		con_puts("ARM64RUN_LV_REJECT!");
+		return -1;
+	}
+	return 0;
+}
+
 int host_load_dylib_ex(
 	const char *install_name,
 	const struct a64_loaded_img *loader,
@@ -265,7 +275,10 @@ int host_load_dylib_ex(
 		return 0;
 	}
 	const char *canon = a64_canon_sys_dylib(install_name);
-	if (canon) return try_load_path(canon, out_buf, cap, out_sz, out_path);
+	if (canon) {
+		int rc = try_load_verified(canon, out_buf, cap, out_sz, out_path);
+		return (rc == 0) ? 0 : -1;
+	}
 
 	char loader_dir[128], exe_dir[128], cand[128];
 	dirname_of((loader && loader->resolved_path[0]) ? loader->resolved_path : "/extra", loader_dir);
@@ -273,7 +286,8 @@ int host_load_dylib_ex(
 
 	if (a64_starts_with(install_name, "@loader_path/") || a64_starts_with(install_name, "@executable_path/")) {
 		expand_token_path(install_name, loader_dir, exe_dir, cand);
-		if (try_load_path(cand, out_buf, cap, out_sz, out_path) == 0) return 0;
+		int rc = try_load_verified(cand, out_buf, cap, out_sz, out_path);
+		if (rc <= 0) return rc;
 	}
 	if (a64_starts_with(install_name, "@rpath/")) {
 		const char *tail = install_name + 6;
@@ -285,15 +299,19 @@ int host_load_dylib_ex(
 				expand_token_path(imgs[k]->rpaths[r], loader_dir, exe_dir, base);
 				char *p = cand, *end = cand + 127;
 				p = m_put_str(p, end, base); p = m_put_str(p, end, tail); *p = '\0';
-				if (try_load_path(cand, out_buf, cap, out_sz, out_path) == 0) return 0;
+				int rc = try_load_verified(cand, out_buf, cap, out_sz, out_path);
+				if (rc <= 0) return rc;
 			}
 		}
 	}
-	if (try_load_path(install_name, out_buf, cap, out_sz, out_path) == 0) return 0;
+	{
+		int rc = try_load_verified(install_name, out_buf, cap, out_sz, out_path);
+		if (rc <= 0) return rc;
+	}
 	{
 		char *p = cand, *end = cand + 127;
 		p = m_put_str(p, end, "/extra/"); p = m_put_str(p, end, a64_basename(install_name)); *p = '\0';
-		return try_load_path(cand, out_buf, cap, out_sz, out_path);
+		return (try_load_verified(cand, out_buf, cap, out_sz, out_path) == 0) ? 0 : -1;
 	}
 }
 
@@ -399,8 +417,11 @@ void host_syscall64(struct arm64_vm *vm) {
 		uint64_t h = a64_dlopen_runtime(vm, path, &g_main_img, g_dylib_imgs, g_img_arena, sizeof(g_img_arena), &g_arena_used, g_dylib_bufs, A64_DYLIB_BUF_STRIDE);
 		if (h != 0ull) {
 			a64_spin_lock(&sh->vm_lock);
+			uint32_t sidx = sh->inval_seq & (A64_INVAL_RING_SZ - 1u);
+			sh->inval_ring[sidx].va = g_dylib_imgs[h - 1u].text_base;
+			sh->inval_ring[sidx].len = 0x00100000u;
 			a64_dmb();
-			sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
+			sh->inval_seq++;
 			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			a64_spin_unlock(&sh->vm_lock);
 		}
@@ -562,13 +583,18 @@ void host_syscall64(struct arm64_vm *vm) {
 		a64_spin_lock(&g_thr_lock); ts->active = 0u; a64_spin_unlock(&g_thr_lock);
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
 	}
-	case A64_HC_ICACHE_INVAL:
+	case A64_HC_ICACHE_INVAL: {
+		uint64_t iva = a64_strip_pac(vm, vm->x[0]);
+		uint64_t ilen = vm->x[1];
 		a64_spin_lock(&sh->vm_lock);
+		uint32_t sidx = sh->inval_seq & (A64_INVAL_RING_SZ - 1u);
+		sh->inval_ring[sidx].va = iva;
+		sh->inval_ring[sidx].len = (uint32_t)((ilen > 0x01000000ull) ? 0x01000000ull : ilen);
 		a64_dmb();
-		sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
-		sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
+		sh->inval_seq++;
 		a64_spin_unlock(&sh->vm_lock);
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
+	}
 	case A64_HC_YIELD:
 		host_swtch_pri();
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
@@ -1398,6 +1424,20 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 		cep = sh->code_epoch ? sh->code_epoch : 1u;
 		if (__builtin_expect(cep != jc->epoch, 0)) {
 			a64_jit_flush(jc, cep);
+			jc->inval_seq = sh->inval_seq;
+			if (a64_g2h(vm, vm->sp, 16u, 1)) jit_sync_seg(jc, vm, ep, 1);
+		} else if (__builtin_expect(sh->inval_seq != jc->inval_seq, 0)) {
+			uint32_t target_seq = sh->inval_seq;
+			uint32_t diff = target_seq - jc->inval_seq;
+			if (diff > A64_INVAL_RING_SZ) {
+				a64_jit_flush(jc, cep);
+			} else {
+				for (uint32_t q = jc->inval_seq; q != target_seq; q++) {
+					uint32_t sidx = q & (A64_INVAL_RING_SZ - 1u);
+					a64_jit_inval_range(jc, sh->inval_ring[sidx].va, sh->inval_ring[sidx].len);
+				}
+			}
+			jc->inval_seq = target_seq;
 			if (a64_g2h(vm, vm->sp, 16u, 1)) jit_sync_seg(jc, vm, ep, 1);
 		}
 		uint64_t pc = vm->pc;
