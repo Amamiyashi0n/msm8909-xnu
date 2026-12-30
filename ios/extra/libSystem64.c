@@ -6198,9 +6198,11 @@ const uint8_t *getsectiondata(const void *mhp, const char *segname, const char *
 
 struct ios18_hook_slot {
 	uint8_t  used;
+	uint8_t  depth;
 	void    *target;
 	uint8_t  orig[16];
 	void    *tramp;
+	void    *chain[4]; /* [0]=det1, [1]=det2, ... LIFO unhook (#541) */
 };
 static struct ios18_hook_slot g_hooks[16];
 static os_unfair_lock g_hook_lk = { 0u };
@@ -6234,7 +6236,22 @@ int ios18_hook_function(void *target, void *replacement, void **out_orig) {
 	os_unfair_lock_lock(&g_hook_lk);
 	int slot = -1;
 	for (int i = 0; i < 16; i++) {
-		if (g_hooks[i].used && g_hooks[i].target == target) { os_unfair_lock_unlock(&g_hook_lk); return -2; }
+		if (g_hooks[i].used && g_hooks[i].target == target) {
+			/* Chained re-hook on already-hooked target: swap 8-byte literal target atomically (#541) */
+			if (g_hooks[i].depth >= 4u) { os_unfair_lock_unlock(&g_hook_lk); return -2; }
+			uint64_t tva = (uint64_t)(unsigned long)target;
+			void *tpage = (void *)(unsigned long)(tva & ~0xfffull);
+			if (mprotect(tpage, 4096ul, 7 /* RWX */) != 0) { os_unfair_lock_unlock(&g_hook_lk); return -5; }
+			void *prev = g_hooks[i].chain[g_hooks[i].depth - 1u];
+			uint64_t rval = (uint64_t)(unsigned long)replacement;
+			ios18_memcpy((uint8_t *)target + 8, &rval, 8ul);
+			(void)mprotect(tpage, 4096ul, 5 /* RX */);
+			sys_icache_invalidate(target, 16ul);
+			g_hooks[i].chain[g_hooks[i].depth++] = replacement;
+			if (out_orig) *out_orig = prev;
+			os_unfair_lock_unlock(&g_hook_lk);
+			return 0;
+		}
 		if (!g_hooks[i].used && slot < 0) slot = i;
 	}
 	if (slot < 0) { os_unfair_lock_unlock(&g_hook_lk); return -3; }
@@ -6267,6 +6284,11 @@ int ios18_hook_function(void *target, void *replacement, void **out_orig) {
 			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
 			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
 			code[ci++] = 0xb9400200u | rt; /* ldr Wt, [x16] */
+		} else if ((insn & 0xff000000u) == 0x98000000u) { /* LDRSW Xt, literal */
+			uint32_t rt = insn & 31u;
+			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+			code[ci++] = 0xb9800200u | rt; /* ldrsw Xt, [x16] */
 		} else if ((insn & 0x7c000000u) == 0x14000000u) { /* B / BL #imm26 */
 			int64_t off = hk_sext(insn & 0x03ffffffu, 26u) << 2;
 			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
@@ -6317,8 +6339,10 @@ int ios18_hook_function(void *target, void *replacement, void **out_orig) {
 	sys_icache_invalidate(target, 16ul);
 
 	g_hooks[slot].used = 1u;
+	g_hooks[slot].depth = 1u;
 	g_hooks[slot].target = target;
 	g_hooks[slot].tramp = tramp;
+	g_hooks[slot].chain[0] = replacement;
 	if (out_orig) *out_orig = tramp;
 	os_unfair_lock_unlock(&g_hook_lk);
 	return 0;
@@ -6331,17 +6355,34 @@ int ios18_unhook_function(void *target) {
 			uint64_t tva = (uint64_t)(unsigned long)target;
 			void *tpage = (void *)(unsigned long)(tva & ~0xfffull);
 			if (mprotect(tpage, 4096ul, 7 /* RWX */) != 0) { os_unfair_lock_unlock(&g_hook_lk); return -2; }
+			if (g_hooks[i].depth > 1u) {
+				g_hooks[i].depth--;
+				uint64_t prev = (uint64_t)(unsigned long)g_hooks[i].chain[g_hooks[i].depth - 1u];
+				ios18_memcpy((uint8_t *)target + 8, &prev, 8ul);
+				(void)mprotect(tpage, 4096ul, 5 /* RX */);
+				sys_icache_invalidate(target, 16ul);
+				os_unfair_lock_unlock(&g_hook_lk);
+				return 0;
+			}
 			ios18_memcpy(target, g_hooks[i].orig, 16ul);
 			(void)mprotect(tpage, 4096ul, 5 /* RX */);
 			sys_icache_invalidate(target, 16ul);
 			(void)munmap(g_hooks[i].tramp, 4096ul);
-			g_hooks[i].used = 0u; g_hooks[i].target = (void *)0; g_hooks[i].tramp = (void *)0;
+			g_hooks[i].used = 0u; g_hooks[i].depth = 0u; g_hooks[i].target = (void *)0; g_hooks[i].tramp = (void *)0;
 			os_unfair_lock_unlock(&g_hook_lk);
 			return 0;
 		}
 	}
 	os_unfair_lock_unlock(&g_hook_lk);
 	return -3;
+}
+int ios18_hook_depth(void *target) {
+	if (!target) return 0;
+	os_unfair_lock_lock(&g_hook_lk);
+	int d = 0;
+	for (int i = 0; i < 16; i++) if (g_hooks[i].used && g_hooks[i].target == target) { d = (int)g_hooks[i].depth; break; }
+	os_unfair_lock_unlock(&g_hook_lk);
+	return d;
 }
 
 /* ==== #540: getsegmentdata, Mach-O build/UUID inspector & fishhook-style rebind_symbols() ==== */
@@ -6558,3 +6599,71 @@ int rebind_symbols(struct ios18_rebinding rebindings[], size_t rebindings_nel) {
 	os_unfair_lock_unlock(&g_fh_lk);
 	return 0;
 }
+
+/* ==== #541: CydiaSubstrate / ElleKit compatibility ABI (MSHookFunction, MSGetImageByName, MSFindSymbol) ==== */
+void MSHookFunction(void *symbol, void *replace, void **result) {
+	if (ios18_hook_function(symbol, replace, result) != 0 && result) *result = (void *)0;
+}
+const void *MSGetImageByName(const char *file) {
+	if (!file || !file[0]) return (const void *)0;
+	const char *fb = file;
+	for (size_t k = 0ul; file[k]; k++) if (file[k] == '/') fb = file + k + 1ul;
+	uint32_t n = ios18_dyld_image_count();
+	for (uint32_t i = 0u; i < n; i++) {
+		const char *nm = _dyld_get_image_name(i);
+		if (!nm) continue;
+		const char *nb = nm;
+		for (size_t k = 0ul; nm[k]; k++) if (nm[k] == '/') nb = nm + k + 1ul;
+		if (ios18_strcmp(nm, file) == 0 || ios18_strcmp(nb, fb) == 0)
+			return ios18_dyld_get_image_header(i);
+	}
+	return (const void *)0;
+}
+void *MSFindSymbol(const void *image, const char *name) {
+	if (!name || !name[0]) return (void *)0;
+	if (!image) return ios18_dlsym((void *)-2 /* RTLD_DEFAULT */, name);
+	const uint8_t *hdr = (const uint8_t *)image;
+	if (*(const uint32_t *)hdr != 0xfeedfacfu) return (void *)0;
+	uint32_t ncmds = *(const uint32_t *)(hdr + 16), off = 32u;
+	uint64_t text_vm = 0ull, le_vm = 0ull, le_foff = 0ull; int have_tx = 0, have_le = 0;
+	uint32_t symoff = 0u, nsyms = 0u, stroff = 0u, strsz = 0u;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off), csz = *(const uint32_t *)(hdr + off + 4);
+		if (csz < 8u) break;
+		if (cmd == 0x19u && csz >= 72u) {
+			const char *sn = (const char *)(hdr + off + 8);
+			uint64_t vmaddr = *(const uint64_t *)(hdr + off + 24);
+			uint64_t fileoff = *(const uint64_t *)(hdr + off + 40);
+			if (!have_tx && fileoff == 0ull && ios18_strncmp(sn, "__TEXT", 6ul) == 0) { text_vm = vmaddr; have_tx = 1; }
+			if (ios18_strncmp(sn, "__LINKEDIT", 10ul) == 0) { le_vm = vmaddr; le_foff = fileoff; have_le = 1; }
+		} else if (cmd == 0x02u /* LC_SYMTAB */ && csz >= 24u) {
+			symoff = *(const uint32_t *)(hdr + off + 8);
+			nsyms = *(const uint32_t *)(hdr + off + 12);
+			stroff = *(const uint32_t *)(hdr + off + 16);
+			strsz = *(const uint32_t *)(hdr + off + 20);
+		}
+		off += csz;
+	}
+	if (!have_le || nsyms == 0u || strsz == 0u) return (void *)0;
+	uint64_t slide = have_tx ? ((uint64_t)(unsigned long)hdr - text_vm) : 0ull;
+	uint64_t le_base = slide + le_vm - le_foff;
+	const struct fh_nlist64 *symtab = (const struct fh_nlist64 *)(unsigned long)(le_base + symoff);
+	const char *strtab = (const char *)(unsigned long)(le_base + stroff);
+	const char *bare = (name[0] == '_') ? (name + 1) : name;
+	for (uint32_t i = 0u; i < nsyms && i < 16384u; i++) {
+		uint8_t ntype = symtab[i].n_type;
+		if ((ntype & 0xe0u) != 0u || (ntype & 0x0eu) != 0x0eu) continue;
+		uint32_t sx = symtab[i].n_strx;
+		if (sx >= strsz) continue;
+		const char *nm = strtab + sx;
+		const char *nb = (nm[0] == '_') ? (nm + 1) : nm;
+		if (ios18_strcmp(nm, name) == 0 || ios18_strcmp(nb, bare) == 0)
+			return (void *)(unsigned long)(slide + symtab[i].n_value);
+	}
+	return (void *)0;
+}
+/* Standard unprefixed C heap exports for real iOS 18.0 binaries (#541) */
+void *malloc(size_t n) { return ios18_malloc(n); }
+void *calloc(size_t nmemb, size_t sz) { return ios18_calloc(nmemb, sz); }
+void *realloc(void *p, size_t n) { return ios18_realloc(p, n); }
+void  free(void *p) { ios18_free(p); }

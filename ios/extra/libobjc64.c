@@ -877,12 +877,31 @@ IMP class_replaceMethod(Class cls, SEL sel, IMP imp, const char *types) {
 int class_addMethod(Class cls, SEL sel, IMP imp, const char *types) {
 	(void)types; if (!cls || !sel || !imp) return 0;
 	os_unfair_lock_lock(&g_objc_lock);
+	if (lookup_method_exact_locked(cls, sel) != (IMP)0) {
+		os_unfair_lock_unlock(&g_objc_lock);
+		return 0;
+	}
 	if (g_ndynmeth >= MAX_OBJC_DYNMETH) { os_unfair_lock_unlock(&g_objc_lock); return 0; }
 	g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(sel);
 	g_dynmeth[g_ndynmeth].imp = imp; g_ndynmeth++;
 	cache_flush_locked();
 	os_unfair_lock_unlock(&g_objc_lock);
 	return 1;
+}
+void MSHookMessageEx(Class cls, SEL sel, IMP imp, IMP *result) {
+	if (!cls || !sel || !imp) { if (result) *result = (IMP)0; return; }
+	os_unfair_lock_lock(&g_objc_lock);
+	IMP orig = (IMP)0;
+	for (Class c = cls; c && !orig; c = c->superclass) orig = lookup_method_exact_locked(c, sel);
+	if (result) *result = orig;
+	if (g_ndynmeth < MAX_OBJC_DYNMETH) {
+		g_dynmeth[g_ndynmeth].cls = cls;
+		g_dynmeth[g_ndynmeth].sel = sel_register_locked(sel);
+		g_dynmeth[g_ndynmeth].imp = imp;
+		g_ndynmeth++;
+		cache_flush_locked();
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
 }
 Class objc_allocateClassPair(Class super_cls, const char *name, size_t extra) {
 	(void)extra;
@@ -1099,29 +1118,48 @@ struct objc_method_handle **class_copyMethodList(Class cls, uint32_t *outCount) 
 	os_unfair_lock_lock(&g_objc_lock);
 	struct objc_class_ro *ro = cls_ro(cls);
 	const struct objc_method_list *ml = ro ? ro->base_methods : (const struct objc_method_list *)0;
-	uint32_t n = ml ? ml->count : 0u;
-	if (n == 0u || n > 128u) { os_unfair_lock_unlock(&g_objc_lock); return (struct objc_method_handle **)0; }
-	struct objc_method_handle **arr = (struct objc_method_handle **)ios18_malloc((size_t)(n + 1u) * sizeof(void *));
+	uint32_t n = (ml && ml->count <= 128u) ? ml->count : 0u;
+	uint32_t ndyn = 0u;
+	for (uint32_t i = 0u; i < g_ndynmeth; i++) if (g_dynmeth[i].cls == cls) ndyn++;
+	if (n == 0u && ndyn == 0u) { os_unfair_lock_unlock(&g_objc_lock); return (struct objc_method_handle **)0; }
+	uint32_t cap = n + ndyn;
+	if (cap > 192u) cap = 192u;
+	struct objc_method_handle **arr = (struct objc_method_handle **)ios18_malloc((size_t)(cap + 1u) * sizeof(void *));
 	if (!arr) { os_unfair_lock_unlock(&g_objc_lock); return arr; }
-	uint32_t es = ml->entsize_and_flags & 0xffffu;
-	int is_rel = (ml->entsize_and_flags & 0x80000000u) != 0u;
-	const uint8_t *base = (const uint8_t *)(ml + 1);
 	uint32_t out = 0u;
-	for (uint32_t i = 0u; i < n; i++) {
-		const uint8_t *ep = base + i * es;
-		const char *nm = (const char *)0; const char *ty = ""; IMP imp = (IMP)0;
-		if (is_rel && es >= 12u) {
-			const struct objc_method_rel *rm = (const struct objc_method_rel *)ep;
-			const char **selref = (const char **)(ep + rm->name_off);
-			nm = selref ? *selref : (const char *)0;
-			ty = (const char *)(ep + 4 + rm->types_off);
-			imp = (IMP)(ep + 8 + rm->imp_off);
-		} else if (!is_rel && es >= 24u) {
-			const struct objc_method_abs *am = (const struct objc_method_abs *)ep;
-			nm = am->name; ty = am->types ? am->types : ""; imp = am->imp;
+	if (n > 0u) {
+		uint32_t es = ml->entsize_and_flags & 0xffffu;
+		int is_rel = (ml->entsize_and_flags & 0x80000000u) != 0u;
+		const uint8_t *base = (const uint8_t *)(ml + 1);
+		for (uint32_t i = 0u; i < n && out < cap; i++) {
+			const uint8_t *ep = base + i * es;
+			const char *nm = (const char *)0; const char *ty = ""; IMP imp = (IMP)0;
+			if (is_rel && es >= 12u) {
+				const struct objc_method_rel *rm = (const struct objc_method_rel *)ep;
+				const char **selref = (const char **)(ep + rm->name_off);
+				nm = selref ? *selref : (const char *)0;
+				ty = (const char *)(ep + 4 + rm->types_off);
+				imp = (IMP)(ep + 8 + rm->imp_off);
+			} else if (!is_rel && es >= 24u) {
+				const struct objc_method_abs *am = (const struct objc_method_abs *)ep;
+				nm = am->name; ty = am->types ? am->types : ""; imp = am->imp;
+			}
+			if (nm) {
+				IMP eff = lookup_method_exact_locked(cls, nm);
+				struct objc_method_handle *mh = alloc_mhandle_locked(cls, sel_register_locked(nm), ty, eff ? eff : imp);
+				if (mh) arr[out++] = mh;
+			}
 		}
-		if (nm) {
-			struct objc_method_handle *mh = alloc_mhandle_locked(cls, sel_register_locked(nm), ty, imp);
+	}
+	/* Append unique dynamic/hooked methods added via class_addMethod or MSHookMessageEx (#541) */
+	for (int i = (int)g_ndynmeth - 1; i >= 0 && out < cap; i--) {
+		if (g_dynmeth[i].cls != cls || !g_dynmeth[i].sel) continue;
+		int seen = 0;
+		for (uint32_t k = 0u; k < out; k++) {
+			if (ios18_strcmp(arr[k]->sel, g_dynmeth[i].sel) == 0) { seen = 1; break; }
+		}
+		if (!seen) {
+			struct objc_method_handle *mh = alloc_mhandle_locked(cls, g_dynmeth[i].sel, "", g_dynmeth[i].imp);
 			if (mh) arr[out++] = mh;
 		}
 	}

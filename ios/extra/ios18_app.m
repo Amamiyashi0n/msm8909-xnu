@@ -48,6 +48,7 @@ extern int   ios18_dlclose(void *handle);
 extern Class objc_getClass(const char *name);
 extern SEL   sel_registerName(const char *name);
 extern int   class_addMethod(Class cls, SEL sel, IMP imp, const char *types);
+extern IMP   class_replaceMethod(Class cls, SEL sel, IMP imp, const char *types);
 extern uint32_t objc_class_count(void);
 
 extern int   sys_open(const char *p, int f, int m);
@@ -345,7 +346,7 @@ int main(void) {
 	cc.base = 10;
 	if ([cc eval:5] != 30) { sys_close(cfd); sys_exit(0x44); }
 	if (![cc isKindOfClass:objc_getClass("CounterBase")]) { sys_close(cfd); sys_exit(0x45); }
-	(void)class_addMethod(objc_getClass("CounterChild"), sel_registerName("injectedBonus"), (IMP)dynamic_bonus_imp, "i@:");
+	(void)class_replaceMethod(objc_getClass("CounterChild"), sel_registerName("injectedBonus"), (IMP)dynamic_bonus_imp, "i@:");
 	if ([cc injectedBonus] != 42) { sys_close(cfd); sys_exit(0x46); }
 
 	/* 4. Verify Foundation collection & NSRunLoop (kqueue/kevent64) */
