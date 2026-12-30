@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 27 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#546) */
-	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[27] = {
+	/* Transparent kernel execve() of 29 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#547) */
+	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[29] = {
 		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u, 0u },
 		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u, 0u },
 		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu, 0u },
@@ -281,8 +281,10 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_adapt64",    "IOS18_ADAPT_KERNEL_OK!",      0x18u, 7u }, /* wave 3 + bit2=DYLD_INSERT */
 		{ "/extra/ios18_rebind64",   "IOS18_REBIND_KERNEL_OK!",     0x18u, 3u }, /* wave 3 core 3 */
 		{ "/extra/ios18_tweak64",    "IOS18_TWEAK_KERNEL_OK!",      0x18u, 3u }, /* wave 3 idle 4th core */
-		{ "/extra/ios18_hw64",       "IOS18_HW64_KERNEL_OK!",       0x18u, 4u }, /* wave 4 QARMA/DSC/IOKit/Metal (#545) */
-		{ "/extra/ios18_tls64",      "IOS18_TLS_KERNEL_OK!",        0x18u, 0u }, /* wave 4 unmodified mbedTLS 2.28.0 (#546) */
+		{ "/extra/ios18_hw64",       "IOS18_HW64_KERNEL_OK!",       0x18u, 4u }, /* wave 4 core 0: QARMA/DSC/IOKit/Metal (#545) */
+		{ "/extra/ios18_tls64",      "IOS18_TLS_KERNEL_OK!",        0x18u, 0u }, /* wave 4 core 1: DSC mbedTLS 2.28.0 (#546/#547) */
+		{ "/extra/ios18_curl64",     "IOS18_CURL_KERNEL_OK!",       0x18u, 0u }, /* wave 4 core 2: curl 7.83.1 + DSC mbedTLS/zlib (#547) */
+		{ "/extra/ios18_cs64",       "IOS18_CS64_KERNEL_OK!",       0x18u, 0u }, /* wave 4 core 3: LC_CODE_SIGNATURE/csops/zlib (#547) */
 	};
 	for (uint32_t i = 0u; i < 13u; i++) {
 		int32_t ic64 = 0;
@@ -301,7 +303,7 @@ static void run_extra_msh_smoke(void) {
 	/* Run heavy guests in 4 SMP waves across 4 Cortex-A7 cores (fb0 serialized via /tmp/.fb0.lk flock) */
 	for (uint8_t w = 1u; w <= 4u; w++) {
 		int pids[4]; uint32_t idxs[4]; uint32_t np = 0u;
-		for (uint32_t i = 13u; i < 27u; i++) {
+		for (uint32_t i = 13u; i < 29u; i++) {
 			if ((k_arm64[i].fl & 3u) != (w & 3u)) continue;
 			if (w == 4u && i < 25u) continue;
 			if (w < 4u && i >= 25u) continue;

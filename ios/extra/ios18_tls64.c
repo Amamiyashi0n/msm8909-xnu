@@ -1,144 +1,29 @@
 /*
- * Milestone #546: Unmodified upstream mbedTLS 2.28.0 running as a genuine
- * arm64-apple-ios18.0 Mach-O-64 PIE on Snapdragon 210 (MSM8909 / XNU-10063):
+ * Milestone #546/#547: Unmodified upstream mbedTLS 2.28.0 loaded dynamically
+ * from /usr/lib/libmbedtls.dylib inside /extra/dyld_shared_cache_arm64e:
  *   1. Real X.509v3 Root CA -> Leaf ECDSA P-256 chain verify + 1-bit tamper reject
  *   2. Real TLS 1.2 ECDHE-ECDSA-WITH-AES-128-GCM-SHA256 over XNU AF_INET loopback TCP
  *   3. Encrypted HTTPS/1.1 GET /ios18 -> 200 OK + zero wire-plaintext leak proof
  *   4. Live MSHookFunction interception of unmodified upstream mbedtls_ssl_read
  */
-#include "mbedtls/platform.h"
 #include "mbedtls/entropy.h"
 #include "mbedtls/ctr_drbg.h"
-#include "mbedtls/ecdh.h"
-#include "mbedtls/ecdsa.h"
 #include "mbedtls/pk.h"
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/ssl.h"
 #include "certs_546.h"
-#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
-extern int   sys_open(const char *path, int flags, int mode);
-extern long  sys_write(int fd, const void *buf, size_t n);
-extern int   sys_close(int fd);
-extern int   sys_getentropy(void *buf, size_t len);
-extern void *calloc(size_t nmemb, size_t size);
-extern void  free(void *ptr);
-extern int   vsnprintf(char *buf, size_t sz, const char *fmt, va_list ap);
-extern int   MSHookFunction(void *target, void *replacement, void **orig);
-extern int   ios18_unhook_function(void *target);
-extern int   p256_public_key(uint8_t pub[65], const uint8_t priv[32]);
-extern int   p256_ecdh(uint8_t shared[32], const uint8_t priv[32], const uint8_t peer_pub[65]);
-extern int   p256_ecdsa_sign_hash(uint8_t sig[64], const uint8_t hash32[32], const uint8_t priv[32], const uint8_t k32[32]);
-extern int   p256_ecdsa_verify(const uint8_t sig[64], const uint8_t hash32[32], const uint8_t pub[65]);
+extern int  sys_open(const char *path, int flags, int mode);
+extern long sys_write(int fd, const void *buf, size_t n);
+extern int  sys_close(int fd);
+extern int  MSHookFunction(void *target, void *replacement, void **orig);
+extern int  ios18_unhook_function(void *target);
 
 static int g_con = -1;
 static void con_puts(const char *s) { if (g_con >= 0) (void)sys_write(g_con, s, strlen(s)); }
-static void tls_exit(int st) { (void)st; for (;;) {} }
-static int tls_snprintf(char *buf, size_t n, const char *fmt, ...) {
-	va_list ap; va_start(ap, fmt);
-	int r = vsnprintf(buf, n, fmt, ap);
-	va_end(ap); return r;
-}
-
-unsigned __int128 __udivti3(unsigned __int128 n, unsigned __int128 d) {
-	if (d == 0 || n < d) return 0;
-	uint64_t nh = (uint64_t)(n >> 64), nl = (uint64_t)n;
-	uint64_t dh = (uint64_t)(d >> 64), dl = (uint64_t)d;
-	if (nh == 0 && dh == 0) return (unsigned __int128)(nl / dl);
-	int top = nh ? (127 - __builtin_clzll(nh)) : (63 - __builtin_clzll(nl));
-	unsigned __int128 q = 0, r = 0;
-	for (int i = top; i >= 0; i--) {
-		r = (r << 1) | ((n >> i) & 1u);
-		if (r >= d) { r -= d; q |= ((unsigned __int128)1 << i); }
-	}
-	return q;
-}
-
-int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen) {
-	(void)data;
-	size_t done = 0;
-	while (done < len) {
-		size_t chunk = (len - done > 256) ? 256 : (len - done);
-		if (sys_getentropy(output + done, chunk) != 0) return -1;
-		done += chunk;
-	}
-	*olen = done;
-	return 0;
-}
-
-/* Official mbedTLS *_ALT hooks backed by libSystem64 FIPS 186-4 Solinas P-256 */
-int mbedtls_ecdh_gen_public(mbedtls_ecp_group *grp, mbedtls_mpi *d, mbedtls_ecp_point *Q,
-                            int (*f_rng)(void *, unsigned char *, size_t), void *p_rng) {
-	if (!grp || grp->id != MBEDTLS_ECP_DP_SECP256R1 || !f_rng) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	uint8_t priv[32], pub[65];
-	for (int tries = 0; tries < 16; tries++) {
-		if (f_rng(p_rng, priv, 32) != 0) return MBEDTLS_ERR_ECP_RANDOM_FAILED;
-		if (p256_public_key(pub, priv) == 0) {
-			int rc = mbedtls_mpi_read_binary(d, priv, 32);
-			if (rc == 0) rc = mbedtls_mpi_read_binary(&Q->X, pub + 1, 32);
-			if (rc == 0) rc = mbedtls_mpi_read_binary(&Q->Y, pub + 33, 32);
-			if (rc == 0) rc = mbedtls_mpi_lset(&Q->Z, 1);
-			memset(priv, 0, sizeof(priv));
-			return rc;
-		}
-	}
-	return MBEDTLS_ERR_ECP_RANDOM_FAILED;
-}
-int mbedtls_ecdh_compute_shared(mbedtls_ecp_group *grp, mbedtls_mpi *z,
-                                const mbedtls_ecp_point *Q, const mbedtls_mpi *d,
-                                int (*f_rng)(void *, unsigned char *, size_t), void *p_rng) {
-	(void)f_rng; (void)p_rng;
-	if (!grp || grp->id != MBEDTLS_ECP_DP_SECP256R1) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	uint8_t priv[32], pub[65], sh[32];
-	pub[0] = 0x04u;
-	if (mbedtls_mpi_write_binary(d, priv, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	if (mbedtls_mpi_write_binary(&Q->X, pub + 1, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	if (mbedtls_mpi_write_binary(&Q->Y, pub + 33, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	int rc = p256_ecdh(sh, priv, pub);
-	memset(priv, 0, sizeof(priv));
-	if (rc != 0) return MBEDTLS_ERR_ECP_INVALID_KEY;
-	rc = mbedtls_mpi_read_binary(z, sh, 32);
-	memset(sh, 0, sizeof(sh));
-	return rc;
-}
-int mbedtls_ecdsa_sign(mbedtls_ecp_group *grp, mbedtls_mpi *r, mbedtls_mpi *s,
-                       const mbedtls_mpi *d, const unsigned char *buf, size_t blen,
-                       int (*f_rng)(void *, unsigned char *, size_t), void *p_rng) {
-	if (!grp || grp->id != MBEDTLS_ECP_DP_SECP256R1 || !f_rng) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	uint8_t priv[32], h[32], k[32], sig[64];
-	memset(h, 0, 32);
-	if (blen >= 32) memcpy(h, buf, 32);
-	else memcpy(h + (32 - blen), buf, blen);
-	if (mbedtls_mpi_write_binary(d, priv, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	for (int tries = 0; tries < 16; tries++) {
-		if (f_rng(p_rng, k, 32) != 0) { memset(priv, 0, 32); return MBEDTLS_ERR_ECP_RANDOM_FAILED; }
-		if (p256_ecdsa_sign_hash(sig, h, priv, k) == 0) {
-			memset(priv, 0, 32); memset(k, 0, 32);
-			int rc = mbedtls_mpi_read_binary(r, sig, 32);
-			if (rc == 0) rc = mbedtls_mpi_read_binary(s, sig + 32, 32);
-			return rc;
-		}
-	}
-	memset(priv, 0, 32);
-	return MBEDTLS_ERR_ECP_RANDOM_FAILED;
-}
-int mbedtls_ecdsa_verify(mbedtls_ecp_group *grp, const unsigned char *buf, size_t blen,
-                         const mbedtls_ecp_point *Q, const mbedtls_mpi *r, const mbedtls_mpi *s) {
-	if (!grp || grp->id != MBEDTLS_ECP_DP_SECP256R1) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	uint8_t h[32], pub[65], sig[64];
-	memset(h, 0, 32);
-	if (blen >= 32) memcpy(h, buf, 32);
-	else memcpy(h + (32 - blen), buf, blen);
-	pub[0] = 0x04u;
-	if (mbedtls_mpi_write_binary(&Q->X, pub + 1, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	if (mbedtls_mpi_write_binary(&Q->Y, pub + 33, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	if (mbedtls_mpi_write_binary(r, sig, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	if (mbedtls_mpi_write_binary(s, sig + 32, 32) != 0) return MBEDTLS_ERR_ECP_BAD_INPUT_DATA;
-	return (p256_ecdsa_verify(sig, h, pub) == 0) ? 0 : MBEDTLS_ERR_ECP_VERIFY_FAILED;
-}
 
 static inline long sc6_raw(long num, long a0, long a1, long a2, long a3, long a4, long a5, int *out_err) {
 	register long x16 __asm__("x16") = num;
@@ -158,7 +43,7 @@ static inline long sc6_raw(long num, long a0, long a1, long a2, long a3, long a4
 }
 static inline void yld(void) {
 	register long r0 __asm__("x0") = 0;
-	register long x16 __asm__("x16") = -59; /* swtch_pri */
+	register long x16 __asm__("x16") = -59;
 	__asm__ volatile("svc #0x80" : "+r"(r0) : "r"(x16) : "memory", "cc");
 }
 static inline uint64_t rd_cntvct(void) { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
@@ -214,7 +99,7 @@ static void set_nb_nodelay(int fd) {
 	int err = 0, one = 1;
 	long fl = sc6_raw(92, fd, 3, 0, 0, 0, 0, &err);
 	if (fl >= 0) (void)sc6_raw(92, fd, 4, fl | 0x0004, 0, 0, 0, &err);
-	(void)sc6_raw(105, fd, 6 /* IPPROTO_TCP */, 1 /* TCP_NODELAY */, (long)&one, 4, 0, &err);
+	(void)sc6_raw(105, fd, 6, 1, (long)&one, 4, 0, &err);
 }
 
 static unsigned char g_tamper[sizeof(k_srv_der)];
@@ -222,10 +107,6 @@ static unsigned char g_tamper[sizeof(k_srv_der)];
 int main(void) {
 	g_con = sys_open("/dev/console", 2, 0);
 	uint64_t t0 = rd_cntvct();
-	mbedtls_platform_set_calloc_free(calloc, free);
-	mbedtls_platform_set_snprintf(tls_snprintf);
-	mbedtls_platform_set_exit(tls_exit);
-
 	int ret = 0x40;
 	mbedtls_entropy_context ent;
 	mbedtls_ctr_drbg_context drbg;
@@ -242,8 +123,7 @@ int main(void) {
 	mbedtls_ssl_init(&srv); mbedtls_ssl_init(&cli);
 	mbedtls_ssl_config_init(&srv_cfg); mbedtls_ssl_config_init(&cli_cfg);
 
-	if (mbedtls_entropy_add_source(&ent, mbedtls_hardware_poll, NULL, 32, MBEDTLS_ENTROPY_SOURCE_STRONG) != 0) { ret = 0x41; goto done; }
-	const char *pers = "msm8909_ios18_tls546";
+	const char *pers = "msm8909_ios18_tls547";
 	if (mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &ent, (const unsigned char *)pers, strlen(pers)) != 0) { ret = 0x42; goto done; }
 
 	/* 1. X.509v3 Root CA -> Leaf chain verification + 1-bit tamper rejection */
@@ -329,7 +209,7 @@ int main(void) {
 	if (sbio.saw_plain_leak || cbio.saw_plain_leak || !strstr((const char *)rb, "MSM8909_IOS18_TLS12_OK")) { ret = 0x67; goto done; }
 	con_puts("IOS18_TLS12_HTTPS_OK!");
 
-	/* 5. Live MSHookFunction interception of unmodified upstream mbedtls_ssl_read */
+	/* 5. Live MSHookFunction interception of shared-cache mbedtls_ssl_read */
 	if (MSHookFunction((void *)mbedtls_ssl_read, (void *)hooked_ssl_read, (void **)&g_orig_ssl_read) != 0 || !g_orig_ssl_read) { ret = 0x68; goto done; }
 	while ((wn = mbedtls_ssl_write(&srv, (const unsigned char *)k_hook_resp, strlen(k_hook_resp))) == MBEDTLS_ERR_SSL_WANT_WRITE) yld();
 	if (wn != (int)strlen(k_hook_resp)) { ret = 0x69; goto done; }

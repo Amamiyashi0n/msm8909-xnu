@@ -426,29 +426,31 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
 chmod 0755 "${EXTRA_STAGE}/ios18_lua64"
 echo "  /extra/ios18_lua64: $(wc -c < "${EXTRA_STAGE}/ios18_lua64") bytes (unmodified upstream Lua 5.1.5 arm64 iOS 18.0)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding the 4 system dylibs (#545)
-python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
-  "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
-  "${EXTRA_STAGE}/libSystem64.dylib" \
-  "${EXTRA_STAGE}/libobjc64.dylib" \
-  "${EXTRA_STAGE}/Foundation64.dylib" \
-  "${EXTRA_STAGE}/UIKit64.dylib"
-chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
+# Unmodified upstream zlib 1.2.12 (/usr/lib/libz.1.dylib) inside shared cache (#547)
+CLANG_RES_INC="$(clang -print-resource-dir)/include"
+ZLIB_TARBALL="${ZLIB_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/zlib-1.2.12.tar.xz}"
+ZLIB_SHA256="a162fc219763635f0c1591ec515d4b08684e4b0bfb4b1c8e65e4eab18d597c27"
+test -f "${ZLIB_TARBALL}" || { echo "[ERROR] zlib 1.2.12 tarball missing: ${ZLIB_TARBALL}" >&2; exit 1; }
+echo "${ZLIB_SHA256}  ${ZLIB_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/zlib_build" "${STAGE_DIR}/zlib_obj"
+mkdir -p "${STAGE_DIR}/zlib_build" "${STAGE_DIR}/zlib_obj"
+tar -xJf "${ZLIB_TARBALL}" -C "${STAGE_DIR}/zlib_build"
+ZLIB_SRC="${STAGE_DIR}/zlib_build/zlib-1.2.12"
+ZLIB_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DNO_VSNPRINTF -DSTDC -w
+  -isystem "${CLANG_RES_INC}" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+  -I"${ZLIB_SRC}"
+)
+for f in adler32 compress crc32 deflate infback inffast inflate inftrees trees uncompr zutil; do
+  clang "${ZLIB_CFLAGS[@]}" -c "${ZLIB_SRC}/${f}.c" -o "${STAGE_DIR}/zlib_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libz.1.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libz.1.dylib" "${STAGE_DIR}/zlib_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libz.1.dylib" 2>/dev/null || true
+echo "  /extra/libz.1.dylib: $(wc -c < "${EXTRA_STAGE}/libz.1.dylib") bytes (unmodified upstream zlib 1.2.12)"
 
-# QARMA-64 PAC + dyld_v1 arm64e shared cache + IOKit64 + software Metal64 3D + SwiftUI64 (#545)
-clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
-  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
-  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
-  -c "${IOS_DIR}/extra/ios18_hw64.mm" -o "${STAGE_DIR}/ios18_hw64.o"
-ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
-  -rpath /extra -no_encryption -segalign 0x1000 \
-  -o "${EXTRA_STAGE}/ios18_hw64" "${STAGE_DIR}/ios18_hw64.o" \
-  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
-  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
-chmod 0755 "${EXTRA_STAGE}/ios18_hw64"
-echo "  /extra/ios18_hw64: $(wc -c < "${EXTRA_STAGE}/ios18_hw64") bytes (arm64 QARMA-PAC/DSC/IOKit/Metal3D/SwiftUI hw64)"
-
-# Unmodified upstream mbedTLS 2.28.0 TLS 1.2 + X.509v3 + ECDHE-ECDSA-AES-128-GCM (#546)
+# Unmodified upstream mbedTLS 2.28.0 (/usr/lib/libmbedtls.dylib) inside shared cache (#546/#547)
 MBED_TARBALL="${MBEDTLS_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/mbedtls-2.28.0.tar.gz}"
 MBED_SHA256="6519579b836ed78cc549375c7c18b111df5717e86ca0eeff4cb64b2674f424cc"
 test -f "${MBED_TARBALL}" || { echo "[ERROR] mbedTLS 2.28.0 tarball missing: ${MBED_TARBALL}" >&2; exit 1; }
@@ -461,6 +463,7 @@ openssl ecparam -name prime256v1 -genkey -noout -out "${STAGE_DIR}/mbed_inc/ca.k
 openssl req -x509 -new -key "${STAGE_DIR}/mbed_inc/ca.key" -sha256 -days 3650 \
   -subj "/CN=MSM8909 Root CA/O=XNU" -addext "basicConstraints=critical,CA:TRUE" \
   -addext "keyUsage=critical,keyCertSign,cRLSign" -outform DER -out "${STAGE_DIR}/mbed_inc/ca.der" 2>/dev/null
+openssl x509 -in "${STAGE_DIR}/mbed_inc/ca.der" -inform DER -out "${STAGE_DIR}/mbed_inc/ca.pem" 2>/dev/null
 openssl ecparam -name prime256v1 -genkey -noout -out "${STAGE_DIR}/mbed_inc/srv.key"
 openssl req -new -key "${STAGE_DIR}/mbed_inc/srv.key" -subj "/CN=msm8909.local/O=XNU" \
   -out "${STAGE_DIR}/mbed_inc/srv.csr" 2>/dev/null
@@ -479,26 +482,129 @@ with open(f"{d}/certs_546.h", "w") as out:
         for i in range(0, len(b), 16):
             out.write("\t" + ",".join(f"0x{x:02x}" for x in b[i:i+16]) + ",\n")
         out.write("};\n")
+with open(f"{d}/certs_547.h", "w") as out:
+    pem = open(f"{d}/ca.pem", "rb").read() + b"\x00"
+    out.write(f"static const unsigned char k_ca_pem[{len(pem)}] = {{\n")
+    for i in range(0, len(pem), 16):
+        out.write("\t" + ",".join(f"0x{x:02x}" for x in pem[i:i+16]) + ",\n")
+    out.write("};\n")
+    for name, fn in [("k_srv_der", "srv.der"), ("k_srv_key_der", "srv_key.der")]:
+        b = open(f"{d}/{fn}", "rb").read()
+        out.write(f"static const unsigned char {name}[{len(b)}] = {{\n")
+        for i in range(0, len(b), 16):
+            out.write("\t" + ",".join(f"0x{x:02x}" for x in b[i:i+16]) + ",\n")
+        out.write("};\n")
 PY
 MBED_CFLAGS=(
-  -target arm64-apple-ios18.0 -fPIC -O2 -ffreestanding -fno-stack-protector -fno-builtin
-  -mno-outline-atomics -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w
+  -isystem "${CLANG_RES_INC}" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
   -I"${MBED_SRC}/include" -I"${IOS_DIR}/extra" -I"${STAGE_DIR}/mbed_inc"
   -DMBEDTLS_CONFIG_FILE='"ios18_mbedtls_config.h"'
 )
-for f in aes asn1parse asn1write bignum cipher cipher_wrap constant_time ctr_drbg ecdh ecdsa ecp ecp_curves entropy gcm md oid pk pk_wrap pkparse pkwrite platform platform_util sha256 ssl_ciphersuites ssl_cli ssl_msg ssl_srv ssl_tls x509 x509_crt; do
-  clang "${MBED_CFLAGS[@]}" -c "${MBED_SRC}/library/${f}.c" -o "${STAGE_DIR}/mbed_obj/${f}.o" 2>/dev/null
+for f in aes asn1parse asn1write base64 bignum cipher cipher_wrap constant_time ctr_drbg ecdh ecdsa ecp ecp_curves entropy gcm md oid pem pk pk_wrap pkparse pkwrite platform platform_util sha256 ssl_ciphersuites ssl_cli ssl_msg ssl_srv ssl_tls x509 x509_crt version error; do
+  clang "${MBED_CFLAGS[@]}" -c "${MBED_SRC}/library/${f}.c" -o "${STAGE_DIR}/mbed_obj/${f}.o"
 done
+clang "${MBED_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_mbed_glue.c" -o "${STAGE_DIR}/mbed_obj/ios18_mbed_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libmbedtls.dylib \
+  -segalign 0x1000 -no_warn_inits -o "${EXTRA_STAGE}/libmbedtls.dylib" \
+  "${STAGE_DIR}/mbed_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libmbedtls.dylib" 2>/dev/null || true
+echo "  /extra/libmbedtls.dylib: $(wc -c < "${EXTRA_STAGE}/libmbedtls.dylib") bytes (unmodified upstream mbedTLS 2.28.0)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 6 system dylibs (#545/#547)
+python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
+  "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
+  "${EXTRA_STAGE}/libSystem64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" \
+  "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/UIKit64.dylib" \
+  "${EXTRA_STAGE}/libz.1.dylib" \
+  "${EXTRA_STAGE}/libmbedtls.dylib"
+chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
+
+# QARMA-64 PAC + dyld_v1 arm64e shared cache + IOKit64 + software Metal64 3D + SwiftUI64 (#545)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_hw64.mm" -o "${STAGE_DIR}/ios18_hw64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_hw64" "${STAGE_DIR}/ios18_hw64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_hw64"
+echo "  /extra/ios18_hw64: $(wc -c < "${EXTRA_STAGE}/ios18_hw64") bytes (arm64 QARMA-PAC/DSC/IOKit/Metal3D/SwiftUI hw64)"
+
+# ios18_tls64 dynamically linked against shared-cache /usr/lib/libmbedtls.dylib (#546/#547)
 clang "${MBED_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_tls64.c" -o "${STAGE_DIR}/mbed_obj/ios18_tls64.o"
 ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
   -rpath /extra -no_encryption -segalign 0x1000 \
-  -o "${EXTRA_STAGE}/ios18_tls64" "${STAGE_DIR}/mbed_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+  -o "${EXTRA_STAGE}/ios18_tls64" "${STAGE_DIR}/mbed_obj/ios18_tls64.o" \
+  "${EXTRA_STAGE}/libmbedtls.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_tls64"
-echo "  /extra/ios18_tls64: $(wc -c < "${EXTRA_STAGE}/ios18_tls64") bytes (unmodified upstream mbedTLS 2.28.0 arm64 iOS 18.0)"
+echo "  /extra/ios18_tls64: $(wc -c < "${EXTRA_STAGE}/ios18_tls64") bytes (dynamic DSC mbedTLS 2.28.0 client/server)"
 
-# True iOS 18 shared-cache-only layout (#546): drop duplicated loose system dylibs from /extra EXRD
+# Real Apple LC_CODE_SIGNATURE + SYS_csops (169/170) + tamper reject + DSC libz.1.dylib (#547)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -isystem "${CLANG_RES_INC}" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_cs64.c" -o "${STAGE_DIR}/ios18_cs64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_cs64" "${STAGE_DIR}/ios18_cs64.o" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_cs64"
+echo "  /extra/ios18_cs64: $(wc -c < "${EXTRA_STAGE}/ios18_cs64") bytes (arm64 CS/csops/tamper/DSC-zlib cs64)"
+
+# Unmodified upstream libcurl 7.83.1 linking 3 DSC images: libmbedtls + libz.1 + libSystem.B (#547)
+CURL_TARBALL="${CURL_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/curl-7.83.1.tar.xz}"
+CURL_SHA256="2cb9c2356e7263a1272fd1435ef7cdebf2cd21400ec287b068396deb705c22c4"
+test -f "${CURL_TARBALL}" || { echo "[ERROR] curl 7.83.1 tarball missing: ${CURL_TARBALL}" >&2; exit 1; }
+echo "${CURL_SHA256}  ${CURL_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/curl_build" "${STAGE_DIR}/curl_obj"
+mkdir -p "${STAGE_DIR}/curl_build" "${STAGE_DIR}/curl_obj"
+tar -xJf "${CURL_TARBALL}" -C "${STAGE_DIR}/curl_build"
+CURL_SRC="${STAGE_DIR}/curl_build/curl-7.83.1"
+CURL_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w
+  -isystem "${CLANG_RES_INC}" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+  -I"${CURL_SRC}/include" -I"${CURL_SRC}/lib" -I"${MBED_SRC}/include" -I"${ZLIB_SRC}"
+  -I"${IOS_DIR}/extra" -I"${STAGE_DIR}/mbed_inc"
+  -DHAVE_CONFIG_H -DBUILDING_LIBCURL -DCURL_STATICLIB
+  -DMBEDTLS_CONFIG_FILE='"ios18_mbedtls_config.h"'
+)
+for f in base64 bufref conncache connect content_encoding curl_addrinfo curl_ctype curl_endian curl_get_line curl_gethostname curl_memrchr curl_range curl_threads dotdot dynbuf easy escape getenv getinfo hash headers hmac hostasyn hostip hostip4 hostip6 hostsyn http http_chunks http_proxy if2ip inet_ntop inet_pton llist mprintf multi nonblock parsedate progress rand rename select sendf setopt sha256 share slist speedcheck splay strcase strdup strerror strtok strtoofft timediff timeval transfer url urlapi version warnless vtls/vtls vtls/mbedtls vtls/mbedtls_threadlock vtls/hostcheck vtls/keylog; do
+  bn="${f//\//_}"
+  clang "${CURL_CFLAGS[@]}" -c "${CURL_SRC}/lib/${f}.c" -o "${STAGE_DIR}/curl_obj/${bn}.o"
+done
+clang "${CURL_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_curl64.c" -o "${STAGE_DIR}/curl_obj/ios18_curl64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_curl64" "${STAGE_DIR}/curl_obj/"*.o \
+  "${EXTRA_STAGE}/libmbedtls.dylib" "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_curl64"
+echo "  /extra/ios18_curl64: $(wc -c < "${EXTRA_STAGE}/ios18_curl64") bytes (unmodified upstream curl 7.83.1 + DSC mbedTLS/zlib)"
+
+# Sign all thin arm64 Mach-O-64 executables with real Apple LC_CODE_SIGNATURE (SHA-256 4KB pages, CDHash) (#547)
+SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
+for bin in "${EXTRA_STAGE}"/ios18_*; do
+  [ -f "${bin}" ] || continue
+  bn="$(basename "${bin}")"
+  case "${bn}" in
+    *.dylib|ios18_univ) continue ;;
+  esac
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ]; then
+    python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
+  else
+    python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
+  fi
+done
+echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables (with entitlements on cs64/curl64)"
+
+# True iOS 18 shared-cache-only layout (#546/#547): drop all 6 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
-      "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib"
+      "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
+      "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

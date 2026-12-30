@@ -123,7 +123,7 @@ static int phase2_dyld_shared_cache(void) {
 	uint32_t plat    = *(const uint32_t *)(hdr + 0x70);
 	uint64_t reg_sz  = *(const uint64_t *)(hdr + 0x1c8);
 	uint32_t img_cnt = *(const uint32_t *)(hdr + 0x1dc);
-	if (map_cnt < 1u || plat != 2u || img_cnt != 4u || reg_sz < 0x10000ull) return -4;
+	if (map_cnt < 1u || plat != 2u || img_cnt < 4u || reg_sz < 0x10000ull) return -4;
 
 	/* Verify UUID non-zero */
 	int nz = 0;

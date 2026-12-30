@@ -12,7 +12,7 @@ PAGE = 0x1000
 HDR_SIZE = 0x1000
 MAPPING_OFF = 0x200
 IMAGES_OFF = 0x280
-STRINGS_OFF = 0x340
+STRINGS_OFF = 0x400
 
 def page_up(n: int) -> int:
     return (n + PAGE - 1) & ~(PAGE - 1)
@@ -35,8 +35,8 @@ def macho_vm_span(data: bytes) -> int:
     return page_up(hi - lo)
 
 def main() -> int:
-    if len(sys.argv) != 6:
-        print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64>", file=sys.stderr)
+    if len(sys.argv) not in (6, 7, 8):
+        print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [libz.1.dylib] [libmbedtls.dylib]", file=sys.stderr)
         return 2
     out_path = sys.argv[1]
     specs = [
@@ -45,6 +45,10 @@ def main() -> int:
         ("/System/Library/Frameworks/Foundation.framework/Foundation", sys.argv[4]),
         ("/System/Library/Frameworks/UIKit.framework/UIKit", sys.argv[5]),
     ]
+    if len(sys.argv) >= 7:
+        specs.append(("/usr/lib/libz.1.dylib", sys.argv[6]))
+    if len(sys.argv) >= 8:
+        specs.append(("/usr/lib/libmbedtls.dylib", sys.argv[7]))
     blobs = []
     for install_name, fpath in specs:
         data = open(fpath, "rb").read()
@@ -95,7 +99,7 @@ def main() -> int:
     with open(tmp_path, "wb") as f:
         f.write(out)
     os.replace(tmp_path, out_path)
-    print(f"  /extra/dyld_shared_cache_arm64e: {total_size} bytes (4 images @ 0x{SHARED_REGION_BASE:x}, vspan=0x{region_size:x}, uuid={uuid[:4].hex()}...)")
+    print(f"  /extra/dyld_shared_cache_arm64e: {total_size} bytes ({len(placed)} images @ 0x{SHARED_REGION_BASE:x}, vspan=0x{region_size:x}, uuid={uuid[:4].hex()}...)")
     return 0
 
 if __name__ == "__main__":

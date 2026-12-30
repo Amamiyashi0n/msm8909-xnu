@@ -25,9 +25,9 @@
 
 #ifndef ARM64RUN_HOST_TEST
 
-#define A64_JIT_CODE_CAP   (2u * 1024u * 1024u) /* 2 MB per VM code arena */
-#define A64_JIT_TBL_BITS   13u
-#define A64_JIT_TBL_SZ     (1u << A64_JIT_TBL_BITS) /* 8192 direct-mapped blocks */
+#define A64_JIT_CODE_CAP   (6u * 1024u * 1024u) /* 6 MB per VM code arena */
+#define A64_JIT_TBL_BITS   14u
+#define A64_JIT_TBL_SZ     (1u << A64_JIT_TBL_BITS) /* 16384 direct-mapped blocks */
 #define A64_JIT_TBL_MASK   (A64_JIT_TBL_SZ - 1u)
 #define A64_JIT_MAX_INSNS  48u
 #define A64_JIT_HOT_THRESH 2u

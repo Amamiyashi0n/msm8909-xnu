@@ -400,9 +400,13 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 	    a64_streq(name, "/usr/lib/libcommonCrypto.dylib") ||
 	    a64_streq(name, "/System/Library/Frameworks/Security.framework/Security") ||
 	    a64_streq(name, "/usr/lib/libc++.1.dylib") ||
-	    a64_streq(name, "/usr/lib/libc++abi.dylib") ||
-	    a64_streq(name, "/usr/lib/libz.1.dylib"))
+	    a64_streq(name, "/usr/lib/libc++abi.dylib"))
 		return "/extra/libSystem64.dylib";
+	if (a64_streq(name, "/usr/lib/libz.1.dylib") ||
+	    a64_streq(name, "/usr/lib/libz.dylib"))
+		return "/extra/libz.1.dylib";
+	if (a64_streq(name, "/usr/lib/libmbedtls.dylib"))
+		return "/extra/libmbedtls.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";

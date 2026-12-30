@@ -11,6 +11,7 @@
 #include "msh_abi.h"
 #include "arm64run_dyld.h"
 #include "arm64run_dsc.h"
+#include "arm64run_cs.h"
 #include "arm64run_jit.h"
 
 uint64_t __ashldi3(uint64_t a, int b) {
@@ -76,6 +77,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 static struct arm64_vm g_vm;
 static struct a64_jit_ctx g_jit;
 static struct a64_dsc_ctx g_dsc;
+static struct a64_cs_info g_cs;
 static uint8_t g_dsc_buf[A64_DSC_MAX_SZ];
 static struct a64_loaded_img g_main_img;
 static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
@@ -939,6 +941,56 @@ void host_syscall64(struct arm64_vm *vm) {
 		rc = sys6_cf((int32_t)num, (uint32_t)vm->x[0], (uint32_t)bp, len, 0u, (uint32_t)vm->x[3], (uint32_t)(vm->x[3] >> 32), &err);
 		a64_ret_bsd(vm, rc, err); return;
 	}
+	case 169u: case 170u: { /* csops / csops_audittoken (pid, ops, useraddr, usersize[, token]) */
+		uint32_t pid = (uint32_t)vm->x[0], ops = (uint32_t)vm->x[1], usz = (uint32_t)vm->x[3];
+		if (pid != 0u && pid != (uint32_t)sys0(20)) { a64_ret_bsd(vm, -1, 3 /* ESRCH */); return; }
+		if (ops == A64_CS_OPS_STATUS) {
+			if (usz < 4u) { a64_ret_bsd(vm, -1, 34 /* ERANGE */); return; }
+			uint8_t *p = a64_g2h(vm, vm->x[2], 4u, 1); if (!p) { a64_ret_bsd(vm, -1, 14); return; }
+			a64_st32(p, g_cs.flags); a64_ret_bsd(vm, 0, 0); return;
+		}
+		if (ops == A64_CS_OPS_MARKINVALID) { g_cs.flags &= ~A64_CS_VALID; g_cs.valid = 0u; a64_ret_bsd(vm, 0, 0); return; }
+		if (ops == A64_CS_OPS_MARKHARD) { g_cs.flags |= A64_CS_HARD; a64_ret_bsd(vm, 0, 0); return; }
+		if (ops == A64_CS_OPS_MARKKILL) { g_cs.flags |= A64_CS_KILL; a64_ret_bsd(vm, 0, 0); return; }
+		if (ops == A64_CS_OPS_MARKRESTRICT) { g_cs.flags |= A64_CS_RESTRICT; a64_ret_bsd(vm, 0, 0); return; }
+		if (ops == A64_CS_OPS_CDHASH) {
+			if (!g_cs.present || !g_cs.valid) { a64_ret_bsd(vm, -1, 22 /* EINVAL */); return; }
+			if (usz < 20u) { a64_ret_bsd(vm, -1, 34); return; }
+			uint8_t *p = a64_g2h(vm, vm->x[2], 20u, 1); if (!p) { a64_ret_bsd(vm, -1, 14); return; }
+			a64_copy(p, g_cs.cdhash, 20u); a64_ret_bsd(vm, 0, 0); return;
+		}
+		if (ops == A64_CS_OPS_PIDOFFSET) {
+			if (usz < 8u) { a64_ret_bsd(vm, -1, 34); return; }
+			uint8_t *p = a64_g2h(vm, vm->x[2], 8u, 1); if (!p) { a64_ret_bsd(vm, -1, 14); return; }
+			a64_st64(p, g_cs.slice_off); a64_ret_bsd(vm, 0, 0); return;
+		}
+		if (ops == A64_CS_OPS_ENTITLEMENTS_BLOB) {
+			if (!g_cs.present || g_cs.ent_len < 8u) { a64_ret_bsd(vm, -1, 22); return; }
+			if (usz < g_cs.ent_len) {
+				if (usz >= 8u) {
+					uint8_t *p = a64_g2h(vm, vm->x[2], 8u, 1);
+					if (p) a64_copy(p, g_cs.ent_blob, 8u);
+				}
+				a64_ret_bsd(vm, -1, 34); return;
+			}
+			uint8_t *p = a64_g2h(vm, vm->x[2], g_cs.ent_len, 1); if (!p) { a64_ret_bsd(vm, -1, 14); return; }
+			a64_copy(p, g_cs.ent_blob, g_cs.ent_len); a64_ret_bsd(vm, 0, 0); return;
+		}
+		if (ops == A64_CS_OPS_IDENTITY || ops == A64_CS_OPS_TEAMID) {
+			const char *s = (ops == A64_CS_OPS_IDENTITY) ? g_cs.identity : g_cs.teamid;
+			if (!g_cs.present || !s[0]) { a64_ret_bsd(vm, -1, 2 /* ENOENT */); return; }
+			uint32_t slen = 0u; while (s[slen]) slen++; slen++;
+			if (usz < slen) { a64_ret_bsd(vm, -1, 34); return; }
+			uint8_t *p = a64_g2h(vm, vm->x[2], slen, 1); if (!p) { a64_ret_bsd(vm, -1, 14); return; }
+			a64_copy(p, s, slen); a64_ret_bsd(vm, 0, 0); return;
+		}
+		if (ops == A64_CS_OPS_VALIDATION_CATEGORY) {
+			if (usz < 4u) { a64_ret_bsd(vm, -1, 34); return; }
+			uint8_t *p = a64_g2h(vm, vm->x[2], 4u, 1); if (!p) { a64_ret_bsd(vm, -1, 14); return; }
+			a64_st32(p, g_cs.validation_cat); a64_ret_bsd(vm, 0, 0); return;
+		}
+		a64_ret_bsd(vm, -1, 22); return;
+	}
 	case 187u: /* fdatasync(fd) */
 		rc = sys1_cf(187, (uint32_t)vm->x[0], &err);
 		a64_ret_bsd(vm, rc, err); return;
@@ -1395,7 +1447,7 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 static int is_jit_bench_guest(const char *path) {
 	if (!path) return 0;
 	const char *b = a64_basename(path);
-	return m_streq(b, "ios18_lua64") || m_streq(b, "ios18_p256_64") || m_streq(b, "ios18_ed25519_64") || m_streq(b, "ios18_tls64");
+	return m_streq(b, "ios18_lua64") || m_streq(b, "ios18_p256_64") || m_streq(b, "ios18_ed25519_64") || m_streq(b, "ios18_tls64") || m_streq(b, "ios18_curl64");
 }
 
 int c_main(int argc, char **argv, char **envp) {
@@ -1417,6 +1469,18 @@ int c_main(int argc, char **argv, char **envp) {
 		con_puts("ARM64RUN_OPEN_ERR");
 		if (g_con_fd >= 0) sys1(6, (uint32_t)g_con_fd);
 		return 0x65;
+	}
+	/* Enforce Apple LC_CODE_SIGNATURE SHA-256 per-page hashes before linking or executing (#547) */
+	{
+		int csrc = a64_cs_verify(f_ptr, fsz, &g_cs);
+		if (csrc < 0) {
+			char *p = g_log, *end = g_log + sizeof(g_log) - 1u;
+			p = m_put_str(p, end, "ARM64RUN_CS_INVALID="); p = m_put_i32(p, end, csrc);
+			*p = '\0'; con_puts(g_log);
+			if (f_mapped) sys2_cf(73, (uint32_t)f_ptr, (fsz + 4095u) & ~4095u, &err);
+			if (g_con_fd >= 0) sys1(6, (uint32_t)g_con_fd);
+			return 0x69;
+		}
 	}
 
 	int gargc = argc - arg_i;
