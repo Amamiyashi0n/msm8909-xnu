@@ -404,6 +404,27 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_aob64"
 echo "  /extra/ios18_aob64: $(wc -c < "${EXTRA_STAGE}/ios18_aob64") bytes (arm64 pthread/AOB/PAC aob64)"
+
+# Unmodified upstream Lua 5.1.5 compiled from SHA-256 pinned tarball as arm64-apple-ios18.0 PIE (#543)
+LUA_TARBALL="${LUA_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/lua-5.1.5.tar.gz}"
+LUA_SHA256="2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333"
+test -f "${LUA_TARBALL}" || { echo "[ERROR] Lua 5.1.5 tarball missing: ${LUA_TARBALL}" >&2; exit 1; }
+echo "${LUA_SHA256}  ${LUA_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/lua_build" "${STAGE_DIR}/lua_obj"
+mkdir -p "${STAGE_DIR}/lua_build" "${STAGE_DIR}/lua_obj"
+tar -xzf "${LUA_TARBALL}" -C "${STAGE_DIR}/lua_build"
+LUA_SRC="${STAGE_DIR}/lua_build/lua-5.1.5/src"
+LUA_INC="${IOS_DIR}/extra/ios18_sdk_inc"
+LUA_CFLAGS=(-target arm64-apple-ios18.0 -O2 -fPIC -fno-stack-protector -fno-builtin -mno-outline-atomics -DLUA_USE_ULONGJMP -nostdinc -I"${LUA_INC}" -I"${LUA_SRC}")
+for f in lapi lcode ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib ldblib liolib lmathlib loslib ltablib lstrlib loadlib linit; do
+  clang "${LUA_CFLAGS[@]}" -c "${LUA_SRC}/${f}.c" -o "${STAGE_DIR}/lua_obj/${f}.o" 2>/dev/null
+done
+clang "${LUA_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_lua64.c" -o "${STAGE_DIR}/lua_obj/ios18_lua64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_lua64" "${STAGE_DIR}/lua_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_lua64"
+echo "  /extra/ios18_lua64: $(wc -c < "${EXTRA_STAGE}/ios18_lua64") bytes (unmodified upstream Lua 5.1.5 arm64 iOS 18.0)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

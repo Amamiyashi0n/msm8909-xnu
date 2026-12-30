@@ -229,6 +229,9 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_AOB_SIG_HOOK_OK!' in txt
     assert 'CON:IOS18_AOB_ARM64E_PAC_FB0_OK!' in txt
     assert 'CON:IOS18_AOB_KERNEL_OK!' in txt
+    assert 'CON:IOS18_LUA515_VM_STDLIB_OK!' in txt
+    assert 'CON:IOS18_LUA515_MSHOOK_OK!' in txt
+    assert 'CON:IOS18_LUA515_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -351,6 +354,9 @@ assert 'CON:IOS18_AOB_PTHREAD_STD_OK!' in txt
 assert 'CON:IOS18_AOB_SIG_HOOK_OK!' in txt
 assert 'CON:IOS18_AOB_ARM64E_PAC_FB0_OK!' in txt
 assert 'CON:IOS18_AOB_KERNEL_OK!' in txt
+assert 'CON:IOS18_LUA515_VM_STDLIB_OK!' in txt
+assert 'CON:IOS18_LUA515_MSHOOK_OK!' in txt
+assert 'CON:IOS18_LUA515_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

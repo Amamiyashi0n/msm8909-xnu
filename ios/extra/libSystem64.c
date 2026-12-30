@@ -342,6 +342,39 @@ int ios18_vsnprintf(char *out, size_t cap, const char *fmt, va_list ap) {
 				sn_emit(out, cap, &pos, (exp10 < 0) ? '-' : '+');
 				if (exp10 < 0) exp10 = -exp10;
 				sn_u64_ex(out, cap, &pos, (uint64_t)exp10, 10u, 0, 2, '0', 0, "");
+			} else if (*p == 'g' || *p == 'G') {
+				int gprec = (prec < 0) ? 6 : (prec == 0 ? 1 : prec);
+				if (dv != dv) { const char *ns = "nan"; while (*ns) sn_emit(out, cap, &pos, *ns++); }
+				else if (dv == 0.0) {
+					if (plus) sn_emit(out, cap, &pos, '+'); else if (spc) sn_emit(out, cap, &pos, ' ');
+					sn_emit(out, cap, &pos, '0');
+				} else {
+					double av = dv < 0.0 ? -dv : dv;
+					if (av > 1e308) { if (dv < 0.0) sn_emit(out, cap, &pos, '-'); const char *ns = "inf"; while (*ns) sn_emit(out, cap, &pos, *ns++); }
+					else {
+						int exp10 = 0; double m = av;
+						while (m >= 10.0 && exp10 < 308) { m *= 0.1; exp10++; }
+						while (m < 1.0 && exp10 > -308) { m *= 10.0; exp10--; }
+						int use_e = (exp10 < -4 || exp10 >= gprec);
+						char tb[64]; size_t tp = 0;
+						if (use_e) {
+							int fp = gprec - 1; if (fp > 9) fp = 9;
+							sn_f64(tb, sizeof(tb), &tp, dv < 0.0 ? -m : m, fp, 0, ' ', 0, plus, spc);
+							if (!alt) { while (tp > 0 && tb[tp - 1] == '0') tp--; if (tp > 0 && tb[tp - 1] == '.') tp--; }
+							sn_emit(tb, sizeof(tb), &tp, (*p == 'G') ? 'E' : 'e');
+							sn_emit(tb, sizeof(tb), &tp, (exp10 < 0) ? '-' : '+');
+							int ae = exp10 < 0 ? -exp10 : exp10;
+							sn_u64_ex(tb, sizeof(tb), &tp, (uint64_t)ae, 10u, 0, 2, '0', 0, "");
+						} else {
+							int fp = gprec - (exp10 + 1); if (fp < 0) fp = 0; if (fp > 9) fp = 9;
+							sn_f64(tb, sizeof(tb), &tp, dv, fp, 0, ' ', 0, plus, spc);
+							if (!alt && fp > 0) { while (tp > 0 && tb[tp - 1] == '0') tp--; if (tp > 0 && tb[tp - 1] == '.') tp--; }
+						}
+						if (!left) { while ((int)tp < width) { sn_emit(out, cap, &pos, pad); width--; } }
+						for (size_t gi = 0; gi < tp; gi++) sn_emit(out, cap, &pos, tb[gi]);
+						if (left) { while ((int)tp < width) { sn_emit(out, cap, &pos, ' '); width--; } }
+					}
+				}
 			} else {
 				sn_f64(out, cap, &pos, dv, prec, width, pad, left, plus, spc);
 			}
@@ -6739,4 +6772,108 @@ const uint8_t *ios18_scan_image_pattern(
 	if (!sectname[0]) return ios18_scan_pattern(base, (size_t)ssz, pat, mask, plen);
 	base = getsectiondata(mhp, segname, sectname, &ssz);
 	return ios18_scan_pattern(base, (size_t)ssz, pat, mask, plen);
+}
+
+/* ==== #543: ANSI C89 closure (20 functions) for unmodified upstream Lua 5.1.5 ==== */
+int iscntrl(int c) { return (c >= 0 && c < 32) || c == 127; }
+int isgraph(int c) { return c > 32 && c < 127; }
+int isprint(int c) { return c >= 32 && c < 127; }
+int ispunct(int c) { return isgraph(c) && !isalnum(c); }
+char *strcpy(char *dst, const char *src) {
+	char *d = dst;
+	while ((*d++ = *src++) != '\0') {}
+	return dst;
+}
+char *strcat(char *dst, const char *src) {
+	char *d = dst;
+	while (*d) d++;
+	while ((*d++ = *src++) != '\0') {}
+	return dst;
+}
+char *strncat(char *dst, const char *src, size_t n) {
+	char *d = dst;
+	while (*d) d++;
+	while (n-- > 0ul && (*src != '\0')) *d++ = *src++;
+	*d = '\0';
+	return dst;
+}
+int strcoll(const char *a, const char *b) { return ios18_strcmp(a, b); }
+struct ios18_lconv { char *decimal_point; char *thousands_sep; char *grouping; };
+static struct ios18_lconv g_c_lconv = { (char *)".", (char *)"", (char *)"" };
+struct ios18_lconv *localeconv(void) { return &g_c_lconv; }
+char *setlocale(int cat, const char *loc) { (void)cat; (void)loc; return (char *)"C"; }
+static uint32_t g_rand_state = 1u;
+void srand(unsigned int seed) { g_rand_state = seed ? seed : 1u; }
+int rand(void) {
+	g_rand_state = g_rand_state * 1103515245u + 12345u;
+	return (int)((g_rand_state >> 1) & 0x7fffffffu);
+}
+static uint64_t g_clock_t0 = 0ull;
+long clock(void) {
+	uint64_t c = 0ull, f = 0ull;
+	__asm__ volatile("mrs %0, cntvct_el0" : "=r"(c));
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
+	if (!f) f = 19200000ull;
+	if (!g_clock_t0) g_clock_t0 = c;
+	return (long)(((c - g_clock_t0) * 1000000ull) / f);
+}
+static struct ios18_tm g_gm_tm;
+struct ios18_tm *gmtime(const long *tp) { return gmtime_r(tp, &g_gm_tm); }
+struct ios18_tm *localtime(const long *tp) { return localtime_r(tp, &g_gm_tm); }
+int getc(FILE *fp) { return fgetc(fp); }
+int putc(int c, FILE *fp) { return fputc(c, fp); }
+int getchar(void) { return fgetc(__stdinp); }
+int putchar(int c) { return fputc(c, __stdoutp); }
+int setvbuf(FILE *fp, char *buf, int mode, size_t sz) { (void)fp; (void)buf; (void)mode; (void)sz; return 0; }
+FILE *freopen(const char *path, const char *mode, FILE *fp) {
+	if (!path || !mode) return (FILE *)0;
+	if (fp) { (void)sys_close(fp->fd); }
+	FILE *nf = fopen(path, mode);
+	if (!nf) return (FILE *)0;
+	if (!fp) return nf;
+	fp->fd = nf->fd; fp->eof = 0u; fp->err = 0u; fp->unget_v = 0u;
+	if (nf != &g_std_in && nf != &g_std_out && nf != &g_std_err) {
+		os_unfair_lock_lock(&g_file_lk); nf->used = 0u; nf->fd = -1; os_unfair_lock_unlock(&g_file_lk);
+	}
+	return fp;
+}
+static uint32_t g_tmpnam_seq = 0u;
+char *tmpnam(char *s) {
+	static char buf[64];
+	char *out = s ? s : buf;
+	uint32_t id = __atomic_fetch_add(&g_tmpnam_seq, 1u, __ATOMIC_RELAXED);
+	ios18_snprintf(out, 64ul, "/tmp/lua_tmp_%u", id);
+	return out;
+}
+FILE *tmpfile(void) {
+	char p[64];
+	(void)tmpnam(p);
+	FILE *fp = fopen(p, "w+");
+	if (fp) (void)unlink(p);
+	return fp;
+}
+int fscanf(FILE *fp, const char *fmt, ...) {
+	if (!fp || !fmt) return -1;
+	char buf[128]; size_t n = 0ul;
+	int c;
+	while ((c = fgetc(fp)) >= 0 && isspace(c)) {}
+	if (c < 0) return -1;
+	while (c >= 0 && !isspace(c) && n + 1ul < sizeof(buf)) { buf[n++] = (char)c; c = fgetc(fp); }
+	if (c >= 0) (void)ungetc(c, fp);
+	buf[n] = '\0';
+	va_list ap; va_start(ap, fmt);
+	int r = 0;
+	if (ios18_strcmp(fmt, "%lf") == 0 || ios18_strcmp(fmt, "%lg") == 0 || ios18_strcmp(fmt, "%le") == 0 || ios18_strcmp(fmt, "%g") == 0 || ios18_strcmp(fmt, "%f") == 0) {
+		char *ep = (char *)0; double v = strtod(buf, &ep);
+		if (ep && ep != buf) { *va_arg(ap, double *) = v; r = 1; }
+	} else if (ios18_strcmp(fmt, "%d") == 0 || ios18_strcmp(fmt, "%i") == 0) {
+		char *ep = (char *)0; long v = strtol(buf, &ep, 0);
+		if (ep && ep != buf) { *va_arg(ap, int *) = (int)v; r = 1; }
+	}
+	va_end(ap);
+	return r;
+}
+int system(const char *cmd) {
+	if (!cmd) return 0;
+	return -1;
 }
