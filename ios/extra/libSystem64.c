@@ -6112,3 +6112,153 @@ void qsort_r(void *base, size_t nmemb, size_t size, void *thunk,
 		}
 	}
 }
+
+/* ==== #539: sys_icache_invalidate, getsectiondata, ARM64 Inline Trampoline Hook Engine ==== */
+#define A64_HC_ICACHE_INVAL 0x18000eu
+void sys_icache_invalidate(void *start, size_t len) {
+	int e = 0; (void)sc6(A64_HC_ICACHE_INVAL, (long)start, (long)len, 0, 0, 0, 0, &e);
+}
+const uint8_t *getsectiondata(const void *mhp, const char *segname, const char *sectname, unsigned long *size) {
+	if (size) *size = 0ul;
+	if (!mhp || !segname || !sectname) return (const uint8_t *)0;
+	const uint8_t *hdr = (const uint8_t *)mhp;
+	uint32_t magic = *(const uint32_t *)(hdr + 0);
+	if (magic != 0xfeedfacfu) return (const uint8_t *)0;
+	uint32_t ncmds = *(const uint32_t *)(hdr + 16);
+	uint32_t off = 32u;
+	uint64_t text_vmaddr = 0ull;
+	int have_slide = 0;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off);
+		uint32_t cmdsize = *(const uint32_t *)(hdr + off + 4);
+		if (cmdsize < 8u) break;
+		if (cmd == 0x19u /* LC_SEGMENT_64 */ && cmdsize >= 72u) {
+			const char *sn = (const char *)(hdr + off + 8);
+			uint64_t vmaddr = *(const uint64_t *)(hdr + off + 24);
+			uint64_t fileoff = *(const uint64_t *)(hdr + off + 40);
+			uint32_t nsects = *(const uint32_t *)(hdr + off + 64);
+			if (!have_slide && fileoff == 0ull && ios18_strncmp(sn, "__TEXT", 6ul) == 0) {
+				text_vmaddr = vmaddr; have_slide = 1;
+			}
+			uint64_t slide = have_slide ? ((uint64_t)(unsigned long)hdr - text_vmaddr) : 0ull;
+			if (ios18_strncmp(sn, segname, 16ul) == 0) {
+				for (uint32_t si = 0u; si < nsects && 72u + (si + 1u) * 80u <= cmdsize; si++) {
+					const uint8_t *sc = hdr + off + 72u + si * 80u;
+					if (ios18_strncmp((const char *)sc, sectname, 16ul) == 0) {
+						uint64_t saddr = *(const uint64_t *)(sc + 32);
+						uint64_t ssz = *(const uint64_t *)(sc + 40);
+						if (size) *size = (unsigned long)ssz;
+						return (const uint8_t *)(unsigned long)(saddr + slide);
+					}
+				}
+			}
+		}
+		off += cmdsize;
+	}
+	return (const uint8_t *)0;
+}
+
+struct ios18_hook_slot {
+	uint8_t  used;
+	void    *target;
+	uint8_t  orig[16];
+	void    *tramp;
+};
+static struct ios18_hook_slot g_hooks[16];
+static os_unfair_lock g_hook_lk = { 0u };
+static inline int64_t hk_sext(uint64_t v, uint32_t bits) {
+	uint64_t s = 1ull << (bits - 1u);
+	return (int64_t)((v ^ s) - s);
+}
+static inline void hk_emit_ldr_lit64(uint32_t *code, uint32_t *ci, uint64_t *pool, uint32_t *pi, uint32_t rt, uint64_t val) {
+	uint32_t pslot = (*pi)++;
+	pool[pslot] = val;
+	int64_t byte_off = (int64_t)(0x80u + pslot * 8u) - (int64_t)(*ci * 4u);
+	code[(*ci)++] = 0x58000000u | (((uint32_t)(byte_off >> 2) & 0x7ffffu) << 5) | (rt & 31u);
+}
+int ios18_hook_function(void *target, void *replacement, void **out_orig) {
+	if (!target || !replacement) return -1;
+	os_unfair_lock_lock(&g_hook_lk);
+	int slot = -1;
+	for (int i = 0; i < 16; i++) {
+		if (g_hooks[i].used && g_hooks[i].target == target) { os_unfair_lock_unlock(&g_hook_lk); return -2; }
+		if (!g_hooks[i].used && slot < 0) slot = i;
+	}
+	if (slot < 0) { os_unfair_lock_unlock(&g_hook_lk); return -3; }
+	void *tramp = mmap((void *)0, 4096ul, 3 /* RW */, 0x1002 /* ANON|PRIV */, -1, 0);
+	if (tramp == (void *)-1 || !tramp) { os_unfair_lock_unlock(&g_hook_lk); return -4; }
+	uint32_t *code = (uint32_t *)tramp;
+	uint64_t *pool = (uint64_t *)((uint8_t *)tramp + 0x80);
+	uint32_t ci = 0u, pi = 0u;
+	uint64_t tva = (uint64_t)(unsigned long)target;
+	ios18_memcpy(g_hooks[slot].orig, target, 16ul);
+	/* Relocate first 4 ARM64 instructions (PC-relative ADRP/ADR/LDR-lit/B/BL) */
+	for (uint32_t i = 0u; i < 4u; i++) {
+		uint32_t insn = *(const uint32_t *)((const uint8_t *)target + i * 4u);
+		uint64_t pc = tva + (uint64_t)i * 4ull;
+		if ((insn & 0x9f000000u) == 0x90000000u) { /* ADRP Xd, #imm */
+			uint32_t rd = insn & 31u;
+			int64_t imm = hk_sext((((uint64_t)(insn >> 5) & 0x7ffffull) << 2) | ((insn >> 29) & 3ull), 21u);
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, rd, (pc & ~0xfffull) + (uint64_t)(imm << 12));
+		} else if ((insn & 0x9f000000u) == 0x10000000u) { /* ADR Xd, #imm */
+			uint32_t rd = insn & 31u;
+			int64_t imm = hk_sext((((uint64_t)(insn >> 5) & 0x7ffffull) << 2) | ((insn >> 29) & 3ull), 21u);
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, rd, (uint64_t)((int64_t)pc + imm));
+		} else if ((insn & 0xff000000u) == 0x58000000u) { /* LDR Xt, literal */
+			uint32_t rt = insn & 31u;
+			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+			code[ci++] = 0xf9400200u | rt; /* ldr Xt, [x16] */
+		} else if ((insn & 0x7c000000u) == 0x14000000u) { /* B / BL #imm26 */
+			int64_t off = hk_sext(insn & 0x03ffffffu, 26u) << 2;
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+			code[ci++] = (insn >> 31) ? 0xd63f0200u : 0xd61f0200u; /* blr/br x16 */
+		} else {
+			code[ci++] = insn;
+		}
+	}
+	/* Append jump-back trampoline to target + 16 */
+	hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, tva + 16ull);
+	code[ci++] = 0xd61f0200u; /* br x16 */
+	(void)mprotect(tramp, 4096ul, 5 /* RX */);
+	sys_icache_invalidate(tramp, 4096ul);
+
+	/* Patch target under temporary RWX (7) so concurrent threads never hit non-exec fault */
+	void *tpage = (void *)(unsigned long)(tva & ~0xfffull);
+	if (mprotect(tpage, 4096ul, 7 /* RWX */) != 0) {
+		(void)munmap(tramp, 4096ul); os_unfair_lock_unlock(&g_hook_lk); return -5;
+	}
+	uint32_t *tp = (uint32_t *)target;
+	tp[0] = 0x58000050u; /* ldr x16, #8 */
+	tp[1] = 0xd61f0200u; /* br  x16 */
+	*(uint64_t *)(tp + 2) = (uint64_t)(unsigned long)replacement;
+	(void)mprotect(tpage, 4096ul, 5 /* RX */);
+	sys_icache_invalidate(target, 16ul);
+
+	g_hooks[slot].used = 1u;
+	g_hooks[slot].target = target;
+	g_hooks[slot].tramp = tramp;
+	if (out_orig) *out_orig = tramp;
+	os_unfair_lock_unlock(&g_hook_lk);
+	return 0;
+}
+int ios18_unhook_function(void *target) {
+	if (!target) return -1;
+	os_unfair_lock_lock(&g_hook_lk);
+	for (int i = 0; i < 16; i++) {
+		if (g_hooks[i].used && g_hooks[i].target == target) {
+			uint64_t tva = (uint64_t)(unsigned long)target;
+			void *tpage = (void *)(unsigned long)(tva & ~0xfffull);
+			if (mprotect(tpage, 4096ul, 7 /* RWX */) != 0) { os_unfair_lock_unlock(&g_hook_lk); return -2; }
+			ios18_memcpy(target, g_hooks[i].orig, 16ul);
+			(void)mprotect(tpage, 4096ul, 5 /* RX */);
+			sys_icache_invalidate(target, 16ul);
+			(void)munmap(g_hooks[i].tramp, 4096ul);
+			g_hooks[i].used = 0u; g_hooks[i].target = (void *)0; g_hooks[i].tramp = (void *)0;
+			os_unfair_lock_unlock(&g_hook_lk);
+			return 0;
+		}
+	}
+	os_unfair_lock_unlock(&g_hook_lk);
+	return -3;
+}

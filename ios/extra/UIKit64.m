@@ -873,23 +873,28 @@ static void put_px(uint8_t *buf, int x, int y, uint16_t c) {
 			put_px(_buf, x + xx, y + yy, px[yy * w + xx]);
 }
 - (int)presentAndVerify {
-	int fb = sys_open("/dev/fb0", 2, 0); if (fb < 0) return -1;
+	extern int flock(int fd, int op);
+	int lk = sys_open("/tmp/.fb0.lk", 0x0202 /* O_RDWR|O_CREAT */, 0644);
+	if (lk >= 0) (void)flock(lk, 2 /* LOCK_EX */);
+	int fb = sys_open("/dev/fb0", 2, 0);
+	if (fb < 0) { if (lk >= 0) { (void)flock(lk, 8); sys_close(lk); } return -1; }
 	struct fb0_user_row row;
 	uint32_t expected_fnv = ios18_fnv1a(_buf, 16u * 480u);
 	for (uint32_t y = 0u; y < 16u; y++) {
 		ios18_memset(&row, 0, sizeof(row)); row.op = 1u; row.y = 240u + y;
 		ios18_memcpy(row.be_rgb565, _buf + y * 480u, 480u);
-		if (sys_ioctl(fb, 0xc2004d75ul, &row) != 0 || row.magic != 0x57524246u) { sys_close(fb); return -2; }
+		if (sys_ioctl(fb, 0xc2004d75ul, &row) != 0 || row.magic != 0x57524246u) { sys_close(fb); if (lk >= 0) { (void)flock(lk, 8); sys_close(lk); } return -2; }
 	}
 	uint8_t *rb = (uint8_t *)ios18_malloc(16u * 480u);
-	if (!rb) { sys_close(fb); return -3; }
+	if (!rb) { sys_close(fb); if (lk >= 0) { (void)flock(lk, 8); sys_close(lk); } return -3; }
 	for (uint32_t y = 0u; y < 16u; y++) {
 		ios18_memset(&row, 0, sizeof(row)); row.op = 2u; row.y = 240u + y;
-		if (sys_ioctl(fb, 0xc2004d75ul, &row) != 0 || row.magic != 0x57524246u) { ios18_free(rb); sys_close(fb); return -4; }
+		if (sys_ioctl(fb, 0xc2004d75ul, &row) != 0 || row.magic != 0x57524246u) { ios18_free(rb); sys_close(fb); if (lk >= 0) { (void)flock(lk, 8); sys_close(lk); } return -4; }
 		ios18_memcpy(rb + y * 480u, row.be_rgb565, 480u);
 	}
 	uint32_t got_fnv = ios18_fnv1a(rb, 16u * 480u);
 	ios18_free(rb); sys_close(fb);
+	if (lk >= 0) { (void)flock(lk, 8 /* LOCK_UN */); sys_close(lk); }
 	return (got_fnv == expected_fnv) ? 0 : -5;
 }
 @end

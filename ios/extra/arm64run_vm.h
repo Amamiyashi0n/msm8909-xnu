@@ -47,6 +47,7 @@ typedef unsigned int size_t;
 
 #define A64_MAX_SEGS               128u
 #define A64_MAX_DYLIBS             12u
+#define A64_MAX_INTERPOSES         32u
 #define A64_MAX_MMAPS              128u
 #define A64_MAX_TLV_TMPLS          16u
 #define A64_STACK_BASE             0x0000007000000000ull
@@ -120,6 +121,9 @@ struct arm64_shared {
 	uint32_t fixups_applied;
 	uint32_t classic_fixups;
 	uint64_t entry_pc;
+	struct { uint64_t replacement; uint64_t replacee; uint64_t owner_base; } interposes[A64_MAX_INTERPOSES];
+	uint32_t n_interposes;
+	char last_err_sym[96];
 	const struct arm64_host_ops *ops;
 };
 

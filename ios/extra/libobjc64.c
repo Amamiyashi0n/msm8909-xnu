@@ -730,19 +730,6 @@ void objc_removeAssociatedObjects(id obj) {
 	os_unfair_lock_unlock(&g_objc_lock);
 	for (uint32_t r = 0u; r < nrel; r++) objc_release(rel[r]);
 }
-void method_exchangeImplementations(Class cls, SEL s1, SEL s2) {
-	if (!cls || !s1 || !s2) return;
-	os_unfair_lock_lock(&g_objc_lock);
-	IMP i1 = (IMP)0, i2 = (IMP)0;
-	for (Class c = cls; c && !i1; c = c->superclass) i1 = lookup_method_exact_locked(c, s1);
-	for (Class c = cls; c && !i2; c = c->superclass) i2 = lookup_method_exact_locked(c, s2);
-	if (i1 && i2 && g_ndynmeth + 2u <= MAX_OBJC_DYNMETH) {
-		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(s1); g_dynmeth[g_ndynmeth].imp = i2; g_ndynmeth++;
-		g_dynmeth[g_ndynmeth].cls = cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(s2); g_dynmeth[g_ndynmeth].imp = i1; g_ndynmeth++;
-		cache_flush_locked();
-	}
-	os_unfair_lock_unlock(&g_objc_lock);
-}
 static void maybe_call_initialize(Class cls) {
 	if (!cls) return;
 	struct objc_class_ro *ro = cls_ro(cls);
@@ -1152,6 +1139,19 @@ IMP method_setImplementation(struct objc_method_handle *m, IMP imp) {
 	(void)class_replaceMethod(m->cls, m->sel, imp, m->types);
 	m->imp = imp;
 	return old;
+}
+void method_exchangeImplementations(struct objc_method_handle *m1, struct objc_method_handle *m2) {
+	if (!m1 || !m2 || m1 == m2) return;
+	os_unfair_lock_lock(&g_objc_lock);
+	IMP i1 = m1->imp, i2 = m2->imp;
+	if (i1 && i2 && g_ndynmeth + 2u <= MAX_OBJC_DYNMETH) {
+		g_dynmeth[g_ndynmeth].cls = m1->cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(m1->sel); g_dynmeth[g_ndynmeth].imp = i2; g_ndynmeth++;
+		g_dynmeth[g_ndynmeth].cls = m2->cls; g_dynmeth[g_ndynmeth].sel = sel_register_locked(m2->sel); g_dynmeth[g_ndynmeth].imp = i1; g_ndynmeth++;
+		m1->imp = i2;
+		m2->imp = i1;
+		cache_flush_locked();
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
 }
 const struct objc_ivar_raw **class_copyIvarList(Class cls, uint32_t *outCount) {
 	if (outCount) *outCount = 0u;

@@ -330,6 +330,41 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_p256_64"
 echo "  /extra/ios18_p256_64: $(wc -c < "${EXTRA_STAGE}/ios18_p256_64") bytes (arm64 P-256/HKDF/TSD/Cache/Layer p256_64)"
+
+# Real __DATA,__interpose hook dylib injected via DYLD_INSERT_LIBRARIES (#539)
+clang -target arm64-apple-ios18.0 -fPIC -Oz -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_hook64.c" -o "${STAGE_DIR}/ios18_hook64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib \
+  -install_name /extra/ios18_hook64.dylib \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_hook64.dylib" "${STAGE_DIR}/ios18_hook64.o" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_hook64.dylib"
+echo "  /extra/ios18_hook64.dylib: $(wc -c < "${EXTRA_STAGE}/ios18_hook64.dylib") bytes (arm64 __interpose hook dylib)"
+
+# Reverse-engineering/hook adaptation guest with rewritten Apple split-library install names (#539)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_adapt64.mm" -o "${STAGE_DIR}/ios18_adapt64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_adapt64" "${STAGE_DIR}/ios18_adapt64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+python3 -c '
+import sys
+p = sys.argv[1]; b = bytearray(open(p, "rb").read())
+pairs = [
+  (b"/usr/lib/libSystem.B.dylib", b"/usr/lib/libSystem.dylib"),
+  (b"/System/Library/Frameworks/Foundation.framework/Foundation", b"/System/Library/Frameworks/CFNetwork.framework/CFNetwork"),
+]
+for old, new in pairs:
+  assert old in b and len(new) <= len(old), f"rewrite fail: {old}"
+  b = b.replace(old, new + b"\x00" * (len(old) - len(new)), 1)
+open(p, "wb").write(b)
+' "${EXTRA_STAGE}/ios18_adapt64"
+chmod 0755 "${EXTRA_STAGE}/ios18_adapt64"
+echo "  /extra/ios18_adapt64: $(wc -c < "${EXTRA_STAGE}/ios18_adapt64") bytes (arm64 DYLD_INSERT/interpose/inline-hook adapt64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

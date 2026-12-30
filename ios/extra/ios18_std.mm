@@ -64,7 +64,8 @@ void *dispatch_group_create(void);
 void  dispatch_group_enter(void *g);
 void  dispatch_group_leave(void *g);
 long  dispatch_group_wait(void *g, uint64_t to);
-void  method_exchangeImplementations(Class cls, SEL s1, SEL s2);
+void *class_getInstanceMethod(Class cls, SEL sel);
+void  method_exchangeImplementations(void *m1, void *m2);
 void  objc_setAssociatedObject(id obj, const void *key, id val, uint32_t policy);
 id    objc_getAssociatedObject(id obj, const void *key);
 Class NSClassFromString(id name);
@@ -311,7 +312,9 @@ int main(void) {
 	StdBox *sb = [[cls alloc] init];
 	objc_setAssociatedObject(sb, &g_assoc_key, @"TAG526", 1u);
 	if (![(NSString *)objc_getAssociatedObject(sb, &g_assoc_key) isEqualToString:@"TAG526"]) return 0x6a;
-	method_exchangeImplementations(cls, NSSelectorFromString(@"alpha"), NSSelectorFromString(@"beta"));
+	method_exchangeImplementations(
+	    class_getInstanceMethod(cls, NSSelectorFromString(@"alpha")),
+	    class_getInstanceMethod(cls, NSSelectorFromString(@"beta")));
 	if ([sb alpha] != 22 || [sb beta] != 11) return 0x6b;
 
 	NSArray *arr = [NSArray array];

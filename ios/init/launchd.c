@@ -254,30 +254,31 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 20 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#538) */
-	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[20] = {
-		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
-		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
-		{ "/extra/ios18_app",        "IOS18_OBJC_UIKIT_KERNEL_OK!", 0x18u },
-		{ "/extra/ios18_univ",       "IOS18_FAT_UNIV_OK!",          0x18u },
-		{ "/extra/ios18_classic64",  "IOS18_CLASSIC_KERNEL_OK!",    0x18u },
-		{ "/extra/ios18_modern",     "IOS18_MODERN_KERNEL_OK!",     0x18u },
-		{ "/extra/ios18_std",        "IOS18_STD_KERNEL_OK!",        0x18u },
-		{ "/extra/ios18_rt64",       "IOS18_RT64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_apps64",     "IOS18_APPS64_KERNEL_OK!",     0x18u },
-		{ "/extra/ios18_fw64",       "IOS18_FW64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_ui64",       "IOS18_UI64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_eco64",      "IOS18_ECO64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_net64",      "IOS18_NET64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_eh64",       "IOS18_EH64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_cpp64",      "IOS18_CPP64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_stdcxx64",   "IOS18_STDCXX64_KERNEL_OK!",   0x18u },
-		{ "/extra/ios18_crypto64",   "IOS18_CRYPTO64_KERNEL_OK!",   0x18u },
-		{ "/extra/ios18_ed25519_64", "IOS18_ED25519_KERNEL_OK!",    0x18u },
-		{ "/extra/ios18_p256_64",    "IOS18_P256_KERNEL_OK!",       0x18u },
+	/* Transparent kernel execve() of 21 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#539) */
+	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[21] = {
+		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u, 0u },
+		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u, 0u },
+		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu, 0u },
+		{ "/extra/ios18_app",        "IOS18_OBJC_UIKIT_KERNEL_OK!", 0x18u, 0u },
+		{ "/extra/ios18_univ",       "IOS18_FAT_UNIV_OK!",          0x18u, 0u },
+		{ "/extra/ios18_classic64",  "IOS18_CLASSIC_KERNEL_OK!",    0x18u, 0u },
+		{ "/extra/ios18_modern",     "IOS18_MODERN_KERNEL_OK!",     0x18u, 0u },
+		{ "/extra/ios18_std",        "IOS18_STD_KERNEL_OK!",        0x18u, 0u },
+		{ "/extra/ios18_rt64",       "IOS18_RT64_KERNEL_OK!",       0x18u, 0u },
+		{ "/extra/ios18_apps64",     "IOS18_APPS64_KERNEL_OK!",     0x18u, 0u },
+		{ "/extra/ios18_fw64",       "IOS18_FW64_KERNEL_OK!",       0x18u, 0u },
+		{ "/extra/ios18_ui64",       "IOS18_UI64_KERNEL_OK!",       0x18u, 0u },
+		{ "/extra/ios18_eco64",      "IOS18_ECO64_KERNEL_OK!",      0x18u, 0u },
+		{ "/extra/ios18_net64",      "IOS18_NET64_KERNEL_OK!",      0x18u, 1u },
+		{ "/extra/ios18_ed25519_64", "IOS18_ED25519_KERNEL_OK!",    0x18u, 1u },
+		{ "/extra/ios18_p256_64",    "IOS18_P256_KERNEL_OK!",       0x18u, 1u },
+		{ "/extra/ios18_eh64",       "IOS18_EH64_KERNEL_OK!",       0x18u, 2u },
+		{ "/extra/ios18_stdcxx64",   "IOS18_STDCXX64_KERNEL_OK!",   0x18u, 2u },
+		{ "/extra/ios18_crypto64",   "IOS18_CRYPTO64_KERNEL_OK!",   0x18u, 2u },
+		{ "/extra/ios18_cpp64",      "IOS18_CPP64_KERNEL_OK!",      0x18u, 3u },
+		{ "/extra/ios18_adapt64",    "IOS18_ADAPT_KERNEL_OK!",      0x18u, 7u }, /* wave 3 + bit2=DYLD_INSERT */
 	};
-	for (uint32_t i = 0u; i < 20u; i++) {
+	for (uint32_t i = 0u; i < 13u; i++) {
 		int32_t ic64 = 0;
 		int p64 = sys_fork_pair(&ic64);
 		if (ic64) {
@@ -289,6 +290,29 @@ static void run_extra_msh_smoke(void) {
 			int st64 = 0;
 			sys4(7, (uint32_t)p64, (uint32_t)&st64, 0, 0);
 			if (((st64 >> 8) & 0xffu) == (uint32_t)k_arm64[i].rc) con_puts(k_arm64[i].banner);
+		}
+	}
+	/* Run heavy guests in 3 SMP waves across 4 Cortex-A7 cores (fb0 serialized via /tmp/.fb0.lk flock) */
+	for (uint8_t w = 1u; w <= 3u; w++) {
+		int pids[4]; uint32_t idxs[4]; uint32_t np = 0u;
+		for (uint32_t i = 13u; i < 21u; i++) {
+			if ((k_arm64[i].fl & 3u) != w) continue;
+			int32_t ic64 = 0;
+			int p64 = sys_fork_pair(&ic64);
+			if (ic64) {
+				char *av64[2] = { (char *)(uint32_t)k_arm64[i].path, (char *)0 };
+				char *ev_ins[2] = { "DYLD_INSERT_LIBRARIES=/extra/ios18_hook64.dylib", (char *)0 };
+				char *ev_nil[1] = { (char *)0 };
+				sys3(59, (uint32_t)k_arm64[i].path, (uint32_t)av64, (uint32_t)((k_arm64[i].fl & 4u) ? ev_ins : ev_nil));
+				sys1(1, 0xd8);
+			} else if (p64 > 0) {
+				pids[np] = p64; idxs[np] = i; np++;
+			}
+		}
+		for (uint32_t k = 0u; k < np; k++) {
+			int st64 = 0;
+			sys4(7, (uint32_t)pids[k], (uint32_t)&st64, 0, 0);
+			if (((st64 >> 8) & 0xffu) == (uint32_t)k_arm64[idxs[k]].rc) con_puts(k_arm64[idxs[k]].banner);
 		}
 	}
 	int32_t icm = 0;

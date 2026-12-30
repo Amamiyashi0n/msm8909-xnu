@@ -30,6 +30,7 @@ struct a64_loaded_img {
 	uint32_t loaded;
 	uint32_t refcnt;
 	uint32_t ctors_done;
+	uint8_t  is_inserted;
 	char     install_name[96];
 	char     resolved_path[128];
 	const uint8_t *file;
@@ -58,6 +59,7 @@ struct a64_loaded_img {
 	uint64_t tlv_vars_va, tlv_vars_sz;
 	uint64_t tlv_data_va, tlv_data_sz, tlv_zero_sz;
 	uint64_t tlv_key;
+	uint64_t interpose_va, interpose_sz;
 };
 
 static inline uint32_t a64_be32(const uint8_t *p) {
@@ -276,6 +278,11 @@ static inline int a64_map_image(
 					img->tlv_data_sz += ssize;
 				} else if (stype == 0x12u) { /* S_THREAD_LOCAL_ZEROFILL */
 					img->tlv_zero_sz += ssize;
+				} else if (stype == 0x0eu || (sec[0] == '_' && sec[1] == '_' && sec[2] == 'i' && sec[3] == 'n' &&
+				           sec[4] == 't' && sec[5] == 'e' && sec[6] == 'r' && sec[7] == 'p' &&
+				           sec[8] == 'o' && sec[9] == 's' && sec[10] == 'e' && sec[11] == '\0')) {
+					img->interpose_va = saddr + img->slide;
+					img->interpose_sz = ssize;
 				}
 			}
 		} else if (cmd == A64_LC_SYMTAB && cmdsize >= 24u) {
@@ -368,12 +375,65 @@ static inline int a64_map_image(
 	return (is_main && !img->have_entry) ? -9 : 0;
 }
 
+static inline const char *a64_canon_sys_dylib(const char *name) {
+	if (!name || !name[0]) return (const char *)0;
+	if (a64_streq(name, "/usr/lib/libSystem.B.dylib") ||
+	    a64_streq(name, "/usr/lib/libSystem.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_kernel.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_pthread.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_malloc.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_c.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_m.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_platform.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_blocks.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_notify.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_info.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_darwin.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_trace.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_sandbox.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_asl.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libsystem_dnssd.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libxpc.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libdispatch.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libdyld.dylib") ||
+	    a64_streq(name, "/usr/lib/system/libcommonCrypto.dylib") ||
+	    a64_streq(name, "/usr/lib/libcommonCrypto.dylib") ||
+	    a64_streq(name, "/System/Library/Frameworks/Security.framework/Security") ||
+	    a64_streq(name, "/usr/lib/libc++.1.dylib") ||
+	    a64_streq(name, "/usr/lib/libc++abi.dylib") ||
+	    a64_streq(name, "/usr/lib/libz.1.dylib"))
+		return "/extra/libSystem64.dylib";
+	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
+	    a64_streq(name, "/usr/lib/libobjc.dylib"))
+		return "/extra/libobjc64.dylib";
+	if (a64_streq(name, "/System/Library/Frameworks/Foundation.framework/Foundation") ||
+	    a64_streq(name, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation") ||
+	    a64_streq(name, "/System/Library/Frameworks/CFNetwork.framework/CFNetwork"))
+		return "/extra/Foundation64.dylib";
+	if (a64_streq(name, "/System/Library/Frameworks/UIKit.framework/UIKit") ||
+	    a64_streq(name, "/System/Library/PrivateFrameworks/UIKitCore.framework/UIKitCore") ||
+	    a64_streq(name, "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics") ||
+	    a64_streq(name, "/System/Library/Frameworks/CoreText.framework/CoreText") ||
+	    a64_streq(name, "/System/Library/Frameworks/QuartzCore.framework/QuartzCore"))
+		return "/extra/UIKit64.dylib";
+	return (const char *)0;
+}
+
 static inline int a64_find_loaded_dylib(const struct a64_loaded_img *dylibs, uint32_t ndylibs, const char *name) {
 	const char *bn = a64_basename(name);
+	const char *canon = a64_canon_sys_dylib(name);
 	for (uint32_t i = 0u; i < ndylibs; i++) {
 		if (!dylibs[i].loaded) continue;
-		if (a64_streq(dylibs[i].install_name, name) || a64_streq(a64_basename(dylibs[i].install_name), bn))
+		if (a64_streq(dylibs[i].install_name, name) ||
+		    a64_streq(a64_basename(dylibs[i].install_name), bn) ||
+		    (dylibs[i].resolved_path[0] && a64_streq(dylibs[i].resolved_path, name)))
 			return (int)i;
+		if (canon) {
+			const char *dcanon = a64_canon_sys_dylib(dylibs[i].install_name);
+			if ((dylibs[i].resolved_path[0] && a64_streq(dylibs[i].resolved_path, canon)) ||
+			    (dcanon && a64_streq(dcanon, canon)))
+				return (int)i;
+		}
 	}
 	return -1;
 }
@@ -486,6 +546,39 @@ static inline int a64_apply_rebase_opcodes(struct arm64_vm *vm, const struct a64
 	return 0;
 }
 
+static inline int a64_dyld_pfx(const char *s, const char *p) {
+	while (*p) { if (*s++ != *p++) return 0; }
+	return 1;
+}
+static inline uint64_t a64_apply_interpose(
+	const struct arm64_shared *sh, uint64_t caller_base, uint64_t sym_va)
+{
+	if (!sh || sym_va == 0ull || sh->n_interposes == 0u) return sym_va;
+	for (uint32_t i = 0u; i < sh->n_interposes; i++) {
+		if (sh->interposes[i].replacee == sym_va && sh->interposes[i].owner_base != caller_base)
+			return sh->interposes[i].replacement;
+	}
+	return sym_va;
+}
+
+static inline void a64_register_interposes(struct arm64_vm *vm, const struct a64_loaded_img *img) {
+	if (!img || !img->loaded || img->interpose_va == 0ull || img->interpose_sz < 16ull) return;
+	struct arm64_shared *sh = a64_sh(vm);
+	uint32_t cnt = (uint32_t)(img->interpose_sz / 16ull);
+	if (cnt > 64u) cnt = 64u;
+	for (uint32_t i = 0u; i < cnt && sh->n_interposes < A64_MAX_INTERPOSES; i++) {
+		uint8_t *ep = a64_g2h(vm, img->interpose_va + (uint64_t)i * 16ull, 16u, 0);
+		if (!ep) break;
+		uint64_t repl = a64_ld64(ep), orig = a64_ld64(ep + 8);
+		if (repl && orig) {
+			sh->interposes[sh->n_interposes].replacement = repl;
+			sh->interposes[sh->n_interposes].replacee = orig;
+			sh->interposes[sh->n_interposes].owner_base = img->text_base;
+			sh->n_interposes++;
+		}
+	}
+}
+
 static inline int a64_apply_bind_stream(
 	struct arm64_vm *vm, const struct a64_loaded_img *img,
 	const struct a64_loaded_img *dylibs, uint32_t ndylibs,
@@ -524,7 +617,11 @@ static inline int a64_apply_bind_stream(
 				char usym[128]; usym[0] = '_'; a64_strcpy_n(usym + 1, sym, sizeof(usym) - 1u);
 				found = (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, usym, &sym_va) == 0);
 			}
-			if (!found && !(is_weak || (flags & 1u))) return -15;
+			if (!found && !(is_weak || (flags & 1u))) {
+				if (sym) a64_strcpy_n(sh->last_err_sym, sym, sizeof(sh->last_err_sym));
+				return -15;
+			}
+			if (found) sym_va = a64_apply_interpose(sh, img->text_base, sym_va);
 			for (uint64_t k = 0ull; k < count; k++) {
 				if (seg_idx < img->n_seg_vma) {
 					uint8_t *hp = a64_g2h(vm, img->seg_vma[seg_idx] + seg_off, 8u, 1);
@@ -636,8 +733,10 @@ static inline int a64_apply_chained_fixups(
 						uint64_t sym_va = 0ull;
 						if (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, sname, &sym_va) != 0) {
 							if (weak_imp) { a64_st64(hp, 0ull); sh->fixups_applied++; if (next == 0u) break; cur_va += (uint64_t)next * (uint64_t)stride; continue; }
+							if (sname) a64_strcpy_n(sh->last_err_sym, sname, sizeof(sh->last_err_sym));
 							return -15;
 						}
+						sym_va = a64_apply_interpose(sh, img->text_base, sym_va);
 						a64_st64(hp, (uint64_t)((int64_t)sym_va + addend + imp_add));
 					} else {
 						uint64_t tgt = raw & 0xfffffffffull, hi8 = (raw >> 36) & 0xffull;
@@ -655,8 +754,10 @@ static inline int a64_apply_chained_fixups(
 						uint64_t sym_va = 0ull;
 						if (a64_resolve_sym(img, dylibs, ndylibs, lib_ord, sname, &sym_va) != 0) {
 							if (weak_imp) { a64_st64(hp, 0ull); sh->fixups_applied++; if (next == 0u) break; cur_va += (uint64_t)next * (uint64_t)stride; continue; }
+							if (sname) a64_strcpy_n(sh->last_err_sym, sname, sizeof(sh->last_err_sym));
 							return -15;
 						}
+						sym_va = a64_apply_interpose(sh, img->text_base, sym_va);
 						a64_st64(hp, (uint64_t)((int64_t)sym_va + inline_add + imp_add));
 					} else if (is_auth) {
 						a64_st64(hp, img->text_base + (raw & 0xffffffffull));
@@ -751,8 +852,16 @@ static inline int a64_resolve_deps_bfs(
 			extern int host_load_dylib_ex(const char *install_name, const struct a64_loaded_img *loader, const struct a64_loaded_img *main_img, uint8_t *out_buf, uint32_t cap, uint32_t *out_sz, char out_path[128]);
 			char rpath_buf[128]; rpath_buf[0] = '\0';
 			lrc = host_load_dylib_ex(cur->deps[i], cur, root_img, dbuf, dylib_buf_sz, &dsz, rpath_buf);
+			if (lrc == 0 && rpath_buf[0]) {
+				int dup = a64_find_loaded_dylib(dylibs, sh->ndylibs_loaded, rpath_buf);
+				if (dup >= 0) { cur->dep_idx[i] = dup; dylibs[dup].refcnt++; continue; }
+			}
 #endif
-			if (lrc != 0) { if (cur->dep_weak[i]) continue; return -17; }
+			if (lrc != 0) {
+				if (cur->dep_weak[i]) continue;
+				a64_strcpy_n(sh->last_err_sym, cur->deps[i], sizeof(sh->last_err_sym));
+				return -17;
+			}
 			const uint8_t *slice = dbuf; uint32_t slice_sz = dsz; int is_fat = 0;
 			if (a64_select_fat_slice(dbuf, dsz, &slice, &slice_sz, &is_fat) != 0) return -17;
 			uint64_t dbase = A64_DYLIB_BASE_START + (uint64_t)idx * A64_DYLIB_BASE_STEP;
@@ -800,12 +909,66 @@ static inline int a64_load_and_link_ex(
 	int rc = a64_map_image(vm, slice, slice_sz, main_base, 1, argv && argv[0] ? argv[0] : "", img_arena, img_arena_sz, &arena_used, main_img);
 	if (rc != 0) return rc;
 
+	/* Parse DYLD_INSERT_LIBRARIES=path1:path2 for real interposition/hook dylib injection (#539) */
+	uint32_t ins_count = 0u;
+	for (int ei = 0; ei < envc; ei++) {
+		const char *ev = envp ? envp[ei] : (const char *)0;
+		if (!ev || !a64_dyld_pfx(ev, "DYLD_INSERT_LIBRARIES=")) continue;
+		const char *p = ev + 22;
+		while (*p && ins_count < 4u && sh->ndylibs_loaded < A64_MAX_DYLIBS) {
+			char ipath[128]; uint32_t w = 0u;
+			while (*p && *p != ':' && w < 127u) ipath[w++] = *p++;
+			ipath[w] = '\0';
+			if (*p == ':') p++;
+			if (w == 0u) continue;
+			if (a64_find_loaded_dylib(dylib_imgs, sh->ndylibs_loaded, ipath) >= 0) continue;
+			uint32_t idx = sh->ndylibs_loaded, dsz = 0u;
+			uint8_t *dbuf = dylib_file_bufs + idx * dylib_buf_sz;
+			int lrc = -1;
+#ifdef ARM64RUN_HOST_TEST
+			if (sh->ops && sh->ops->load_dylib) lrc = sh->ops->load_dylib(ipath, dbuf, dylib_buf_sz, &dsz);
+#else
+			extern int host_load_dylib_ex(const char *install_name, const struct a64_loaded_img *loader, const struct a64_loaded_img *main_img, uint8_t *out_buf, uint32_t cap, uint32_t *out_sz, char out_path[128]);
+			char rpath_buf[128]; rpath_buf[0] = '\0';
+			lrc = host_load_dylib_ex(ipath, main_img, main_img, dbuf, dylib_buf_sz, &dsz, rpath_buf);
+#endif
+			if (lrc != 0) { a64_strcpy_n(sh->last_err_sym, ipath, sizeof(sh->last_err_sym)); return -17; }
+			const uint8_t *isl = dbuf; uint32_t isz = dsz; int is_f = 0;
+			if (a64_select_fat_slice(dbuf, dsz, &isl, &isz, &is_f) != 0) return -17;
+			uint64_t dbase = A64_DYLIB_BASE_START + (uint64_t)idx * A64_DYLIB_BASE_STEP;
+			int mrc = a64_map_image(vm, isl, isz, dbase, 0, ipath, img_arena, img_arena_sz, &arena_used, &dylib_imgs[idx]);
+			if (mrc != 0) return mrc;
+#ifndef ARM64RUN_HOST_TEST
+			if (rpath_buf[0]) a64_strcpy_n(dylib_imgs[idx].resolved_path, rpath_buf, sizeof(dylib_imgs[idx].resolved_path));
+#endif
+			dylib_imgs[idx].is_inserted = 1u;
+			sh->ndylibs_loaded++;
+			ins_count++;
+		}
+	}
+	uint32_t pre_ins_n = sh->ndylibs_loaded;
+	for (uint32_t i = 0u; i < pre_ins_n; i++) {
+		rc = a64_resolve_deps_bfs(vm, &dylib_imgs[i], dylib_imgs, img_arena, img_arena_sz, &arena_used, dylib_file_bufs, dylib_buf_sz, (uint32_t *)0);
+		if (rc != 0) return rc;
+	}
+
 	rc = a64_resolve_deps_bfs(vm, main_img, dylib_imgs, img_arena, img_arena_sz, &arena_used, dylib_file_bufs, dylib_buf_sz, (uint32_t *)0);
 	if (rc != 0) return rc;
 
+	/* Fix up non-inserted dylibs first, then inserted hook dylibs (seeing originals), register __interpose, then link main_img */
 	for (uint32_t i = 0u; i < sh->ndylibs_loaded; i++) {
+		if (dylib_imgs[i].is_inserted) continue;
 		rc = a64_apply_chained_fixups(vm, &dylib_imgs[i], dylib_imgs, sh->ndylibs_loaded);
 		if (rc != 0) return rc;
+	}
+	for (uint32_t i = 0u; i < sh->ndylibs_loaded; i++) {
+		if (!dylib_imgs[i].is_inserted) continue;
+		rc = a64_apply_chained_fixups(vm, &dylib_imgs[i], dylib_imgs, sh->ndylibs_loaded);
+		if (rc != 0) return rc;
+		a64_register_interposes(vm, &dylib_imgs[i]);
+	}
+	for (uint32_t i = 0u; i < sh->ndylibs_loaded; i++) {
+		if (!dylib_imgs[i].is_inserted) a64_register_interposes(vm, &dylib_imgs[i]);
 	}
 	rc = a64_apply_chained_fixups(vm, main_img, dylib_imgs, sh->ndylibs_loaded);
 	if (rc != 0) return rc;
@@ -884,6 +1047,10 @@ static inline uint64_t a64_dlopen_runtime(
 #else
 	extern int host_load_dylib_ex(const char *install_name, const struct a64_loaded_img *loader, const struct a64_loaded_img *main_img, uint8_t *out_buf, uint32_t cap, uint32_t *out_sz, char out_path[128]);
 	lrc = host_load_dylib_ex(path, main_img, main_img, dbuf, dylib_buf_sz, &dsz, rpath_buf);
+	if (lrc == 0 && rpath_buf[0]) {
+		int dup = a64_find_loaded_dylib(dylibs, sh->ndylibs_loaded, rpath_buf);
+		if (dup >= 0) { dylibs[dup].refcnt++; a64_spin_unlock(&sh->vm_lock); return (uint64_t)(dup + 1); }
+	}
 #endif
 	if (lrc != 0) { a64_spin_unlock(&sh->vm_lock); return 0ull; }
 	const uint8_t *slice = dbuf; uint32_t slice_sz = dsz; int is_fat = 0;

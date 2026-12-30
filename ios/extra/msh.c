@@ -360,13 +360,19 @@ static int run_tcp6_server(uint16_t port, int single_client) {
 static int ipc_expect_cmd(int cfd, const char *cmd, const char *want) {
 	m_write_all(cfd, cmd, m_strlen(cmd));
 	size_t total = 0u;
-	char buf[384];
+	char buf[1024];
+	int done = 0;
 	while (total + 1u < sizeof(buf)) {
 		int err = 0;
 		int rn = sys3_cf(3, (uint32_t)cfd, (uint32_t)(buf + total), (uint32_t)(sizeof(buf) - 1u - total), &err);
-		if (rn <= 0 || err != 0) break;
+		if (rn <= 0 || err != 0) { done = 1; break; }
 		total += (size_t)rn;
-		if (buf[total - 1u] == '\n') break;
+		if (buf[total - 1u] == '\n') { done = 1; break; }
+	}
+	while (!done) {
+		char ch = 0; int err = 0;
+		int rn = sys3_cf(3, (uint32_t)cfd, (uint32_t)&ch, 1u, &err);
+		if (rn <= 0 || err != 0 || ch == '\n') break;
 	}
 	buf[total] = '\0';
 	return m_contains(buf, (uint32_t)total, want);

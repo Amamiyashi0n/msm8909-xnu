@@ -63,6 +63,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_THREAD_DETACH    0x18000bu
 #define A64_HC_IMAGE_NAME       0x18000cu
 #define A64_HC_IMAGE_SLIDE      0x18000du
+#define A64_HC_ICACHE_INVAL     0x18000eu
 
 #define A64_DYLIB_BUF_STRIDE    393216u /* 384 KB per dylib */
 #define A64_MAX_THREADS         8u
@@ -230,29 +231,8 @@ int host_load_dylib_ex(
 	const struct a64_loaded_img *main_img,
 	uint8_t *out_buf, uint32_t cap, uint32_t *out_sz, char out_path[128])
 {
-	if (a64_streq(install_name, "/usr/lib/libSystem.B.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libsystem_kernel.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libsystem_pthread.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libsystem_malloc.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libsystem_c.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libsystem_platform.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libdispatch.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libdyld.dylib") ||
-	    a64_streq(install_name, "/usr/lib/system/libcommonCrypto.dylib") ||
-	    a64_streq(install_name, "/usr/lib/libcommonCrypto.dylib") ||
-	    a64_streq(install_name, "/usr/lib/libc++.1.dylib") ||
-	    a64_streq(install_name, "/usr/lib/libc++abi.dylib") ||
-	    a64_streq(install_name, "/usr/lib/libz.1.dylib"))
-		return try_load_path("/extra/libSystem64.dylib", out_buf, cap, out_sz, out_path);
-	if (a64_streq(install_name, "/usr/lib/libobjc.A.dylib"))
-		return try_load_path("/extra/libobjc64.dylib", out_buf, cap, out_sz, out_path);
-	if (a64_streq(install_name, "/System/Library/Frameworks/Foundation.framework/Foundation") ||
-	    a64_streq(install_name, "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"))
-		return try_load_path("/extra/Foundation64.dylib", out_buf, cap, out_sz, out_path);
-	if (a64_streq(install_name, "/System/Library/Frameworks/UIKit.framework/UIKit") ||
-	    a64_streq(install_name, "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics") ||
-	    a64_streq(install_name, "/System/Library/Frameworks/QuartzCore.framework/QuartzCore"))
-		return try_load_path("/extra/UIKit64.dylib", out_buf, cap, out_sz, out_path);
+	const char *canon = a64_canon_sys_dylib(install_name);
+	if (canon) return try_load_path(canon, out_buf, cap, out_sz, out_path);
 
 	char loader_dir[128], exe_dir[128], cand[128];
 	dirname_of((loader && loader->resolved_path[0]) ? loader->resolved_path : "/extra", loader_dir);
@@ -391,7 +371,18 @@ void host_syscall64(struct arm64_vm *vm) {
 		if (!sym) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
 		uint64_t caller_pc = vm->x[2] ? vm->x[2] : vm->x[30];
 		vm->nzcv &= ~A64_NZCV_C;
-		vm->x[0] = a64_dlsym_runtime_pc(&g_main_img, g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], sym, caller_pc);
+		uint64_t sym_va = a64_dlsym_runtime_pc(&g_main_img, g_dylib_imgs, sh->ndylibs_loaded, vm->x[0], sym, caller_pc);
+		if (sym_va && vm->x[0] != 0xffffffffffffffffull) {
+			uint64_t cbase = 0ull;
+			for (uint32_t i = 0u; i <= sh->ndylibs_loaded; i++) {
+				const struct a64_loaded_img *im = (i == 0u) ? &g_main_img : &g_dylib_imgs[i - 1u];
+				for (uint32_t s = 0u; s < im->n_seg_vma; s++) {
+					if (caller_pc >= im->seg_vma[s] && caller_pc - im->seg_vma[s] < im->seg_vmsz[s]) { cbase = im->text_base; i = sh->ndylibs_loaded + 1u; break; }
+				}
+			}
+			sym_va = a64_apply_interpose(sh, cbase, sym_va);
+		}
+		vm->x[0] = sym_va;
 		return;
 	}
 	case A64_HC_DLCLOSE: {
@@ -527,6 +518,12 @@ void host_syscall64(struct arm64_vm *vm) {
 		a64_spin_lock(&g_thr_lock); ts->active = 0u; a64_spin_unlock(&g_thr_lock);
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
 	}
+	case A64_HC_ICACHE_INVAL:
+		a64_spin_lock(&sh->vm_lock);
+		a64_dmb();
+		sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
+		a64_spin_unlock(&sh->vm_lock);
+		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
 	case A64_HC_YIELD:
 		host_swtch_pri();
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
@@ -1282,6 +1279,9 @@ int c_main(int argc, char **argv, char **envp) {
 	if (lrc != 0) {
 		char *p = g_log, *end = g_log + sizeof(g_log) - 1u;
 		p = m_put_str(p, end, "ARM64RUN_LOAD_ERR="); p = m_put_i32(p, end, lrc);
+		if (g_vm.inline_sh.last_err_sym[0]) {
+			p = m_put_str(p, end, " SYM="); p = m_put_str(p, end, g_vm.inline_sh.last_err_sym);
+		}
 		*p = '\0'; con_puts(g_log);
 		if (f_mapped) sys2_cf(73, (uint32_t)f_ptr, (fsz + 4095u) & ~4095u, &err);
 		if (g_con_fd >= 0) sys1(6, (uint32_t)g_con_fd);
