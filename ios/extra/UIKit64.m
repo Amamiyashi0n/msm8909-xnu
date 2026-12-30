@@ -148,7 +148,13 @@ CGRect CGRectApplyAffineTransform(CGRect r, CGAffineTransform t) {
 
 struct cg_color_space { uint32_t kind; };
 struct cg_image { size_t w, h; uint8_t *rgba; };
-struct cg_gstate { CGAffineTransform ctm; uint8_t fill[4], stroke[4]; double line_w; int has_clip, cx0, cy0, cx1, cy1; };
+struct cg_gstate {
+	CGAffineTransform ctm; uint8_t fill[4], stroke[4]; double line_w;
+	int has_clip, cx0, cy0, cx1, cy1;
+	int line_cap, line_join;
+	double dash_phase, dash[4];
+	int dash_n;
+};
 struct cg_bctx {
 	uint8_t *data;
 	int owns_data;
@@ -253,13 +259,29 @@ void CGContextFillRect(void *c, CGRect r) {
 static void cg_draw_line(struct cg_bctx *ctx, int x0, int y0, int x1, int y1) {
 	int dx = (x1 > x0) ? (x1 - x0) : (x0 - x1), sx = (x0 < x1) ? 1 : -1;
 	int dy = -((y1 > y0) ? (y1 - y0) : (y0 - y1)), sy = (y0 < y1) ? 1 : -1;
-	int err = dx + dy;
+	int err = dx + dy, step = 0;
 	for (int guard = 0; guard < 2048; guard++) {
-		cg_blend_px(ctx, x0, y0, ctx->st.stroke);
+		int draw = 1;
+		if (ctx->st.dash_n >= 2) {
+			double period = 0.0;
+			for (int k = 0; k < ctx->st.dash_n; k++) period += ctx->st.dash[k];
+			if (period > 0.0) {
+				double pos = (double)step + ctx->st.dash_phase;
+				while (pos >= period) pos -= period;
+				while (pos < 0.0) pos += period;
+				double acc = 0.0;
+				for (int k = 0; k < ctx->st.dash_n; k++) {
+					acc += ctx->st.dash[k];
+					if (pos < acc) { draw = ((k & 1) == 0); break; }
+				}
+			}
+		}
+		if (draw) cg_blend_px(ctx, x0, y0, ctx->st.stroke);
 		if (x0 == x1 && y0 == y1) break;
 		int e2 = 2 * err;
 		if (e2 >= dy) { err += dy; x0 += sx; }
 		if (e2 <= dx) { err += dx; y0 += sy; }
+		step++;
 	}
 }
 void CGContextStrokeRect(void *c, CGRect r) {
@@ -2433,4 +2455,118 @@ void CGContextAddQuadCurveToPoint(void *c, double cpx, double cpy, double x, dou
 	else if (rect.origin.y + rect.size.height > (double)(ny + _h)) ny = (int)(rect.origin.y + rect.size.height) - _h;
 	[self setContentOffsetX:nx y:ny];
 }
+@end
+
+/* ==== #537: CGContextRotateCTM/Cap/Join/Dash, CGImageCreateWithImageInRect, NSStringFromCGRect, UIRefreshControl/UIStepper/HeaderFooter ==== */
+size_t CGBitmapContextGetBytesPerRow(void *c) { return c ? ((struct cg_bctx *)c)->bpr : 0ul; }
+void CGContextRotateCTM(void *c, double angle) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c;
+	if (ctx) ctx->st.ctm = CGAffineTransformConcat(CGAffineTransformMakeRotation(angle), ctx->st.ctm);
+}
+void CGContextSetLineCap(void *c, int cap) { struct cg_bctx *ctx = (struct cg_bctx *)c; if (ctx) ctx->st.line_cap = cap; }
+void CGContextSetLineJoin(void *c, int join) { struct cg_bctx *ctx = (struct cg_bctx *)c; if (ctx) ctx->st.line_join = join; }
+void CGContextSetLineDash(void *c, double phase, const double *lengths, size_t count) {
+	struct cg_bctx *ctx = (struct cg_bctx *)c; if (!ctx) return;
+	if (!lengths || count == 0ul) { ctx->st.dash_n = 0; ctx->st.dash_phase = 0.0; return; }
+	if (count > 4ul) count = 4ul;
+	ctx->st.dash_phase = phase;
+	ctx->st.dash_n = (int)count;
+	for (size_t i = 0ul; i < count; i++) ctx->st.dash[i] = (lengths[i] > 0.0) ? lengths[i] : 0.0;
+}
+void *CGImageCreateWithImageInRect(void *img, CGRect rect) {
+	struct cg_image *src = (struct cg_image *)img;
+	if (!src || !src->rgba) return (void *)0;
+	int x0 = (int)rect.origin.x, y0 = (int)rect.origin.y;
+	int rw = (int)rect.size.width, rh = (int)rect.size.height;
+	if (x0 < 0) { rw += x0; x0 = 0; }
+	if (y0 < 0) { rh += y0; y0 = 0; }
+	if (x0 + rw > (int)src->w) rw = (int)src->w - x0;
+	if (y0 + rh > (int)src->h) rh = (int)src->h - y0;
+	if (rw <= 0 || rh <= 0) return (void *)0;
+	struct cg_image *out = (struct cg_image *)ios18_malloc(sizeof(*out));
+	if (!out) return (void *)0;
+	out->w = (size_t)rw; out->h = (size_t)rh;
+	out->rgba = (uint8_t *)ios18_malloc((size_t)rw * (size_t)rh * 4ul);
+	if (!out->rgba) { ios18_free(out); return (void *)0; }
+	for (int y = 0; y < rh; y++)
+		ios18_memcpy(out->rgba + (size_t)y * (size_t)rw * 4ul,
+		             src->rgba + ((size_t)(y0 + y) * src->w + (size_t)x0) * 4ul,
+		             (size_t)rw * 4ul);
+	return out;
+}
+NSString *NSStringFromCGRect(CGRect r) {
+	extern int ios18_snprintf(char *buf, size_t cap, const char *fmt, ...);
+	char b[96];
+	ios18_snprintf(b, sizeof(b), "{{%.1f, %.1f}, {%.1f, %.1f}}", r.origin.x, r.origin.y, r.size.width, r.size.height);
+	return [NSString stringWithUTF8String:b];
+}
+
+@interface UITableViewHeaderFooterView : UIView { NSString *_reuseID; UILabel *_textLabel; }
+- (id)initWithReuseIdentifier:(NSString *)rid;
+- (NSString *)reuseIdentifier;
+- (UILabel *)textLabel;
+@end
+@implementation UITableViewHeaderFooterView
+- (id)initWithReuseIdentifier:(NSString *)rid {
+	self = [super init];
+	if (self) {
+		_reuseID = (NSString *)objc_retain(rid ? rid : @"");
+		_textLabel = (UILabel *)objc_retain([[UILabel alloc] init]);
+		[self addSubview:_textLabel];
+	}
+	return self;
+}
+- (NSString *)reuseIdentifier { return _reuseID; }
+- (UILabel *)textLabel { return _textLabel; }
+- (void)dealloc { objc_release(_reuseID); objc_release(_textLabel); [super dealloc]; }
+@end
+
+@interface UIRefreshControl : UIView { BOOL _refreshing; }
+- (BOOL)isRefreshing;
+- (void)beginRefreshing;
+- (void)endRefreshing;
+@end
+@implementation UIRefreshControl
+- (BOOL)isRefreshing { return _refreshing; }
+- (void)beginRefreshing { _refreshing = YES; }
+- (void)endRefreshing { _refreshing = NO; }
+@end
+
+@interface UIStepper : UIView { double _val, _min, _max, _step; BOOL _wraps; }
+- (double)value;
+- (void)setValue:(double)v;
+- (double)minimumValue;
+- (void)setMinimumValue:(double)v;
+- (double)maximumValue;
+- (void)setMaximumValue:(double)v;
+- (double)stepValue;
+- (void)setStepValue:(double)v;
+- (BOOL)wraps;
+- (void)setWraps:(BOOL)w;
+- (void)increment;
+- (void)decrement;
+@end
+@implementation UIStepper
+- (id)init { self = [super init]; if (self) { _min = 0.0; _max = 100.0; _step = 1.0; _val = 0.0; } return self; }
+- (double)value { return _val; }
+- (void)setValue:(double)v {
+	if (_wraps && _max > _min) {
+		if (v > _max) v = _min;
+		else if (v < _min) v = _max;
+	} else {
+		if (v < _min) v = _min;
+		if (v > _max) v = _max;
+	}
+	_val = v;
+}
+- (double)minimumValue { return _min; }
+- (void)setMinimumValue:(double)v { _min = v; if (_val < _min) _val = _min; }
+- (double)maximumValue { return _max; }
+- (void)setMaximumValue:(double)v { _max = v; if (_val > _max) _val = _max; }
+- (double)stepValue { return _step; }
+- (void)setStepValue:(double)v { _step = (v > 0.0) ? v : 1.0; }
+- (BOOL)wraps { return _wraps; }
+- (void)setWraps:(BOOL)w { _wraps = w; }
+- (void)increment { [self setValue:_val + _step]; }
+- (void)decrement { [self setValue:_val - _step]; }
 @end

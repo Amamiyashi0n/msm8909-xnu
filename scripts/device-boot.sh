@@ -18,8 +18,8 @@ r = subprocess.run([fb, "-s", serial, "boot", img], capture_output=True, text=Tr
 print("FASTBOOT_BOOT:", r.returncode, (r.stdout + r.stderr).strip())
 assert r.returncode == 0
 time.sleep(4.0)
-# Milestone #532 (90 PIE suites + 14 ARM64/iOS 18 guests): allow ample margin past full boot.
-deadline = time.time() + 600.0
+# Milestone #537 (90 PIE suites + 19 ARM64/iOS 18 guests): allow ample margin past full boot.
+deadline = time.time() + 780.0
 extended_f006 = False
 while time.time() < deadline:
     d = subprocess.run([fb, "devices"], capture_output=True, text=True, timeout=5).stdout.strip()

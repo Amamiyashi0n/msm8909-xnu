@@ -304,6 +304,19 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_crypto64"
 echo "  /extra/ios18_crypto64: $(wc -c < "${EXTRA_STAGE}/ios18_crypto64") bytes (arm64 X25519/HKDF/SHA3/excptr/dl crypto64)"
+
+# Pure Ed25519 (RFC 8032), SHAKE128/256, fnmatch/getopt/barrier/sem, NSMeasurement/CFUUID, CG dash/rotate/crop (#537)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_ed25519_64.mm" -o "${STAGE_DIR}/ios18_ed25519_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_ed25519_64" "${STAGE_DIR}/ios18_ed25519_64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_ed25519_64"
+echo "  /extra/ios18_ed25519_64: $(wc -c < "${EXTRA_STAGE}/ios18_ed25519_64") bytes (arm64 Ed25519/SHAKE/barrier/UI ed25519_64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

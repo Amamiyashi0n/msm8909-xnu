@@ -1393,6 +1393,38 @@ const char **objc_copyClassNamesForImage(const char *image, uint32_t *outCount) 
 	if (outCount) *outCount = out;
 	return arr;
 }
+
+/* Class version, sel_getUid, object_getIndexedIvars, objc_getRequiredClass (#537) */
+static struct { Class cls; int ver; } g_cls_ver[16];
+static uint32_t g_ncls_ver = 0u;
+void class_setVersion(Class cls, int version) {
+	if (!cls) return;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < g_ncls_ver; i++) {
+		if (g_cls_ver[i].cls == cls) { g_cls_ver[i].ver = version; os_unfair_lock_unlock(&g_objc_lock); return; }
+	}
+	if (g_ncls_ver < 16u) { g_cls_ver[g_ncls_ver].cls = cls; g_cls_ver[g_ncls_ver].ver = version; g_ncls_ver++; }
+	os_unfair_lock_unlock(&g_objc_lock);
+}
+int class_getVersion(Class cls) {
+	if (!cls) return 0;
+	os_unfair_lock_lock(&g_objc_lock);
+	for (uint32_t i = 0u; i < g_ncls_ver; i++) {
+		if (g_cls_ver[i].cls == cls) { int v = g_cls_ver[i].ver; os_unfair_lock_unlock(&g_objc_lock); return v; }
+	}
+	os_unfair_lock_unlock(&g_objc_lock);
+	return 0;
+}
+SEL sel_getUid(const char *str) { return sel_registerName(str); }
+void *object_getIndexedIvars(id obj) {
+	if (!obj) return (void *)0;
+	return (void *)((uint8_t *)obj + class_getInstanceSize(obj->isa));
+}
+Class objc_getRequiredClass(const char *name) {
+	Class c = objc_getClass(name);
+	if (!c) { extern void abort(void); abort(); }
+	return c;
+}
 id objc_opt_new(Class cls) { return objc_alloc_init(cls); }
 Class objc_opt_class(id obj) { return obj ? obj->isa : (Class)0; }
 int objc_opt_isKindOfClass(id obj, Class cls) {

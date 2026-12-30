@@ -5071,6 +5071,26 @@ static void fe_mul(fe255 o, const fe255 a, const fe255 b) {
 	o[0] = (uint64_t)w & FE_M51;
 	o[1] += (uint64_t)(w >> 51);
 }
+static void fe_sqr(fe255 o, const fe255 a) {
+	typedef unsigned __int128 u128;
+	uint64_t a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4];
+	uint64_t a0_2 = a0 * 2ull, a1_2 = a1 * 2ull;
+	uint64_t a3_19 = a3 * 19ull, a3_38 = a3 * 38ull, a4_19 = a4 * 19ull, a4_38 = a4 * 38ull;
+	u128 t0 = (u128)a0*a0 + (u128)a1*a4_38 + (u128)a2*a3_38;
+	u128 t1 = (u128)a0_2*a1 + (u128)a2*a4_38 + (u128)a3*a3_19;
+	u128 t2 = (u128)a0_2*a2 + (u128)a1*a1 + (u128)a3*a4_38;
+	u128 t3 = (u128)a0_2*a3 + (u128)a1_2*a2 + (u128)a4*a4_19;
+	u128 t4 = (u128)a0_2*a4 + (u128)a1_2*a3 + (u128)a2*a2;
+	u128 c;
+	c = t0 >> 51; o[0] = (uint64_t)t0 & FE_M51; t1 += c;
+	c = t1 >> 51; o[1] = (uint64_t)t1 & FE_M51; t2 += c;
+	c = t2 >> 51; o[2] = (uint64_t)t2 & FE_M51; t3 += c;
+	c = t3 >> 51; o[3] = (uint64_t)t3 & FE_M51; t4 += c;
+	c = t4 >> 51; o[4] = (uint64_t)t4 & FE_M51;
+	u128 w = (u128)o[0] + c * 19u;
+	o[0] = (uint64_t)w & FE_M51;
+	o[1] += (uint64_t)(w >> 51);
+}
 static inline uint64_t rd_le64(const uint8_t *p) {
 	return (uint64_t)p[0] | ((uint64_t)p[1] << 8) | ((uint64_t)p[2] << 16) | ((uint64_t)p[3] << 24) |
 	       ((uint64_t)p[4] << 32) | ((uint64_t)p[5] << 40) | ((uint64_t)p[6] << 48) | ((uint64_t)p[7] << 56);
@@ -5107,7 +5127,7 @@ static void fe_pack(uint8_t out[32], const fe255 h) {
 static void fe_inv(fe255 o, const fe255 x) {
 	fe255 c; for (int i = 0; i < 5; i++) c[i] = x[i];
 	for (int i = 253; i >= 0; i--) {
-		fe_mul(c, c, c);
+		fe_sqr(c, c);
 		if (i != 2 && i != 4) fe_mul(c, c, x);
 	}
 	for (int i = 0; i < 5; i++) o[i] = c[i];
@@ -5198,4 +5218,439 @@ int *wmemcpy(int *dst, const int *src, size_t n) {
 int *wmemset(int *dst, int c, size_t n) {
 	if (dst) for (size_t i = 0ul; i < n; i++) dst[i] = c;
 	return dst;
+}
+
+/* ==== #537: FIPS 202 SHAKE128/256, RFC 8032 Pure Ed25519, fnmatch, getopt, pthread_barrier, sem_*, sigset ==== */
+static void shake_xof(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen, size_t rate) {
+	uint64_t st[25]; ios18_memset(st, 0, sizeof(st));
+	uint8_t blk[168];
+	while (inlen >= rate) {
+		for (size_t i = 0ul; i < rate / 8ul; i++) {
+			uint64_t w = 0ull;
+			for (int b = 0; b < 8; b++) w |= ((uint64_t)in[i * 8ul + (size_t)b]) << (b * 8);
+			st[i] ^= w;
+		}
+		keccak_f1600(st);
+		in += rate; inlen -= rate;
+	}
+	ios18_memset(blk, 0, rate);
+	if (inlen) ios18_memcpy(blk, in, inlen);
+	blk[inlen] ^= 0x1fu;
+	blk[rate - 1ul] ^= 0x80u;
+	for (size_t i = 0ul; i < rate / 8ul; i++) {
+		uint64_t w = 0ull;
+		for (int b = 0; b < 8; b++) w |= ((uint64_t)blk[i * 8ul + (size_t)b]) << (b * 8);
+		st[i] ^= w;
+	}
+	keccak_f1600(st);
+	size_t off = 0ul;
+	while (off < outlen) {
+		size_t take = outlen - off; if (take > rate) take = rate;
+		for (size_t i = 0ul; i < take; i++) out[off + i] = (uint8_t)(st[i >> 3] >> ((i & 7ul) * 8ul));
+		off += take;
+		if (off < outlen) keccak_f1600(st);
+	}
+}
+int shake128(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen) {
+	if ((!in && inlen) || (!out && outlen)) return -1;
+	shake_xof(in, inlen, out, outlen, 168ul); return 0;
+}
+int shake256(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen) {
+	if ((!in && inlen) || (!out && outlen)) return -1;
+	shake_xof(in, inlen, out, outlen, 136ul); return 0;
+}
+
+/* RFC 8032 Pure Ed25519 (reusing 5-limb radix 2^51 fe255 & CC_SHA512) */
+struct ed_pt { fe255 x, y, z, t; };
+static const fe255 ED_D      = { 0x34dca135978a3ull, 0x1a8283b156ebdull, 0x5e7a26001c029ull, 0x739c663a03cbbull, 0x52036cee2b6ffull };
+static const fe255 ED_D2     = { 0x69b9426b2f159ull, 0x35050762add7aull, 0x3cf44c0038052ull, 0x6738cc7407977ull, 0x2406d9dc56dffull };
+static const fe255 ED_SQRT_M1= { 0x61b274a0ea0b0ull, 0x0d5a5fc8f189dull, 0x7ef5e9cbd0c60ull, 0x78595a6804c9eull, 0x2b8324804fc1dull };
+static const fe255 ED_BX     = { 0x62d608f25d51aull, 0x412a4b4f6592aull, 0x75b7171a4b31dull, 0x1ff60527118feull, 0x216936d3cd6e5ull };
+static const fe255 ED_BY     = { 0x6666666666658ull, 0x4ccccccccccccull, 0x1999999999999ull, 0x3333333333333ull, 0x6666666666666ull };
+static const fe255 ED_BT     = { 0x68ab3a5b7dda3ull, 0x00eea2a5eadbbull, 0x2af8df483c27eull, 0x332b375274732ull, 0x67875f0fd78b7ull };
+static const uint8_t ED_L[32] = {
+	0xed,0xd3,0xf5,0x5c,0x1a,0x63,0x12,0x58,0xd6,0x9c,0xf7,0xa2,0xde,0xf9,0xde,0x14,
+	0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x10
+};
+static void fe_copy(fe255 o, const fe255 a) { for (int i = 0; i < 5; i++) o[i] = a[i]; }
+static void fe_neg(fe255 o, const fe255 a) {
+	static const fe255 z = {0};
+	fe255 t; fe_copy(t, a); fe_car(t);
+	fe_sub(o, z, t); fe_car(o);
+}
+static int fe_eq(const fe255 a, const fe255 b) {
+	uint8_t pa[32], pb[32]; fe_pack(pa, a); fe_pack(pb, b);
+	return (timingsafe_bcmp(pa, pb, 32ul) == 0);
+}
+static void ed_pow22523(fe255 o, const fe255 x) {
+	/* x^((p-5)/8) = x^(2^252 - 3): binary exponentiation, bit 251..0 (all 1 except bit 1 = 0) */
+	fe255 c; fe_copy(c, x);
+	for (int i = 250; i >= 0; i--) {
+		fe_sqr(c, c);
+		if (i != 1) fe_mul(c, c, x);
+	}
+	fe_copy(o, c);
+}
+static void ed_base_pt(struct ed_pt *p) {
+	fe_copy(p->x, ED_BX); fe_copy(p->y, ED_BY);
+	p->z[0] = 1ull; p->z[1] = p->z[2] = p->z[3] = p->z[4] = 0ull;
+	fe_copy(p->t, ED_BT);
+}
+static void ed_id_pt(struct ed_pt *p) {
+	for (int i = 0; i < 5; i++) { p->x[i] = p->y[i] = p->z[i] = p->t[i] = 0ull; }
+	p->y[0] = 1ull; p->z[0] = 1ull;
+}
+static void ed_add(struct ed_pt *r, const struct ed_pt *p, const struct ed_pt *q) {
+	fe255 a, b, c, d, e, f, g, h, t0, t1;
+	fe_sub(t0, p->y, p->x); fe_sub(t1, q->y, q->x); fe_mul(a, t0, t1);
+	fe_add(t0, p->y, p->x); fe_add(t1, q->y, q->x); fe_mul(b, t0, t1);
+	fe_mul(c, p->t, ED_D2); fe_mul(c, c, q->t);
+	fe_mul(d, p->z, q->z); fe_add(d, d, d);
+	fe_sub(e, b, a); fe_sub(f, d, c); fe_add(g, d, c); fe_add(h, b, a);
+	fe_mul(r->x, e, f); fe_mul(r->y, g, h); fe_mul(r->t, e, h); fe_mul(r->z, f, g);
+}
+static void ed_dbl(struct ed_pt *r, const struct ed_pt *p) {
+	fe255 a, b, c, s, e, f, g, h;
+	fe_sqr(a, p->x);
+	fe_sqr(b, p->y);
+	fe_sqr(c, p->z); fe_add(c, c, c);
+	fe_add(s, p->x, p->y); fe_sqr(s, s);
+	fe_add(h, a, b);
+	fe_sub(e, h, s);
+	fe_sub(g, a, b);
+	fe_add(f, c, g);
+	fe_mul(r->x, e, f); fe_mul(r->y, g, h); fe_mul(r->t, e, h); fe_mul(r->z, f, g);
+}
+static void ed_select(struct ed_pt *out, const struct ed_pt tbl[16], uint32_t idx) {
+	uint64_t *dst = (uint64_t *)out;
+	ed_id_pt(out);
+	for (uint32_t k = 1u; k < 16u; k++) {
+		uint64_t m = 0ull - (uint64_t)(k == idx);
+		const uint64_t *src = (const uint64_t *)&tbl[k];
+		dst[0] ^= m & (dst[0] ^ src[0]);   dst[1] ^= m & (dst[1] ^ src[1]);
+		dst[2] ^= m & (dst[2] ^ src[2]);   dst[3] ^= m & (dst[3] ^ src[3]);
+		dst[4] ^= m & (dst[4] ^ src[4]);   dst[5] ^= m & (dst[5] ^ src[5]);
+		dst[6] ^= m & (dst[6] ^ src[6]);   dst[7] ^= m & (dst[7] ^ src[7]);
+		dst[8] ^= m & (dst[8] ^ src[8]);   dst[9] ^= m & (dst[9] ^ src[9]);
+		dst[10] ^= m & (dst[10] ^ src[10]); dst[11] ^= m & (dst[11] ^ src[11]);
+		dst[12] ^= m & (dst[12] ^ src[12]); dst[13] ^= m & (dst[13] ^ src[13]);
+		dst[14] ^= m & (dst[14] ^ src[14]); dst[15] ^= m & (dst[15] ^ src[15]);
+		dst[16] ^= m & (dst[16] ^ src[16]); dst[17] ^= m & (dst[17] ^ src[17]);
+		dst[18] ^= m & (dst[18] ^ src[18]); dst[19] ^= m & (dst[19] ^ src[19]);
+	}
+}
+static void ed_double_scalarmult(struct ed_pt *out, const struct ed_pt *p1, const uint8_t s1[32],
+                                 const struct ed_pt *p2, const uint8_t s2[32]) {
+	struct ed_pt p12, r;
+	ed_add(&p12, p1, p2);
+	ed_id_pt(&r);
+	for (int i = 255; i >= 0; i--) {
+		if (i < 255) ed_dbl(&r, &r);
+		int b1 = (s1[i >> 3] >> (i & 7)) & 1;
+		int b2 = (s2[i >> 3] >> (i & 7)) & 1;
+		int idx = b1 | (b2 << 1);
+		if (idx == 1) ed_add(&r, &r, p1);
+		else if (idx == 2) ed_add(&r, &r, p2);
+		else if (idx == 3) ed_add(&r, &r, &p12);
+	}
+	*out = r;
+}
+static void ed_scalarmult(struct ed_pt *out, const struct ed_pt *base, const uint8_t s[32]) {
+	struct ed_pt tbl[16], r, sel;
+	ed_id_pt(&tbl[0]);
+	tbl[1] = *base;
+	for (int k = 2; k < 16; k++) ed_add(&tbl[k], &tbl[k - 1], base);
+	ed_id_pt(&r);
+	for (int i = 63; i >= 0; i--) {
+		if (i < 63) { ed_dbl(&r, &r); ed_dbl(&r, &r); ed_dbl(&r, &r); ed_dbl(&r, &r); }
+		uint32_t nib = (uint32_t)((s[i >> 1] >> ((i & 1) * 4)) & 0xfu);
+		ed_select(&sel, tbl, nib);
+		ed_add(&r, &r, &sel);
+	}
+	*out = r;
+}
+static void ed_pack(uint8_t out[32], const struct ed_pt *p) {
+	fe255 zi, x, y; uint8_t xb[32];
+	fe_inv(zi, p->z); fe_mul(x, p->x, zi); fe_mul(y, p->y, zi);
+	fe_pack(out, y); fe_pack(xb, x);
+	out[31] = (uint8_t)((out[31] & 0x7fu) | ((xb[0] & 1u) << 7));
+}
+static int ed_unpack(struct ed_pt *p, const uint8_t s[32]) {
+	uint8_t xsign = (uint8_t)(s[31] >> 7);
+	fe255 y, y2, u, v, v3, v7, x, chk, nu;
+	static const fe255 one = { 1ull, 0ull, 0ull, 0ull, 0ull };
+	static const fe255 zero = { 0ull };
+	uint8_t s_clean[32], y_canon[32];
+	ios18_memcpy(s_clean, s, 32); s_clean[31] &= 0x7fu;
+	fe_unpack(y, s_clean);
+	fe_pack(y_canon, y);
+	if (timingsafe_bcmp(s_clean, y_canon, 32ul) != 0) return -1;
+	fe_mul(y2, y, y);
+	fe_sub(u, y2, one); fe_car(u); fe_car(u);
+	fe_mul(v, ED_D, y2); fe_add(v, v, one);
+	fe_mul(v3, v, v); fe_mul(v3, v3, v);
+	fe_mul(v7, v3, v3); fe_mul(v7, v7, v);
+	fe_mul(x, u, v7); ed_pow22523(x, x);
+	fe_mul(x, x, u); fe_mul(x, x, v3);
+	fe_mul(chk, x, x); fe_mul(chk, chk, v);
+	if (!fe_eq(chk, u)) {
+		fe_sub(nu, zero, u);
+		if (!fe_eq(chk, nu)) return -1;
+		fe_mul(x, x, ED_SQRT_M1);
+	}
+	uint8_t xb[32]; fe_pack(xb, x);
+	uint8_t is_zero = 1u;
+	for (int i = 0; i < 32; i++) if (xb[i] != 0u) is_zero = 0u;
+	if (is_zero && xsign) return -1;
+	if ((xb[0] & 1u) != xsign) fe_neg(x, x);
+	fe_copy(p->x, x); fe_copy(p->y, y); fe_copy(p->z, one); fe_mul(p->t, x, y);
+	return 0;
+}
+static int ed_lt_L(const uint8_t s[32]) {
+	for (int i = 31; i >= 0; i--) {
+		if (s[i] < ED_L[i]) return 1;
+		if (s[i] > ED_L[i]) return 0;
+	}
+	return 0;
+}
+static inline int64_t ed_shr8(int64_t v) {
+	return (v >= 0) ? (v >> 8) : -(((-v) + 255ll) >> 8);
+}
+static void ed_modL(uint8_t r[32], int64_t x[64]) {
+	int64_t c = 0;
+	for (int i = 0; i < 64; i++) {
+		x[i] += c; c = ed_shr8(x[i]); x[i] -= c * 256ll;
+	}
+	for (int i = 63; i >= 32; i--) {
+		int64_t carry = 0;
+		for (int j = i - 32; j < i - 12; j++) {
+			x[j] += carry - 16ll * x[i] * (int64_t)ED_L[j - (i - 32)];
+			carry = ed_shr8(x[j] + 128ll);
+			x[j] -= carry * 256ll;
+		}
+		x[i - 12] += carry;
+		x[i] = 0;
+	}
+	c = 0;
+	for (int j = 0; j < 32; j++) {
+		x[j] += c; c = ed_shr8(x[j]); x[j] -= c * 256ll;
+	}
+	while (c > 0) {
+		int64_t d = c; c = 0;
+		for (int j = 0; j < 16; j++) {
+			x[j] += c - 16ll * d * (int64_t)ED_L[j];
+			c = ed_shr8(x[j]); x[j] -= c * 256ll;
+		}
+		for (int j = 16; j < 32; j++) {
+			x[j] += c; c = ed_shr8(x[j]); x[j] -= c * 256ll;
+		}
+	}
+	while (c < 0) {
+		int64_t c2 = 0;
+		for (int j = 0; j < 32; j++) {
+			x[j] += c2 + (int64_t)ED_L[j];
+			c2 = ed_shr8(x[j]); x[j] -= c2 * 256ll;
+		}
+		c += c2;
+	}
+	int64_t q = x[31] >> 4;
+	c = 0;
+	for (int j = 0; j < 32; j++) {
+		x[j] += c - q * (int64_t)ED_L[j];
+		c = ed_shr8(x[j]); x[j] -= c * 256ll;
+	}
+	while (c < 0) {
+		int64_t c2 = 0;
+		for (int j = 0; j < 32; j++) {
+			x[j] += c2 + (int64_t)ED_L[j];
+			c2 = ed_shr8(x[j]); x[j] -= c2 * 256ll;
+		}
+		c += c2;
+	}
+	for (int i = 0; i < 32; i++) r[i] = (uint8_t)(x[i] & 255ll);
+	while (!ed_lt_L(r)) {
+		int borrow = 0;
+		for (int i = 0; i < 32; i++) {
+			int d = (int)r[i] - (int)ED_L[i] - borrow;
+			if (d < 0) { d += 256; borrow = 1; } else borrow = 0;
+			r[i] = (uint8_t)d;
+		}
+	}
+}
+static void ed_reduce64(uint8_t out[32], const uint8_t in[64]) {
+	int64_t x[64];
+	for (int i = 0; i < 64; i++) x[i] = (int64_t)in[i];
+	ed_modL(out, x);
+}
+int ed25519_public_key(uint8_t pk[32], const uint8_t sk[32]) {
+	if (!pk || !sk) return -1;
+	uint8_t h[64]; CC_SHA512(sk, 32u, h);
+	h[0] &= 248u; h[31] = (uint8_t)((h[31] & 127u) | 64u);
+	struct ed_pt b, a; ed_base_pt(&b); ed_scalarmult(&a, &b, h);
+	ed_pack(pk, &a);
+	explicit_bzero(h, sizeof(h));
+	return 0;
+}
+int ed25519_sign(uint8_t sig[64], const uint8_t *msg, size_t mlen, const uint8_t sk[32], const uint8_t pk[32]) {
+	if (!sig || !sk || !pk || (!msg && mlen)) return -1;
+	uint8_t h[64], r64[64], r[32], k64[64], k[32];
+	CC_SHA512(sk, 32u, h);
+	h[0] &= 248u; h[31] = (uint8_t)((h[31] & 127u) | 64u);
+	CC_SHA512_CTX hc;
+	CC_SHA512_Init(&hc); CC_SHA512_Update(&hc, h + 32, 32u);
+	if (mlen) CC_SHA512_Update(&hc, msg, (uint32_t)mlen);
+	CC_SHA512_Final(r64, &hc);
+	ed_reduce64(r, r64);
+	struct ed_pt b, R; ed_base_pt(&b); ed_scalarmult(&R, &b, r);
+	ed_pack(sig, &R);
+	CC_SHA512_Init(&hc); CC_SHA512_Update(&hc, sig, 32u); CC_SHA512_Update(&hc, pk, 32u);
+	if (mlen) CC_SHA512_Update(&hc, msg, (uint32_t)mlen);
+	CC_SHA512_Final(k64, &hc);
+	ed_reduce64(k, k64);
+	int64_t x[64]; ios18_memset(x, 0, sizeof(x));
+	for (int i = 0; i < 32; i++) x[i] = (int64_t)r[i];
+	for (int i = 0; i < 32; i++) for (int j = 0; j < 32; j++) x[i + j] += (int64_t)k[i] * (int64_t)h[j];
+	ed_modL(sig + 32, x);
+	explicit_bzero(h, sizeof(h)); explicit_bzero(r, sizeof(r));
+	return 0;
+}
+int ed25519_verify(const uint8_t sig[64], const uint8_t *msg, size_t mlen, const uint8_t pk[32]) {
+	if (!sig || !pk || (!msg && mlen)) return -1;
+	if (!ed_lt_L(sig + 32)) return -1;
+	struct ed_pt A, b, R, nA, lhs;
+	if (ed_unpack(&A, pk) != 0) return -1;
+	if (ed_unpack(&R, sig) != 0) return -1;
+	uint8_t k64[64], k[32], p_lhs[32];
+	CC_SHA512_CTX hc;
+	CC_SHA512_Init(&hc); CC_SHA512_Update(&hc, sig, 32u); CC_SHA512_Update(&hc, pk, 32u);
+	if (mlen) CC_SHA512_Update(&hc, msg, (uint32_t)mlen);
+	CC_SHA512_Final(k64, &hc);
+	ed_reduce64(k, k64);
+	ed_base_pt(&b);
+	fe_neg(nA.x, A.x); fe_copy(nA.y, A.y); fe_copy(nA.z, A.z); fe_neg(nA.t, A.t);
+	ed_double_scalarmult(&lhs, &b, sig + 32, &nA, k);
+	ed_pack(p_lhs, &lhs);
+	return (timingsafe_bcmp(p_lhs, sig, 32ul) == 0) ? 0 : -1;
+}
+
+/* POSIX fnmatch, getopt, pthread_barrier, sem_*, sigset* (#537) */
+int fnmatch(const char *pat, const char *str, int flags) {
+	if (!pat || !str) return 1;
+	const char *p = pat, *s = str, *star_p = (const char *)0, *star_s = (const char *)0;
+	int noesc = (flags & 2) != 0, pathname = (flags & 1) != 0;
+	while (*s) {
+		if (*p == '*') {
+			while (*p == '*') p++;
+			if (!*p) return (pathname && ios18_strchr(s, '/')) ? 1 : 0;
+			star_p = p; star_s = s; continue;
+		}
+		if (*p == '?' && !(pathname && *s == '/')) { p++; s++; continue; }
+		if (*p == '[') {
+			const char *q = p + 1; int neg = 0, ok = 0;
+			if (*q == '!' || *q == '^') { neg = 1; q++; }
+			while (*q && *q != ']') {
+				char lo = *q++;
+				if (*q == '-' && q[1] && q[1] != ']') { q++; char hi = *q++; if (*s >= lo && *s <= hi) ok = 1; }
+				else if (*s == lo) ok = 1;
+			}
+			if (*q == ']' && ok != neg && !(pathname && *s == '/')) { p = q + 1; s++; continue; }
+		} else {
+			char pc = *p;
+			if (pc == '\\' && !noesc && p[1]) pc = *++p;
+			if (pc && pc == *s) { p++; s++; continue; }
+		}
+		if (star_p && !(pathname && *star_s == '/')) { s = ++star_s; p = star_p; continue; }
+		return 1;
+	}
+	while (*p == '*') p++;
+	return (*p == '\0') ? 0 : 1;
+}
+char *optarg = (char *)0;
+int optind = 1, opterr = 1, optopt = 0;
+static int g_optpos = 1;
+int getopt(int argc, char *const argv[], const char *optstring) {
+	if (!argv || !optstring || optind >= argc) return -1;
+	const char *arg = argv[optind];
+	if (!arg || arg[0] != '-' || arg[1] == '\0') return -1;
+	if (arg[1] == '-' && arg[2] == '\0') { optind++; g_optpos = 1; return -1; }
+	char c = arg[g_optpos++];
+	if (!arg[g_optpos]) { optind++; g_optpos = 1; }
+	const char *sp = ios18_strchr(optstring, c);
+	if (!sp || c == ':') { optopt = (int)(uint8_t)c; return '?'; }
+	if (sp[1] == ':') {
+		if (g_optpos > 1) { optarg = (char *)(arg + g_optpos); optind++; g_optpos = 1; }
+		else if (optind < argc) { optarg = argv[optind++]; }
+		else { optopt = (int)(uint8_t)c; return (optstring[0] == ':') ? ':' : '?'; }
+	} else optarg = (char *)0;
+	return (int)(uint8_t)c;
+}
+struct ios18_barrier { os_unfair_lock lk; uint32_t count; uint32_t arrived; uint32_t gen; };
+int pthread_barrier_init(struct ios18_barrier *b, const void *attr, uint32_t count) {
+	(void)attr; if (!b || count == 0u) return 22;
+	b->lk._os_unfair_lock_opaque = 0u; b->count = count; b->arrived = 0u; b->gen = 0u; return 0;
+}
+int pthread_barrier_destroy(struct ios18_barrier *b) { (void)b; return 0; }
+int pthread_barrier_wait(struct ios18_barrier *b) {
+	if (!b || b->count == 0u) return 22;
+	os_unfair_lock_lock(&b->lk);
+	uint32_t my_gen = b->gen;
+	if (++b->arrived >= b->count) {
+		b->arrived = 0u;
+		b->gen = my_gen + 1u;
+		os_unfair_lock_unlock(&b->lk);
+		int e = 0; (void)sc6(516, 0x0101, (long)&b->gen, 0, 0, 0, 0, &e);
+		return -1; /* PTHREAD_BARRIER_SERIAL_THREAD */
+	}
+	os_unfair_lock_unlock(&b->lk);
+	while (__atomic_load_n(&b->gen, __ATOMIC_ACQUIRE) == my_gen) {
+		int e = 0; (void)sc6(515, 1, (long)&b->gen, (long)my_gen, 10000, 0, 0, &e);
+	}
+	return 0;
+}
+struct ios18_sem { volatile int32_t val; };
+int sem_init(struct ios18_sem *s, int pshared, unsigned int val) {
+	(void)pshared; if (!s) return -1;
+	__atomic_store_n(&s->val, (int32_t)val, __ATOMIC_RELEASE); return 0;
+}
+int sem_destroy(struct ios18_sem *s) { (void)s; return 0; }
+int sem_trywait(struct ios18_sem *s) {
+	if (!s) return -1;
+	int32_t c = __atomic_load_n(&s->val, __ATOMIC_ACQUIRE);
+	while (c > 0) {
+		if (__atomic_compare_exchange_n(&s->val, &c, c - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+	}
+	*__error() = 35; return -1; /* EAGAIN */
+}
+int sem_wait(struct ios18_sem *s) {
+	if (!s) return -1;
+	for (uint32_t i = 0u; i < 4000u; i++) {
+		int32_t c = __atomic_load_n(&s->val, __ATOMIC_ACQUIRE);
+		if (c > 0) {
+			if (__atomic_compare_exchange_n(&s->val, &c, c - 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+			continue;
+		}
+		int e = 0; (void)sc6(515, 1, (long)&s->val, (long)c, 5000, 0, 0, &e);
+	}
+	return -1;
+}
+int sem_post(struct ios18_sem *s) {
+	if (!s) return -1;
+	__atomic_add_fetch(&s->val, 1, __ATOMIC_ACQ_REL);
+	int e = 0; (void)sc6(516, 0x0101, (long)&s->val, 0, 0, 0, 0, &e);
+	return 0;
+}
+static uint32_t g_sigmask = 0u;
+int sigemptyset(uint32_t *set) { if (!set) return -1; *set = 0u; return 0; }
+int sigfillset(uint32_t *set) { if (!set) return -1; *set = ~0u; return 0; }
+int sigaddset(uint32_t *set, int sig) { if (!set || sig < 1 || sig > 31) return -1; *set |= (1u << (sig - 1)); return 0; }
+int sigdelset(uint32_t *set, int sig) { if (!set || sig < 1 || sig > 31) return -1; *set &= ~(1u << (sig - 1)); return 0; }
+int sigismember(const uint32_t *set, int sig) { if (!set || sig < 1 || sig > 31) return -1; return (*set & (1u << (sig - 1))) ? 1 : 0; }
+int sigprocmask(int how, const uint32_t *set, uint32_t *oset) {
+	if (oset) *oset = g_sigmask;
+	if (!set) return 0;
+	if (how == 1 /* SIG_BLOCK */) g_sigmask |= *set;
+	else if (how == 2 /* SIG_UNBLOCK */) g_sigmask &= ~*set;
+	else if (how == 3 /* SIG_SETMASK */) g_sigmask = *set;
+	else return -1;
+	return 0;
 }

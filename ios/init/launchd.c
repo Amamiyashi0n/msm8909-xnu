@@ -254,28 +254,29 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 18 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#536) */
-	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[18] = {
-		{ "/extra/ios18_hello64",   "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
-		{ "/extra/ios18_dyn64",     "IOS18_DYN64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_arm64e",    "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
-		{ "/extra/ios18_app",       "IOS18_OBJC_UIKIT_KERNEL_OK!", 0x18u },
-		{ "/extra/ios18_univ",      "IOS18_FAT_UNIV_OK!",          0x18u },
-		{ "/extra/ios18_classic64", "IOS18_CLASSIC_KERNEL_OK!",    0x18u },
-		{ "/extra/ios18_modern",    "IOS18_MODERN_KERNEL_OK!",     0x18u },
-		{ "/extra/ios18_std",       "IOS18_STD_KERNEL_OK!",        0x18u },
-		{ "/extra/ios18_rt64",      "IOS18_RT64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_apps64",    "IOS18_APPS64_KERNEL_OK!",     0x18u },
-		{ "/extra/ios18_fw64",      "IOS18_FW64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_ui64",      "IOS18_UI64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_eco64",     "IOS18_ECO64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_net64",     "IOS18_NET64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_eh64",      "IOS18_EH64_KERNEL_OK!",       0x18u },
-		{ "/extra/ios18_cpp64",     "IOS18_CPP64_KERNEL_OK!",      0x18u },
-		{ "/extra/ios18_stdcxx64",  "IOS18_STDCXX64_KERNEL_OK!",   0x18u },
-		{ "/extra/ios18_crypto64",  "IOS18_CRYPTO64_KERNEL_OK!",   0x18u },
+	/* Transparent kernel execve() of 19 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#537) */
+	static const struct { const char *path; const char *banner; uint8_t rc; } k_arm64[19] = {
+		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u },
+		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu },
+		{ "/extra/ios18_app",        "IOS18_OBJC_UIKIT_KERNEL_OK!", 0x18u },
+		{ "/extra/ios18_univ",       "IOS18_FAT_UNIV_OK!",          0x18u },
+		{ "/extra/ios18_classic64",  "IOS18_CLASSIC_KERNEL_OK!",    0x18u },
+		{ "/extra/ios18_modern",     "IOS18_MODERN_KERNEL_OK!",     0x18u },
+		{ "/extra/ios18_std",        "IOS18_STD_KERNEL_OK!",        0x18u },
+		{ "/extra/ios18_rt64",       "IOS18_RT64_KERNEL_OK!",       0x18u },
+		{ "/extra/ios18_apps64",     "IOS18_APPS64_KERNEL_OK!",     0x18u },
+		{ "/extra/ios18_fw64",       "IOS18_FW64_KERNEL_OK!",       0x18u },
+		{ "/extra/ios18_ui64",       "IOS18_UI64_KERNEL_OK!",       0x18u },
+		{ "/extra/ios18_eco64",      "IOS18_ECO64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_net64",      "IOS18_NET64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_eh64",       "IOS18_EH64_KERNEL_OK!",       0x18u },
+		{ "/extra/ios18_cpp64",      "IOS18_CPP64_KERNEL_OK!",      0x18u },
+		{ "/extra/ios18_stdcxx64",   "IOS18_STDCXX64_KERNEL_OK!",   0x18u },
+		{ "/extra/ios18_crypto64",   "IOS18_CRYPTO64_KERNEL_OK!",   0x18u },
+		{ "/extra/ios18_ed25519_64", "IOS18_ED25519_KERNEL_OK!",    0x18u },
 	};
-	for (uint32_t i = 0u; i < 18u; i++) {
+	for (uint32_t i = 0u; i < 19u; i++) {
 		int32_t ic64 = 0;
 		int p64 = sys_fork_pair(&ic64);
 		if (ic64) {

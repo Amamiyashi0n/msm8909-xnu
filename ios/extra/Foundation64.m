@@ -5171,3 +5171,156 @@ struct f64_undo_act { id target; SEL sel; id obj; };
 	return [[NSURLSessionDownloadTask alloc] initWithURL:url completion:comp];
 }
 @end
+
+/* ==== #537: NSUUID/CFUUID bytes, NSUnit/NSMeasurement, NSByteCountFormatter, NSRange string, SessionConfig ==== */
+@interface NSUUID (Bytes537)
+- (id)initWithUUIDBytes:(const uint8_t [16])bytes;
+- (void)getUUIDBytes:(uint8_t [16])uuid;
+@end
+@implementation NSUUID (Bytes537)
+- (id)initWithUUIDBytes:(const uint8_t [16])bytes {
+	self = [super init];
+	if (self && bytes) ios18_memcpy(_raw, bytes, 16ul);
+	return self;
+}
+- (void)getUUIDBytes:(uint8_t [16])uuid {
+	if (uuid) ios18_memcpy(uuid, _raw, 16ul);
+}
+@end
+typedef struct { uint8_t b[16]; } CFUUIDBytes;
+const void *CFUUIDCreateFromUUIDBytes(const void *alloc, CFUUIDBytes bytes) {
+	(void)alloc;
+	return (const void *)objc_retain([[NSUUID alloc] initWithUUIDBytes:bytes.b]);
+}
+CFUUIDBytes CFUUIDGetUUIDBytes(const void *uuid) {
+	CFUUIDBytes out; ios18_memset(&out, 0, sizeof(out));
+	if (uuid) [(NSUUID *)uuid getUUIDBytes:out.b];
+	return out;
+}
+
+@interface NSUnit : NSObject { NSString *_sym; double _coeff; }
+- (id)initWithSymbol:(NSString *)sym coefficient:(double)coeff;
+- (NSString *)symbol;
+- (double)coefficient;
+@end
+@implementation NSUnit
+- (id)initWithSymbol:(NSString *)sym coefficient:(double)coeff {
+	self = [super init];
+	if (self) { _sym = (NSString *)objc_retain(sym ? sym : @""); _coeff = coeff; }
+	return self;
+}
+- (NSString *)symbol { return _sym; }
+- (double)coefficient { return _coeff; }
+- (void)dealloc { objc_release(_sym); [super dealloc]; }
+@end
+
+@interface NSUnitLength : NSUnit
++ (NSUnitLength *)meters;
++ (NSUnitLength *)kilometers;
++ (NSUnitLength *)centimeters;
++ (NSUnitLength *)millimeters;
+@end
+@implementation NSUnitLength
++ (NSUnitLength *)meters { return [[self alloc] initWithSymbol:@"m" coefficient:1.0]; }
++ (NSUnitLength *)kilometers { return [[self alloc] initWithSymbol:@"km" coefficient:1000.0]; }
++ (NSUnitLength *)centimeters { return [[self alloc] initWithSymbol:@"cm" coefficient:0.01]; }
++ (NSUnitLength *)millimeters { return [[self alloc] initWithSymbol:@"mm" coefficient:0.001]; }
+@end
+
+@interface NSUnitDuration : NSUnit
++ (NSUnitDuration *)seconds;
++ (NSUnitDuration *)milliseconds;
++ (NSUnitDuration *)minutes;
++ (NSUnitDuration *)hours;
+@end
+@implementation NSUnitDuration
++ (NSUnitDuration *)seconds { return [[self alloc] initWithSymbol:@"s" coefficient:1.0]; }
++ (NSUnitDuration *)milliseconds { return [[self alloc] initWithSymbol:@"ms" coefficient:0.001]; }
++ (NSUnitDuration *)minutes { return [[self alloc] initWithSymbol:@"min" coefficient:60.0]; }
++ (NSUnitDuration *)hours { return [[self alloc] initWithSymbol:@"h" coefficient:3600.0]; }
+@end
+
+@interface NSMeasurement : NSObject { double _val; NSUnit *_unit; }
+- (id)initWithDoubleValue:(double)value unit:(NSUnit *)unit;
+- (double)doubleValue;
+- (NSUnit *)unit;
+- (NSMeasurement *)measurementByConvertingToUnit:(NSUnit *)unit;
+@end
+@implementation NSMeasurement
+- (id)initWithDoubleValue:(double)value unit:(NSUnit *)unit {
+	self = [super init];
+	if (self) { _val = value; _unit = (NSUnit *)objc_retain(unit); }
+	return self;
+}
+- (double)doubleValue { return _val; }
+- (NSUnit *)unit { return _unit; }
+- (NSMeasurement *)measurementByConvertingToUnit:(NSUnit *)unit {
+	if (!_unit || !unit || [unit coefficient] == 0.0) return self;
+	double base = _val * [_unit coefficient];
+	return [[NSMeasurement alloc] initWithDoubleValue:(base / [unit coefficient]) unit:unit];
+}
+- (void)dealloc { objc_release(_unit); [super dealloc]; }
+@end
+
+@interface NSByteCountFormatter : NSObject
++ (NSString *)stringFromByteCount:(long long)byteCount countStyle:(NSInteger)countStyle;
+@end
+@implementation NSByteCountFormatter
++ (NSString *)stringFromByteCount:(long long)byteCount countStyle:(NSInteger)countStyle {
+	double step = (countStyle == 1 || countStyle == 2) ? 1024.0 : 1000.0;
+	static const char *const units[] = { "B", "KB", "MB", "GB", "TB" };
+	double v = (double)(byteCount < 0 ? -byteCount : byteCount);
+	int u = 0;
+	while (v >= step && u < 4) { v /= step; u++; }
+	char buf[48];
+	if (u == 0) ios18_snprintf(buf, sizeof(buf), "%lld B", byteCount);
+	else ios18_snprintf(buf, sizeof(buf), "%s%.1f %s", byteCount < 0 ? "-" : "", v, units[u]);
+	return [NSString stringWithUTF8String:buf];
+}
+@end
+
+NSString *NSStringFromRange(NSRange r) {
+	char b[64];
+	ios18_snprintf(b, sizeof(b), "{%lu, %lu}", (unsigned long)r.location, (unsigned long)r.length);
+	return [NSString stringWithUTF8String:b];
+}
+NSRange NSRangeFromString(NSString *str) {
+	NSRange r = { 0ul, 0ul };
+	if (!str) return r;
+	const char *s = [str UTF8String]; if (!s) return r;
+	while (*s && (*s < '0' || *s > '9')) s++;
+	while (*s >= '0' && *s <= '9') { r.location = r.location * 10ul + (NSUInteger)(*s++ - '0'); }
+	while (*s && (*s < '0' || *s > '9')) s++;
+	while (*s >= '0' && *s <= '9') { r.length = r.length * 10ul + (NSUInteger)(*s++ - '0'); }
+	return r;
+}
+
+static NSMutableDictionary *g_sess_cfg_hdrs = (NSMutableDictionary *)0;
+static BOOL g_sess_cfg_cell = YES;
+static NSUInteger g_sess_cfg_policy = 0ul;
+@interface NSURLSessionConfiguration (Cfg537)
+- (void)setHTTPAdditionalHeaders:(NSDictionary *)hdrs;
+- (NSDictionary *)HTTPAdditionalHeaders;
+- (void)setAllowsCellularAccess:(BOOL)allow;
+- (BOOL)allowsCellularAccess;
+- (void)setRequestCachePolicy:(NSUInteger)policy;
+- (NSUInteger)requestCachePolicy;
+@end
+@implementation NSURLSessionConfiguration (Cfg537)
+- (void)setHTTPAdditionalHeaders:(NSDictionary *)hdrs {
+	if (!g_sess_cfg_hdrs) g_sess_cfg_hdrs = (NSMutableDictionary *)objc_retain([NSMutableDictionary dictionary]);
+	[g_sess_cfg_hdrs removeAllObjects];
+	if (hdrs) {
+		NSArray *ks = [hdrs allKeys];
+		for (NSUInteger i = 0ul; i < [ks count]; i++) {
+			id k = [ks objectAtIndex:i];
+			[g_sess_cfg_hdrs setObject:[hdrs objectForKey:k] forKey:k];
+		}
+	}
+}
+- (NSDictionary *)HTTPAdditionalHeaders { return g_sess_cfg_hdrs; }
+- (void)setAllowsCellularAccess:(BOOL)allow { g_sess_cfg_cell = allow; }
+- (BOOL)allowsCellularAccess { return g_sess_cfg_cell; }
+- (void)setRequestCachePolicy:(NSUInteger)policy { g_sess_cfg_policy = policy; }
+- (NSUInteger)requestCachePolicy { return g_sess_cfg_policy; }
+@end
