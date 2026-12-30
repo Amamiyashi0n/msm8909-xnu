@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 21 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#539) */
-	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[21] = {
+	/* Transparent kernel execve() of 22 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#540) */
+	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[22] = {
 		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u, 0u },
 		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u, 0u },
 		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu, 0u },
@@ -277,6 +277,7 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_crypto64",   "IOS18_CRYPTO64_KERNEL_OK!",   0x18u, 2u },
 		{ "/extra/ios18_cpp64",      "IOS18_CPP64_KERNEL_OK!",      0x18u, 3u },
 		{ "/extra/ios18_adapt64",    "IOS18_ADAPT_KERNEL_OK!",      0x18u, 7u }, /* wave 3 + bit2=DYLD_INSERT */
+		{ "/extra/ios18_rebind64",   "IOS18_REBIND_KERNEL_OK!",     0x18u, 3u }, /* wave 3 idle 3rd core */
 	};
 	for (uint32_t i = 0u; i < 13u; i++) {
 		int32_t ic64 = 0;
@@ -295,7 +296,7 @@ static void run_extra_msh_smoke(void) {
 	/* Run heavy guests in 3 SMP waves across 4 Cortex-A7 cores (fb0 serialized via /tmp/.fb0.lk flock) */
 	for (uint8_t w = 1u; w <= 3u; w++) {
 		int pids[4]; uint32_t idxs[4]; uint32_t np = 0u;
-		for (uint32_t i = 13u; i < 21u; i++) {
+		for (uint32_t i = 13u; i < 22u; i++) {
 			if ((k_arm64[i].fl & 3u) != w) continue;
 			int32_t ic64 = 0;
 			int p64 = sys_fork_pair(&ic64);

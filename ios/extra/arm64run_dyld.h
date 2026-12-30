@@ -1105,6 +1105,23 @@ static inline uint64_t a64_dlsym_runtime_pc(const struct a64_loaded_img *main_im
 		if (main_img && main_img->loaded && a64_lookup_in_image(dylibs, ndylibs, main_img, ms, &addr) == 0) return addr;
 		return 0ull;
 	}
+	if (handle == 0xfffffffffffffffdull /* RTLD_SELF */) {
+		int start_i = 0;
+		for (uint32_t i = 0u; i <= ndylibs; i++) {
+			const struct a64_loaded_img *im = (i == 0u) ? main_img : &dylibs[i - 1u];
+			if (!im || !im->loaded) continue;
+			for (uint32_t s = 0u; s < im->n_seg_vma; s++) {
+				if (caller_pc >= im->seg_vma[s] && caller_pc - im->seg_vma[s] < im->seg_vmsz[s]) {
+					if (a64_lookup_in_image(dylibs, ndylibs, im, ms, &addr) == 0) return addr;
+					start_i = (int)i; i = ndylibs + 1u; break;
+				}
+			}
+		}
+		for (uint32_t i = (uint32_t)start_i; i < ndylibs; i++) {
+			if (dylibs[i].loaded && a64_lookup_in_image(dylibs, ndylibs, &dylibs[i], ms, &addr) == 0) return addr;
+		}
+		return 0ull;
+	}
 	if (handle >= 1ull && handle <= (uint64_t)ndylibs) {
 		if (a64_lookup_in_image(dylibs, ndylibs, &dylibs[handle - 1ull], ms, &addr) == 0) return addr;
 		return 0ull;

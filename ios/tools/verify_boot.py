@@ -217,6 +217,10 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_ADAPT_INLINE_HOOK_OK!' in txt
     assert 'CON:IOS18_ADAPT_OBJC_HOOK_FB0_OK!' in txt
     assert 'CON:IOS18_ADAPT_KERNEL_OK!' in txt
+    assert 'CON:IOS18_REBIND_MACHO_DYLD_OK!' in txt
+    assert 'CON:IOS18_REBIND_FISHHOOK_DLOPEN_OK!' in txt
+    assert 'CON:IOS18_REBIND_BRANCH_HOOK_FB0_OK!' in txt
+    assert 'CON:IOS18_REBIND_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -327,6 +331,10 @@ assert 'CON:IOS18_ADAPT_INTERPOSE_OK!' in txt
 assert 'CON:IOS18_ADAPT_INLINE_HOOK_OK!' in txt
 assert 'CON:IOS18_ADAPT_OBJC_HOOK_FB0_OK!' in txt
 assert 'CON:IOS18_ADAPT_KERNEL_OK!' in txt
+assert 'CON:IOS18_REBIND_MACHO_DYLD_OK!' in txt
+assert 'CON:IOS18_REBIND_FISHHOOK_DLOPEN_OK!' in txt
+assert 'CON:IOS18_REBIND_BRANCH_HOOK_FB0_OK!' in txt
+assert 'CON:IOS18_REBIND_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

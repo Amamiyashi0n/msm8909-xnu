@@ -985,22 +985,54 @@ void ios18_register_objc_retain_release(void *(*ret_fn)(void *), void (*rel_fn)(
 	g_objc_retain_hook = ret_fn; g_objc_release_hook = rel_fn;
 }
 void dyld_stub_binder(void) {}
+typedef void (*ios18_add_image_cb_t)(const void *mh, long slide);
+static ios18_add_image_cb_t g_add_image_cbs[16];
+static uint32_t g_n_add_image_cbs = 0u;
+static os_unfair_lock g_dyld_cb_lk = { 0u };
+void _dyld_register_func_for_add_image(ios18_add_image_cb_t func) {
+	if (!func) return;
+	os_unfair_lock_lock(&g_dyld_cb_lk);
+	int dup = 0;
+	for (uint32_t i = 0u; i < g_n_add_image_cbs; i++) if (g_add_image_cbs[i] == func) { dup = 1; break; }
+	if (!dup && g_n_add_image_cbs < 16u) g_add_image_cbs[g_n_add_image_cbs++] = func;
+	os_unfair_lock_unlock(&g_dyld_cb_lk);
+	uint32_t n = ios18_dyld_image_count();
+	for (uint32_t i = 0u; i < n; i++) {
+		const void *mh = ios18_dyld_get_image_header(i);
+		if (mh) func(mh, _dyld_get_image_vmaddr_slide(i));
+	}
+}
 void *ios18_dlopen(const char *path, int mode) {
 	int err = 0;
 	uint32_t before = ios18_dyld_image_count();
 	long h = sc6(A64_HC_DLOPEN, (long)path, (long)mode, 0, 0, 0, 0, &err);
 	if (h == 0) { ios18_strlcpy(g_dl_err, "dlopen: image not found", sizeof(g_dl_err)); g_dl_err_set = 1; }
-	else if (h > 0 && g_objc_notify_fn) {
+	else if (h > 0) {
 		uint32_t after = ios18_dyld_image_count();
-		for (uint32_t i = before; i < after; i++) g_objc_notify_fn(ios18_dyld_get_image_header(i));
+		if (g_objc_notify_fn) {
+			for (uint32_t i = before; i < after; i++) g_objc_notify_fn(ios18_dyld_get_image_header(i));
+		}
+		ios18_add_image_cb_t cbs[16]; uint32_t ncb = 0u;
+		os_unfair_lock_lock(&g_dyld_cb_lk);
+		ncb = g_n_add_image_cbs;
+		for (uint32_t k = 0u; k < ncb; k++) cbs[k] = g_add_image_cbs[k];
+		os_unfair_lock_unlock(&g_dyld_cb_lk);
+		for (uint32_t i = before; i < after; i++) {
+			const void *mh = ios18_dyld_get_image_header(i);
+			long sl = _dyld_get_image_vmaddr_slide(i);
+			if (mh) for (uint32_t k = 0u; k < ncb; k++) cbs[k](mh, sl);
+		}
 	}
 	return (void *)h;
 }
-__attribute__((noinline)) void *ios18_dlsym(void *handle, const char *sym) {
+__attribute__((noinline)) static void *ios18_dlsym_pc(void *handle, const char *sym, void *caller) {
 	int e = 0;
-	void *p = (void *)sc6(A64_HC_DLSYM, (long)handle, (long)sym, (long)__builtin_return_address(0), 0, 0, 0, &e);
+	void *p = (void *)sc6(A64_HC_DLSYM, (long)handle, (long)sym, (long)caller, 0, 0, 0, &e);
 	if (!p) { ios18_strlcpy(g_dl_err, "dlsym: symbol not found", sizeof(g_dl_err)); g_dl_err_set = 1; }
 	return p;
+}
+__attribute__((noinline)) void *ios18_dlsym(void *handle, const char *sym) {
+	return ios18_dlsym_pc(handle, sym, __builtin_return_address(0));
 }
 const char *ios18_dlerror(void) {
 	if (!g_dl_err_set) return (const char *)0;
@@ -1009,6 +1041,12 @@ const char *ios18_dlerror(void) {
 }
 int ios18_dlclose(void *handle) { int e = 0; return (int)sc6(A64_HC_DLCLOSE, (long)handle, 0, 0, 0, 0, 0, &e); }
 int ios18_dladdr(const void *addr, Dl_info *info) { int e = 0; return (int)sc6(A64_HC_DLADDR, (long)addr, (long)info, 0, 0, 0, 0, &e); }
+/* Standard unprefixed Apple/POSIX dynamic-linker exports (#540) */
+void *dlopen(const char *path, int mode) { return ios18_dlopen(path, mode); }
+__attribute__((noinline)) void *dlsym(void *handle, const char *sym) { return ios18_dlsym_pc(handle, sym, __builtin_return_address(0)); }
+int dlclose(void *handle) { return ios18_dlclose(handle); }
+int dladdr(const void *addr, Dl_info *info) { return ios18_dladdr(addr, info); }
+const char *dlerror(void) { return ios18_dlerror(); }
 
 /* BSD / POSIX / *at / vector-IO syscalls */
 int sys_open(const char *p, int f, int m) { int e = 0; return (int)sc6(5, (long)p, f, m, 0, 0, 0, &e); }
@@ -6173,8 +6211,23 @@ static inline int64_t hk_sext(uint64_t v, uint32_t bits) {
 static inline void hk_emit_ldr_lit64(uint32_t *code, uint32_t *ci, uint64_t *pool, uint32_t *pi, uint32_t rt, uint64_t val) {
 	uint32_t pslot = (*pi)++;
 	pool[pslot] = val;
-	int64_t byte_off = (int64_t)(0x80u + pslot * 8u) - (int64_t)(*ci * 4u);
+	int64_t byte_off = (int64_t)(0x100u + pslot * 8u) - (int64_t)(*ci * 4u);
 	code[(*ci)++] = 0x58000000u | (((uint32_t)(byte_off >> 2) & 0x7ffffu) << 5) | (rt & 31u);
+}
+int ios18_is_hooked(void *target) {
+	if (!target) return 0;
+	os_unfair_lock_lock(&g_hook_lk);
+	int hit = 0;
+	for (int i = 0; i < 16; i++) if (g_hooks[i].used && g_hooks[i].target == target) { hit = 1; break; }
+	os_unfair_lock_unlock(&g_hook_lk);
+	return hit;
+}
+int ios18_hook_count(void) {
+	os_unfair_lock_lock(&g_hook_lk);
+	int cnt = 0;
+	for (int i = 0; i < 16; i++) if (g_hooks[i].used) cnt++;
+	os_unfair_lock_unlock(&g_hook_lk);
+	return cnt;
 }
 int ios18_hook_function(void *target, void *replacement, void **out_orig) {
 	if (!target || !replacement) return -1;
@@ -6188,11 +6241,11 @@ int ios18_hook_function(void *target, void *replacement, void **out_orig) {
 	void *tramp = mmap((void *)0, 4096ul, 3 /* RW */, 0x1002 /* ANON|PRIV */, -1, 0);
 	if (tramp == (void *)-1 || !tramp) { os_unfair_lock_unlock(&g_hook_lk); return -4; }
 	uint32_t *code = (uint32_t *)tramp;
-	uint64_t *pool = (uint64_t *)((uint8_t *)tramp + 0x80);
+	uint64_t *pool = (uint64_t *)((uint8_t *)tramp + 0x100);
 	uint32_t ci = 0u, pi = 0u;
 	uint64_t tva = (uint64_t)(unsigned long)target;
 	ios18_memcpy(g_hooks[slot].orig, target, 16ul);
-	/* Relocate first 4 ARM64 instructions (PC-relative ADRP/ADR/LDR-lit/B/BL) */
+	/* Relocate first 4 ARM64 instructions (ADRP/ADR/LDR-lit32+64/B/BL/B.cond/CBZ/CBNZ/TBZ/TBNZ) */
 	for (uint32_t i = 0u; i < 4u; i++) {
 		uint32_t insn = *(const uint32_t *)((const uint8_t *)target + i * 4u);
 		uint64_t pc = tva + (uint64_t)i * 4ull;
@@ -6209,10 +6262,38 @@ int ios18_hook_function(void *target, void *replacement, void **out_orig) {
 			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
 			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
 			code[ci++] = 0xf9400200u | rt; /* ldr Xt, [x16] */
+		} else if ((insn & 0xff000000u) == 0x18000000u) { /* LDR Wt, literal */
+			uint32_t rt = insn & 31u;
+			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+			code[ci++] = 0xb9400200u | rt; /* ldr Wt, [x16] */
 		} else if ((insn & 0x7c000000u) == 0x14000000u) { /* B / BL #imm26 */
 			int64_t off = hk_sext(insn & 0x03ffffffu, 26u) << 2;
 			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
 			code[ci++] = (insn >> 31) ? 0xd63f0200u : 0xd61f0200u; /* blr/br x16 */
+		} else if ((insn & 0xff000010u) == 0x54000000u) { /* B.cond #imm19 */
+			uint32_t cond = insn & 0x0fu;
+			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
+			if (cond == 14u) {
+				hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+				code[ci++] = 0xd61f0200u;
+			} else if (cond != 15u) {
+				code[ci++] = 0x54000000u | (3u << 5) | (cond ^ 1u); /* b.!cond +12 */
+				hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+				code[ci++] = 0xd61f0200u;
+			}
+		} else if ((insn & 0x7e000000u) == 0x34000000u) { /* CBZ / CBNZ Wt/Xt, #imm19 */
+			int64_t off = hk_sext((insn >> 5) & 0x7ffffu, 19u) << 2;
+			uint32_t inv = (insn & 0xff00001fu) ^ (1u << 24);
+			code[ci++] = inv | (3u << 5); /* cb!z +12 */
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+			code[ci++] = 0xd61f0200u;
+		} else if ((insn & 0x7e000000u) == 0x36000000u) { /* TBZ / TBNZ Rt, #bit, #imm14 */
+			int64_t off = hk_sext((insn >> 5) & 0x3fffu, 14u) << 2;
+			uint32_t inv = (insn & 0xfff8001fu) ^ (1u << 24);
+			code[ci++] = inv | (3u << 5); /* tb!z +12 */
+			hk_emit_ldr_lit64(code, &ci, pool, &pi, 16u, (uint64_t)((int64_t)pc + off));
+			code[ci++] = 0xd61f0200u;
 		} else {
 			code[ci++] = insn;
 		}
@@ -6261,4 +6342,219 @@ int ios18_unhook_function(void *target) {
 	}
 	os_unfair_lock_unlock(&g_hook_lk);
 	return -3;
+}
+
+/* ==== #540: getsegmentdata, Mach-O build/UUID inspector & fishhook-style rebind_symbols() ==== */
+const uint8_t *getsegmentdata(const void *mhp, const char *segname, unsigned long *size) {
+	if (size) *size = 0ul;
+	if (!mhp || !segname) return (const uint8_t *)0;
+	const uint8_t *hdr = (const uint8_t *)mhp;
+	if (*(const uint32_t *)hdr != 0xfeedfacfu) return (const uint8_t *)0;
+	uint32_t ncmds = *(const uint32_t *)(hdr + 16), off = 32u;
+	uint64_t text_vm = 0ull; int have_slide = 0;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off), csz = *(const uint32_t *)(hdr + off + 4);
+		if (csz < 8u) break;
+		if (cmd == 0x19u && csz >= 72u) {
+			const char *sn = (const char *)(hdr + off + 8);
+			uint64_t vmaddr = *(const uint64_t *)(hdr + off + 24);
+			uint64_t vmsize = *(const uint64_t *)(hdr + off + 32);
+			uint64_t fileoff = *(const uint64_t *)(hdr + off + 40);
+			if (!have_slide && fileoff == 0ull && ios18_strncmp(sn, "__TEXT", 6ul) == 0) {
+				text_vm = vmaddr; have_slide = 1;
+			}
+			if (ios18_strncmp(sn, segname, 16ul) == 0) {
+				if (size) *size = (unsigned long)vmsize;
+				uint64_t slide = have_slide ? ((uint64_t)(unsigned long)hdr - text_vm) : 0ull;
+				return (const uint8_t *)(unsigned long)(vmaddr + slide);
+			}
+		}
+		off += csz;
+	}
+	return (const uint8_t *)0;
+}
+int ios18_macho_get_build_version(const void *mhp, uint32_t *plat, uint32_t *minos, uint32_t *sdk) {
+	if (!mhp) return -1;
+	const uint8_t *hdr = (const uint8_t *)mhp;
+	if (*(const uint32_t *)hdr != 0xfeedfacfu) return -1;
+	uint32_t ncmds = *(const uint32_t *)(hdr + 16), off = 32u;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off), csz = *(const uint32_t *)(hdr + off + 4);
+		if (csz < 8u) break;
+		if (cmd == 0x32u /* LC_BUILD_VERSION */ && csz >= 24u) {
+			if (plat) *plat = *(const uint32_t *)(hdr + off + 8);
+			if (minos) *minos = *(const uint32_t *)(hdr + off + 12);
+			if (sdk) *sdk = *(const uint32_t *)(hdr + off + 16);
+			return 0;
+		}
+		if (cmd == 0x25u /* LC_VERSION_MIN_IPHONEOS */ && csz >= 16u) {
+			if (plat) *plat = 2u;
+			if (minos) *minos = *(const uint32_t *)(hdr + off + 8);
+			if (sdk) *sdk = *(const uint32_t *)(hdr + off + 12);
+			return 0;
+		}
+		off += csz;
+	}
+	return -2;
+}
+int ios18_macho_get_uuid(const void *mhp, uint8_t uuid[16]) {
+	if (!mhp || !uuid) return -1;
+	const uint8_t *hdr = (const uint8_t *)mhp;
+	if (*(const uint32_t *)hdr != 0xfeedfacfu) return -1;
+	uint32_t ncmds = *(const uint32_t *)(hdr + 16), off = 32u;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off), csz = *(const uint32_t *)(hdr + off + 4);
+		if (csz < 8u) break;
+		if (cmd == 0x1bu /* LC_UUID */ && csz >= 24u) {
+			ios18_memcpy(uuid, hdr + off + 8, 16ul);
+			return 0;
+		}
+		off += csz;
+	}
+	return -2;
+}
+
+struct ios18_rebinding {
+	const char *name;
+	void       *replacement;
+	void      **replaced;
+};
+struct fh_nlist64 { uint32_t n_strx; uint8_t n_type, n_sect; uint16_t n_desc; uint64_t n_value; };
+static struct ios18_rebinding g_fh_list[32];
+static uint32_t g_fh_cnt = 0u;
+static int g_fh_cb_registered = 0;
+static os_unfair_lock g_fh_lk = { 0u };
+
+static void fh_rebind_sect(
+	const uint8_t *sect_addr, uint64_t sect_sz, uint32_t reserved1, uint32_t seg_is_text,
+	const struct fh_nlist64 *symtab, uint32_t nsyms,
+	const char *strtab, uint32_t strsz,
+	const uint32_t *ind_syms, uint32_t n_ind_syms,
+	struct ios18_rebinding *rbs, size_t nrb)
+{
+	if (!sect_addr || sect_sz < 8ull || seg_is_text) return;
+	uint32_t nptrs = (uint32_t)(sect_sz / 8ull);
+	if (reserved1 >= n_ind_syms) return;
+	uint32_t max_i = n_ind_syms - reserved1;
+	if (nptrs > max_i) nptrs = max_i;
+	void **slots = (void **)(unsigned long)sect_addr;
+	for (uint32_t i = 0u; i < nptrs; i++) {
+		uint32_t sidx = ind_syms[reserved1 + i];
+		if (sidx == 0x80000000u /* INDIRECT_SYMBOL_LOCAL */ ||
+		    sidx == 0x40000000u /* INDIRECT_SYMBOL_ABS */ ||
+		    sidx >= nsyms) continue;
+		uint32_t sx = symtab[sidx].n_strx;
+		if (sx >= strsz) continue;
+		const char *nm = strtab + sx;
+		const char *bare = (nm[0] == '_') ? (nm + 1) : nm;
+		for (size_t j = 0ul; j < nrb; j++) {
+			if (!rbs[j].name || !rbs[j].replacement) continue;
+			if (ios18_strcmp(bare, rbs[j].name) == 0 || ios18_strcmp(nm, rbs[j].name) == 0) {
+				if (rbs[j].replaced && *rbs[j].replaced == (void *)0 && slots[i] != rbs[j].replacement)
+					*rbs[j].replaced = slots[i];
+				void *pg = (void *)((unsigned long)&slots[i] & ~0xffful);
+				(void)mprotect(pg, 4096ul, 3 /* RW */);
+				slots[i] = rbs[j].replacement;
+				break;
+			}
+		}
+	}
+}
+int rebind_symbols_image(void *header, long slide, struct ios18_rebinding rebindings[], size_t rebindings_nel) {
+	if (!header || !rebindings || rebindings_nel == 0ul) return -1;
+	const uint8_t *hdr = (const uint8_t *)header;
+	if (*(const uint32_t *)hdr != 0xfeedfacfu) return -1;
+	uint32_t ncmds = *(const uint32_t *)(hdr + 16), off = 32u;
+	uint64_t le_vm = 0ull, le_foff = 0ull; int have_le = 0;
+	uint32_t symoff = 0u, nsyms = 0u, stroff = 0u, strsz = 0u;
+	uint32_t indoff = 0u, nind = 0u;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off), csz = *(const uint32_t *)(hdr + off + 4);
+		if (csz < 8u) break;
+		if (cmd == 0x19u && csz >= 72u && ios18_strncmp((const char *)(hdr + off + 8), "__LINKEDIT", 10ul) == 0) {
+			le_vm = *(const uint64_t *)(hdr + off + 24);
+			le_foff = *(const uint64_t *)(hdr + off + 40);
+			have_le = 1;
+		} else if (cmd == 0x02u /* LC_SYMTAB */ && csz >= 24u) {
+			symoff = *(const uint32_t *)(hdr + off + 8);
+			nsyms = *(const uint32_t *)(hdr + off + 12);
+			stroff = *(const uint32_t *)(hdr + off + 16);
+			strsz = *(const uint32_t *)(hdr + off + 20);
+		} else if (cmd == 0x0bu /* LC_DYSYMTAB */ && csz >= 80u) {
+			indoff = *(const uint32_t *)(hdr + off + 56);
+			nind = *(const uint32_t *)(hdr + off + 60);
+		}
+		off += csz;
+	}
+	if (!have_le || nsyms == 0u || nind == 0u || strsz == 0u) return 0;
+	uint64_t le_base = (uint64_t)slide + le_vm - le_foff;
+	const struct fh_nlist64 *symtab = (const struct fh_nlist64 *)(unsigned long)(le_base + symoff);
+	const char *strtab = (const char *)(unsigned long)(le_base + stroff);
+	const uint32_t *ind_syms = (const uint32_t *)(unsigned long)(le_base + indoff);
+
+	off = 32u;
+	for (uint32_t c = 0u; c < ncmds; c++) {
+		uint32_t cmd = *(const uint32_t *)(hdr + off), csz = *(const uint32_t *)(hdr + off + 4);
+		if (csz < 8u) break;
+		if (cmd == 0x19u && csz >= 72u) {
+			const char *sn = (const char *)(hdr + off + 8);
+			uint32_t is_txt = (ios18_strncmp(sn, "__TEXT", 6ul) == 0) ? 1u : 0u;
+			uint32_t nsects = *(const uint32_t *)(hdr + off + 64);
+			for (uint32_t si = 0u; si < nsects && 72u + (si + 1u) * 80u <= csz; si++) {
+				const uint8_t *sc = hdr + off + 72u + si * 80u;
+				uint32_t stype = *(const uint32_t *)(sc + 64) & 0xffu;
+				if (stype == 0x06u /* S_NON_LAZY_SYMBOL_POINTERS */ ||
+				    stype == 0x07u /* S_LAZY_SYMBOL_POINTERS */ ||
+				    ios18_strncmp((const char *)sc, "__got", 5ul) == 0 ||
+				    ios18_strncmp((const char *)sc, "__auth_got", 10ul) == 0) {
+					uint64_t saddr = *(const uint64_t *)(sc + 32) + (uint64_t)slide;
+					uint64_t ssz = *(const uint64_t *)(sc + 40);
+					uint32_t res1 = *(const uint32_t *)(sc + 68);
+					fh_rebind_sect((const uint8_t *)(unsigned long)saddr, ssz, res1, is_txt,
+					               symtab, nsyms, strtab, strsz, ind_syms, nind,
+					               rebindings, rebindings_nel);
+				}
+			}
+		}
+		off += csz;
+	}
+	return 0;
+}
+static void fh_on_add_image(const void *mh, long slide) {
+	if (!mh) return;
+	struct ios18_rebinding snap[32]; uint32_t n = 0u;
+	os_unfair_lock_lock(&g_fh_lk);
+	n = g_fh_cnt;
+	for (uint32_t i = 0u; i < n; i++) snap[i] = g_fh_list[i];
+	os_unfair_lock_unlock(&g_fh_lk);
+	if (n > 0u) (void)rebind_symbols_image((void *)mh, slide, snap, (size_t)n);
+}
+int rebind_symbols(struct ios18_rebinding rebindings[], size_t rebindings_nel) {
+	if (!rebindings || rebindings_nel == 0ul) return -1;
+	int need_reg = 0;
+	os_unfair_lock_lock(&g_fh_lk);
+	for (size_t i = 0ul; i < rebindings_nel && g_fh_cnt < 32u; i++) {
+		g_fh_list[g_fh_cnt++] = rebindings[i];
+	}
+	if (!g_fh_cb_registered) { g_fh_cb_registered = 1; need_reg = 1; }
+	os_unfair_lock_unlock(&g_fh_lk);
+	if (need_reg) {
+		_dyld_register_func_for_add_image(fh_on_add_image);
+	} else {
+		uint32_t nimg = ios18_dyld_image_count();
+		for (uint32_t i = 0u; i < nimg; i++) {
+			const void *mh = ios18_dyld_get_image_header(i);
+			if (mh) (void)rebind_symbols_image((void *)mh, _dyld_get_image_vmaddr_slide(i), rebindings, rebindings_nel);
+		}
+	}
+	/* Sync back captured orig pointers from g_fh_list into caller's array */
+	os_unfair_lock_lock(&g_fh_lk);
+	for (size_t i = 0ul; i < rebindings_nel; i++) {
+		if (!rebindings[i].replaced) continue;
+		for (uint32_t k = 0u; k < g_fh_cnt; k++) {
+			if (g_fh_list[k].replaced == rebindings[i].replaced && *g_fh_list[k].replaced) break;
+		}
+	}
+	os_unfair_lock_unlock(&g_fh_lk);
+	return 0;
 }
