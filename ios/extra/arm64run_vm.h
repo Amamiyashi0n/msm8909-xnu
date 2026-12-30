@@ -100,6 +100,7 @@ struct arm64_shared {
 	volatile uint32_t vm_lock;
 	volatile uint32_t atomic_lock;
 	volatile uint32_t vm_epoch;
+	volatile uint32_t code_epoch;
 	uint64_t excl_seq;
 	struct arm64_seg segs[A64_MAX_SEGS];
 	volatile uint32_t nsegs;
@@ -373,6 +374,7 @@ static inline int a64_guest_munmap(struct arm64_vm *vm, uint64_t gva, uint64_t l
 	for (uint32_t i = 0u; i < sh->nmmap_blks; i++) {
 		struct a64_mmap_blk *b = &sh->mmap_blks[i];
 		if (b->used && (uint64_t)b->off == rel) {
+			uint32_t old_prot = (b->seg_idx < sh->nsegs) ? sh->segs[b->seg_idx].prot : 0u;
 			b->used = 0u;
 			if (b->seg_idx < sh->nsegs) sh->segs[b->seg_idx].prot = 0u;
 			/* Coalesce adjacent free blocks to eliminate fragmentation */
@@ -384,18 +386,21 @@ static inline int a64_guest_munmap(struct arm64_vm *vm, uint64_t gva, uint64_t l
 					struct a64_mmap_blk *o = &sh->mmap_blks[j];
 					if (b->off + b->size == o->off) {
 						b->size += o->size;
-						if (o->seg_idx < sh->nsegs) sh->segs[o->seg_idx].prot = 0u;
+						if (o->seg_idx < sh->nsegs) { old_prot |= sh->segs[o->seg_idx].prot; sh->segs[o->seg_idx].prot = 0u; }
 						o->size = 0u; o->off = 0xffffffffu; o->seg_idx = 0xffffffffu;
 						merged = 1;
 					} else if (o->off + o->size == b->off) {
 						b->off = o->off; b->size += o->size;
-						if (o->seg_idx < sh->nsegs) sh->segs[o->seg_idx].prot = 0u;
+						if (o->seg_idx < sh->nsegs) { old_prot |= sh->segs[o->seg_idx].prot; sh->segs[o->seg_idx].prot = 0u; }
 						o->size = 0u; o->off = 0xffffffffu; o->seg_idx = 0xffffffffu;
 						merged = 1;
 					}
 				}
 			}
 			a64_dmb();
+			if (old_prot & 4u) {
+				sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
+			}
 			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			break;
 		}
@@ -412,8 +417,12 @@ static inline int a64_guest_mprotect(struct arm64_vm *vm, uint64_t gva, uint64_t
 	for (uint32_t i = 0u; i < sh->nsegs; i++) {
 		struct arm64_seg *s = &sh->segs[i];
 		if (s->prot != 0u && gva >= s->vmaddr && gva - s->vmaddr < s->vmsize) {
+			uint32_t old_prot = s->prot;
 			s->prot = prot & 7u;
 			a64_dmb();
+			if ((old_prot | s->prot) & 4u) {
+				sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
+			}
 			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 			a64_spin_unlock(&sh->vm_lock);
 			return 0;

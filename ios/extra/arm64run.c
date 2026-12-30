@@ -10,6 +10,7 @@
  */
 #include "msh_abi.h"
 #include "arm64run_dyld.h"
+#include "arm64run_jit.h"
 
 uint64_t __ashldi3(uint64_t a, int b) {
 	uint32_t lo = (uint32_t)a, hi = (uint32_t)(a >> 32);
@@ -72,6 +73,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_DLADDR_BUF_SZ       4096u
 
 static struct arm64_vm g_vm;
+static struct a64_jit_ctx g_jit;
 static struct a64_loaded_img g_main_img;
 static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
@@ -364,6 +366,13 @@ void host_syscall64(struct arm64_vm *vm) {
 		const char *path = (const char *)a64_g2h(vm, vm->x[0], 1u, 0);
 		if (!path) { vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return; }
 		uint64_t h = a64_dlopen_runtime(vm, path, &g_main_img, g_dylib_imgs, g_img_arena, sizeof(g_img_arena), &g_arena_used, g_dylib_bufs, A64_DYLIB_BUF_STRIDE);
+		if (h != 0ull) {
+			a64_spin_lock(&sh->vm_lock);
+			a64_dmb();
+			sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
+			sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
+			a64_spin_unlock(&sh->vm_lock);
+		}
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = h; return;
 	}
 	case A64_HC_DLSYM: {
@@ -525,6 +534,7 @@ void host_syscall64(struct arm64_vm *vm) {
 	case A64_HC_ICACHE_INVAL:
 		a64_spin_lock(&sh->vm_lock);
 		a64_dmb();
+		sh->code_epoch++; if (sh->code_epoch == 0u) sh->code_epoch = 1u;
 		sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 		a64_spin_unlock(&sh->vm_lock);
 		vm->nzcv &= ~A64_NZCV_C; vm->x[0] = 0ull; return;
@@ -551,6 +561,12 @@ void host_syscall64(struct arm64_vm *vm) {
 		int32_t is_child = 0;
 		rc = sys0_pair_cf(2, &is_child, &err);
 		if (err != 0) { a64_ret_bsd(vm, -1, err); return; }
+		if (is_child) {
+			/* Child does not inherit VM_INHERIT_NONE JIT alias; run child cleanly in interpreter. */
+			g_jit.code_va = 0u;
+			g_jit.rw_va = 0u;
+			g_jit.disabled = 1u;
+		}
 		vm->nzcv &= ~A64_NZCV_C;
 		vm->x[0] = is_child ? 0ull : (uint64_t)(uint32_t)rc;
 		vm->x[1] = is_child ? 1ull : 0ull;
@@ -1243,6 +1259,103 @@ static void log_inspect(const struct arm64_vm *vm) {
 	m_write_all(1, g_log, (size_t)(p - g_log));
 }
 
+static void jit_sync_seg(struct a64_jit_ctx *jc, const struct arm64_vm *vm, uint32_t ep, int is_stk) {
+	uint64_t lbase = vm->last_vmaddr, lend = lbase + vm->last_vmsize;
+	if (vm->last_epoch != ep || ep == 0u || lend <= lbase || (lbase >> 32) != (lend >> 32)) return;
+	if (is_stk) {
+		if ((vm->last_prot & 2u) == 0u) return;
+		jc->js.stk_base_lo = (uint32_t)lbase;
+		jc->js.stk_base_hi = (uint32_t)(lbase >> 32);
+		jc->js.stk_end_lo  = (uint32_t)lend;
+		jc->js.stk_host    = (uint32_t)vm->last_host;
+		jc->js.stk_ep      = ep;
+	} else {
+		jc->js.d0_base_lo = (uint32_t)lbase;
+		jc->js.d0_base_hi = (uint32_t)(lbase >> 32);
+		jc->js.d0_end_lo  = (uint32_t)lend;
+		jc->js.d0_host    = (uint32_t)vm->last_host;
+		jc->js.d0_prot    = vm->last_prot;
+		jc->js.d0_ep      = ep;
+	}
+}
+
+static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
+	if (!jc->code_va && !jc->disabled) (void)a64_jit_init(jc);
+	if (jc->disabled) return a64_run(vm);
+	struct arm64_shared *sh = a64_sh(vm);
+	uint32_t ep = sh->vm_epoch ? sh->vm_epoch : 1u;
+	uint32_t cep = sh->code_epoch ? sh->code_epoch : 1u;
+	if (jc->epoch != cep) a64_jit_flush(jc, cep);
+	if (a64_g2h(vm, vm->sp, 16u, 1)) jit_sync_seg(jc, vm, ep, 1);
+
+	while (!vm->halted) {
+		if (__builtin_expect(jc->disabled, 0))
+			return a64_run(vm);
+		if (__builtin_expect(vm->steps >= vm->max_steps, 0))
+			return a64_fault(vm, -99, vm->pc, 0u);
+		if (sh->is_arm64e && (vm->pc >> 48) != 0ull)
+			vm->pc = a64_strip_pac(vm, vm->pc);
+		if (__builtin_expect(vm->pc == A64_RET_SENTINEL, 0)) {
+			vm->exit_code = (int)(vm->x[0] & 0xffull);
+			vm->halted = 1;
+			return vm->exit_code;
+		}
+		ep = sh->vm_epoch ? sh->vm_epoch : 1u;
+		cep = sh->code_epoch ? sh->code_epoch : 1u;
+		if (__builtin_expect(cep != jc->epoch, 0)) {
+			a64_jit_flush(jc, cep);
+			if (a64_g2h(vm, vm->sp, 16u, 1)) jit_sync_seg(jc, vm, ep, 1);
+		}
+		uint64_t pc = vm->pc;
+		uint32_t slot = a64_jit_hash(pc);
+		struct a64_jit_ent *ent = &jc->tbl[slot];
+		if (__builtin_expect(ent->gpc == pc && ent->gen == jc->gen && ent->host_fn != 0u, 1)) {
+			uint64_t rem64 = vm->max_steps - vm->steps;
+			uint32_t budget = (rem64 > A64_JIT_SLICE_MAX) ? A64_JIT_SLICE_MAX : (uint32_t)rem64;
+			jc->js.ep = ep;
+			jc->js.gen = jc->gen;
+			jc->js.is_arm64e = sh->is_arm64e;
+			jc->js.exit_kind = 0u;
+			jc->js.exit_pc = pc;
+			uint32_t rem = a64_jit_invoke(ent->host_fn, vm, budget, &jc->js);
+			uint32_t ran = (rem <= budget) ? (budget - rem) : 0u;
+			vm->steps += (uint64_t)ran;
+			jc->jit_steps += (uint64_t)ran;
+			jc->blocks_entered++;
+			vm->pc = jc->js.exit_pc;
+			if (jc->js.exit_kind != 2u) continue;
+		} else {
+			uint32_t pslot = (uint32_t)(((pc >> 2) ^ (pc >> 10)) & (A64_JIT_PROF_SZ - 1u));
+			if (jc->prof[pslot].gpc == pc && jc->prof[pslot].epoch == cep) {
+				jc->prof[pslot].hits++;
+				if (jc->prof[pslot].hits >= A64_JIT_HOT_THRESH) {
+					jc->prof[pslot].hits = 0u;
+					uint32_t cf = a64_jit_compile(vm, jc, pc);
+					if (cf != 0u) continue;
+				}
+			} else {
+				jc->prof[pslot].gpc = pc;
+				jc->prof[pslot].epoch = cep;
+				jc->prof[pslot].hits = 1u;
+			}
+		}
+		int rc = a64_step(vm);
+		if (__builtin_expect(rc != 0, 0)) return rc;
+		ep = sh->vm_epoch ? sh->vm_epoch : 1u;
+		if (vm->last_vmaddr >= A64_STACK_BASE && vm->last_vmaddr < A64_STACK_BASE + 0x01000000ull)
+			jit_sync_seg(jc, vm, ep, 1);
+		else if (jc->js.exit_kind == 2u || vm->last_vmaddr >= 0x100000000ull)
+			jit_sync_seg(jc, vm, ep, 0);
+	}
+	return vm->exit_code;
+}
+
+static int is_jit_bench_guest(const char *path) {
+	if (!path) return 0;
+	const char *b = a64_basename(path);
+	return m_streq(b, "ios18_lua64") || m_streq(b, "ios18_p256_64") || m_streq(b, "ios18_ed25519_64");
+}
+
 int c_main(int argc, char **argv, char **envp) {
 	int err = 0;
 	g_con_fd = sys3_cf(5, (uint32_t)"/dev/console", O_RDWR, 0u, &err);
@@ -1311,7 +1424,19 @@ int c_main(int argc, char **argv, char **envp) {
 	}
 
 	int crc = a64_run_ctors(&g_vm, &g_main_img, g_dylib_imgs);
-	if (crc == 0 && !g_vm.halted) crc = a64_run(&g_vm);
+	if (crc == 0 && !g_vm.halted) crc = a64_run_jit(&g_vm, &g_jit);
+	if (crc != 0x68 && g_vm.fault_code == 0 && is_jit_bench_guest(argv[arg_i])) {
+		char *p = g_log, *end = g_log + sizeof(g_log) - 1u;
+		const char *bn = a64_basename(argv[arg_i]);
+		uint32_t pct = (g_vm.steps > 0ull) ? (uint32_t)((g_jit.jit_steps * 100ull) / g_vm.steps) : 0u;
+		p = m_put_str(p, end, "JIT_STAT "); p = m_put_str(p, end, bn);
+		p = m_put_str(p, end, " blk="); p = m_put_u32(p, end, g_jit.blocks_compiled);
+		p = m_put_str(p, end, " fl="); p = m_put_u32(p, end, g_jit.flushes);
+		p = m_put_str(p, end, " pct="); p = m_put_u32(p, end, pct);
+		p = m_put_str(p, end, "% dis="); p = m_put_u32(p, end, g_jit.disabled);
+		p = m_put_str(p, end, "!"); *p = '\0';
+		con_puts(g_log);
+	}
 	if (g_vm.fault_code != 0) {
 		char *p = g_log, *end = g_log + sizeof(g_log) - 1u;
 		p = m_put_str(p, end, "ARM64RUN_FAULT="); p = m_put_i32(p, end, g_vm.fault_code);
