@@ -1395,7 +1395,7 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 static int is_jit_bench_guest(const char *path) {
 	if (!path) return 0;
 	const char *b = a64_basename(path);
-	return m_streq(b, "ios18_lua64") || m_streq(b, "ios18_p256_64") || m_streq(b, "ios18_ed25519_64");
+	return m_streq(b, "ios18_lua64") || m_streq(b, "ios18_p256_64") || m_streq(b, "ios18_ed25519_64") || m_streq(b, "ios18_tls64");
 }
 
 int c_main(int argc, char **argv, char **envp) {

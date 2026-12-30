@@ -584,7 +584,8 @@ static int test_objc_found_xml() {
 		NSArray *extraList = [fm contentsOfDirectoryAtPath:@"/extra" error:&err];
 		int saw_uikit = 0;
 		for (NSUInteger i = 0; i < [extraList count]; i++) {
-			if ([extraList[i] isEqualToString:@"UIKit64.dylib"]) saw_uikit = 1;
+			if ([extraList[i] isEqualToString:@"UIKit64.dylib"] ||
+			    [extraList[i] isEqualToString:@"dyld_shared_cache_arm64e"]) saw_uikit = 1;
 		}
 		if (!extraList || [extraList count] < 5 || !saw_uikit) return -13;
 

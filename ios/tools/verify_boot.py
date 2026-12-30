@@ -239,6 +239,11 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_HW64_DSC_OK!' in txt
     assert 'CON:IOS18_HW64_IOKIT_METAL_OK!' in txt
     assert 'CON:IOS18_HW64_KERNEL_OK!' in txt
+    assert 'CON:IOS18_TLS_X509_OK!' in txt
+    assert 'CON:IOS18_TLS12_HTTPS_OK!' in txt
+    assert 'CON:IOS18_TLS_MSHOOK_OK!' in txt
+    assert 'CON:IOS18_TLS_KERNEL_OK!' in txt
+    assert re.search(r'CON:JIT_STAT ios18_tls64 blk=\d+ fl=\d+ pct=\d+% dis=0!', txt)
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -371,6 +376,11 @@ assert 'CON:IOS18_HW64_QARMA_PAC_OK!' in txt
 assert 'CON:IOS18_HW64_DSC_OK!' in txt
 assert 'CON:IOS18_HW64_IOKIT_METAL_OK!' in txt
 assert 'CON:IOS18_HW64_KERNEL_OK!' in txt
+assert 'CON:IOS18_TLS_X509_OK!' in txt
+assert 'CON:IOS18_TLS12_HTTPS_OK!' in txt
+assert 'CON:IOS18_TLS_MSHOOK_OK!' in txt
+assert 'CON:IOS18_TLS_KERNEL_OK!' in txt
+assert re.search(r'CON:JIT_STAT ios18_tls64 blk=\d+ fl=\d+ pct=\d+% dis=0!', txt)
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

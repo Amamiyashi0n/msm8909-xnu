@@ -447,6 +447,58 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_hw64"
 echo "  /extra/ios18_hw64: $(wc -c < "${EXTRA_STAGE}/ios18_hw64") bytes (arm64 QARMA-PAC/DSC/IOKit/Metal3D/SwiftUI hw64)"
+
+# Unmodified upstream mbedTLS 2.28.0 TLS 1.2 + X.509v3 + ECDHE-ECDSA-AES-128-GCM (#546)
+MBED_TARBALL="${MBEDTLS_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/mbedtls-2.28.0.tar.gz}"
+MBED_SHA256="6519579b836ed78cc549375c7c18b111df5717e86ca0eeff4cb64b2674f424cc"
+test -f "${MBED_TARBALL}" || { echo "[ERROR] mbedTLS 2.28.0 tarball missing: ${MBED_TARBALL}" >&2; exit 1; }
+echo "${MBED_SHA256}  ${MBED_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/mbed_build" "${STAGE_DIR}/mbed_obj" "${STAGE_DIR}/mbed_inc"
+mkdir -p "${STAGE_DIR}/mbed_build" "${STAGE_DIR}/mbed_obj" "${STAGE_DIR}/mbed_inc"
+tar -xzf "${MBED_TARBALL}" -C "${STAGE_DIR}/mbed_build"
+MBED_SRC="${STAGE_DIR}/mbed_build/mbedtls-2.28.0"
+openssl ecparam -name prime256v1 -genkey -noout -out "${STAGE_DIR}/mbed_inc/ca.key"
+openssl req -x509 -new -key "${STAGE_DIR}/mbed_inc/ca.key" -sha256 -days 3650 \
+  -subj "/CN=MSM8909 Root CA/O=XNU" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -outform DER -out "${STAGE_DIR}/mbed_inc/ca.der" 2>/dev/null
+openssl ecparam -name prime256v1 -genkey -noout -out "${STAGE_DIR}/mbed_inc/srv.key"
+openssl req -new -key "${STAGE_DIR}/mbed_inc/srv.key" -subj "/CN=msm8909.local/O=XNU" \
+  -out "${STAGE_DIR}/mbed_inc/srv.csr" 2>/dev/null
+printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectAltName=DNS:msm8909.local,IP:127.0.0.1\n" > "${STAGE_DIR}/mbed_inc/ext.cnf"
+openssl x509 -req -in "${STAGE_DIR}/mbed_inc/srv.csr" -CA "${STAGE_DIR}/mbed_inc/ca.der" -CAform DER \
+  -CAkey "${STAGE_DIR}/mbed_inc/ca.key" -CAcreateserial -days 3650 -sha256 \
+  -extfile "${STAGE_DIR}/mbed_inc/ext.cnf" -outform DER -out "${STAGE_DIR}/mbed_inc/srv.der" 2>/dev/null
+openssl ec -in "${STAGE_DIR}/mbed_inc/srv.key" -outform DER -out "${STAGE_DIR}/mbed_inc/srv_key.der" 2>/dev/null
+python3 - "${STAGE_DIR}/mbed_inc" <<'PY'
+import sys
+d = sys.argv[1]
+with open(f"{d}/certs_546.h", "w") as out:
+    for name, fn in [("k_ca_der", "ca.der"), ("k_srv_der", "srv.der"), ("k_srv_key_der", "srv_key.der")]:
+        b = open(f"{d}/{fn}", "rb").read()
+        out.write(f"static const unsigned char {name}[{len(b)}] = {{\n")
+        for i in range(0, len(b), 16):
+            out.write("\t" + ",".join(f"0x{x:02x}" for x in b[i:i+16]) + ",\n")
+        out.write("};\n")
+PY
+MBED_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -O2 -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+  -I"${MBED_SRC}/include" -I"${IOS_DIR}/extra" -I"${STAGE_DIR}/mbed_inc"
+  -DMBEDTLS_CONFIG_FILE='"ios18_mbedtls_config.h"'
+)
+for f in aes asn1parse asn1write bignum cipher cipher_wrap constant_time ctr_drbg ecdh ecdsa ecp ecp_curves entropy gcm md oid pk pk_wrap pkparse pkwrite platform platform_util sha256 ssl_ciphersuites ssl_cli ssl_msg ssl_srv ssl_tls x509 x509_crt; do
+  clang "${MBED_CFLAGS[@]}" -c "${MBED_SRC}/library/${f}.c" -o "${STAGE_DIR}/mbed_obj/${f}.o" 2>/dev/null
+done
+clang "${MBED_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_tls64.c" -o "${STAGE_DIR}/mbed_obj/ios18_tls64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_tls64" "${STAGE_DIR}/mbed_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_tls64"
+echo "  /extra/ios18_tls64: $(wc -c < "${EXTRA_STAGE}/ios18_tls64") bytes (unmodified upstream mbedTLS 2.28.0 arm64 iOS 18.0)"
+
+# True iOS 18 shared-cache-only layout (#546): drop duplicated loose system dylibs from /extra EXRD
+rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
+      "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then
