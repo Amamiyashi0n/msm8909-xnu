@@ -425,6 +425,28 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
   -o "${EXTRA_STAGE}/ios18_lua64" "${STAGE_DIR}/lua_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_lua64"
 echo "  /extra/ios18_lua64: $(wc -c < "${EXTRA_STAGE}/ios18_lua64") bytes (unmodified upstream Lua 5.1.5 arm64 iOS 18.0)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding the 4 system dylibs (#545)
+python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
+  "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
+  "${EXTRA_STAGE}/libSystem64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" \
+  "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/UIKit64.dylib"
+chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
+
+# QARMA-64 PAC + dyld_v1 arm64e shared cache + IOKit64 + software Metal64 3D + SwiftUI64 (#545)
+clang++ -target arm64-apple-ios18.0 -std=c++20 -O2 -fPIC -fobjc-arc -fblocks \
+  -fexceptions -frtti -fobjc-exceptions -fstack-protector-strong -mno-outline-atomics -Wno-objc-root-class \
+  -march=armv8.3-a+crypto+dotprod+fp16+sha3 \
+  -c "${IOS_DIR}/extra/ios18_hw64.mm" -o "${STAGE_DIR}/ios18_hw64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_hw64" "${STAGE_DIR}/ios18_hw64.o" \
+  "${EXTRA_STAGE}/UIKit64.dylib" "${EXTRA_STAGE}/Foundation64.dylib" \
+  "${EXTRA_STAGE}/libobjc64.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_hw64"
+echo "  /extra/ios18_hw64: $(wc -c < "${EXTRA_STAGE}/ios18_hw64") bytes (arm64 QARMA-PAC/DSC/IOKit/Metal3D/SwiftUI hw64)"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

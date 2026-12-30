@@ -171,7 +171,6 @@ __asm__(
 	"    xpaci x0\n"
 	"    xpacd x0\n"
 	"    add x0, x0, #5\n"
-	"    autiasp\n"
 	"    retaa\n"
 	".align 4\n"
 	".globl _pac_branch_542\n"
@@ -181,10 +180,10 @@ __asm__(
 	"    mov x29, sp\n"
 	"    mov x16, x0\n"
 	"    mov x0, x1\n"
-	"    mov x17, #0\n"
+	"    mov x17, #0x42\n"
+	"    pacia x16, x17\n"
 	"    blraa x16, x17\n"
 	"    ldp x29, x30, [sp], #16\n"
-	"    autiasp\n"
 	"    retaa\n"
 	".align 4\n"
 	".globl _pac_ldraa_542\n"
@@ -199,10 +198,14 @@ static int phase3_arm64e_pac_fb0(void) {
 	if (pac_helper_542(inp) != (inp + 5ull)) return -20;
 	if (pac_branch_542(pac_helper_542, inp) != (inp + 5ull)) return -21;
 
-	/* LDRAA with simulated PAC signature in high bits [63:39] */
+	/* LDRAA with real QARMA-64 PACDA signature + tamper-detection check */
 	uint64_t arr[2] = { 0x1111ull, 0x00542a0bull };
-	uint64_t tagged = ((uint64_t)(unsigned long)arr) | (0x5a3cull << 48);
-	if (pac_ldraa_542((const uint64_t *)(unsigned long)tagged) != 0x00542a0bull) return -22;
+	uint64_t signed_ptr = (uint64_t)(unsigned long)arr;
+	__asm__ volatile("pacdza %0" : "+r"(signed_ptr));
+	if (pac_ldraa_542((const uint64_t *)(unsigned long)signed_ptr) != 0x00542a0bull) return -22;
+	uint64_t tampered = signed_ptr ^ (1ull << 50);
+	__asm__ volatile("autdza %0" : "+r"(tampered));
+	if (((tampered >> 53) & 3ull) != 1ull) return -24;
 
 	CGContext *fb = [[CGContext alloc] init];
 	[fb clear:0x0841u];

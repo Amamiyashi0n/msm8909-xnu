@@ -758,9 +758,19 @@ static inline int a64_apply_chained_fixups(
 							return -15;
 						}
 						sym_va = a64_apply_interpose(sh, img->text_base, sym_va);
-						a64_st64(hp, (uint64_t)((int64_t)sym_va + inline_add + imp_add));
+						if (is_auth) {
+							uint32_t k_sel = (uint32_t)((raw >> 49) & 3u);
+							uint64_t div = (raw >> 32) & 0xffffull;
+							uint64_t mod = ((raw >> 48) & 1ull) ? ((cur_va & 0xffffffffffffull) | (div << 48)) : div;
+							a64_st64(hp, a64_pac_sign(&sh->pac_keys, sym_va, mod, k_sel));
+						} else {
+							a64_st64(hp, (uint64_t)((int64_t)sym_va + inline_add + imp_add));
+						}
 					} else if (is_auth) {
-						a64_st64(hp, img->text_base + (raw & 0xffffffffull));
+						uint32_t k_sel = (uint32_t)((raw >> 49) & 3u);
+						uint64_t div = (raw >> 32) & 0xffffull;
+						uint64_t mod = ((raw >> 48) & 1ull) ? ((cur_va & 0xffffffffffffull) | (div << 48)) : div;
+						a64_st64(hp, a64_pac_sign(&sh->pac_keys, img->text_base + (raw & 0xffffffffull), mod, k_sel));
 					} else {
 						uint64_t tgt = raw & 0x7ffffffffffull, hi8 = (raw >> 43) & 0xffull;
 						a64_st64(hp, ((ptr_fmt == 12u || ptr_fmt == 9u) ? (img->text_base + tgt) : (img->slide + tgt)) | (hi8 << 56));
@@ -865,6 +875,13 @@ static inline int a64_resolve_deps_bfs(
 			const uint8_t *slice = dbuf; uint32_t slice_sz = dsz; int is_fat = 0;
 			if (a64_select_fat_slice(dbuf, dsz, &slice, &slice_sz, &is_fat) != 0) return -17;
 			uint64_t dbase = A64_DYLIB_BASE_START + (uint64_t)idx * A64_DYLIB_BASE_STEP;
+#ifndef ARM64RUN_HOST_TEST
+			extern uint64_t host_dsc_base(const char *path);
+			if (rpath_buf[0]) {
+				uint64_t dsc_va = host_dsc_base(rpath_buf);
+				if (dsc_va != 0ull) dbase = dsc_va;
+			}
+#endif
 			int mrc = a64_map_image(vm, slice, slice_sz, dbase, 0, cur->deps[i], img_arena, img_arena_sz, arena_used, &dylibs[idx]);
 			if (mrc != 0) return mrc;
 #ifndef ARM64RUN_HOST_TEST
@@ -896,6 +913,12 @@ static inline int a64_load_and_link_ex(
 	struct arm64_shared *sh = vm->sh;
 	sh->ops = ops; sh->mmap_pool = mmap_pool; sh->mmap_cap = mmap_cap;
 	vm->max_steps = A64_DEFAULT_MAX_STEPS;
+#ifdef ARM64RUN_HOST_TEST
+	a64_pac_init_fallback(&sh->pac_keys, 0x18e05450deadbeefull ^ (uint64_t)(uintptr_t)vm);
+#else
+	extern void host_pac_seed(struct a64_pac_keys *pk);
+	host_pac_seed(&sh->pac_keys);
+#endif
 
 	const uint8_t *slice = file; uint32_t slice_sz = file_sz; int is_fat = 0;
 	int frc = a64_select_fat_slice(file, file_sz, &slice, &slice_sz, &is_fat);
@@ -1056,6 +1079,13 @@ static inline uint64_t a64_dlopen_runtime(
 	const uint8_t *slice = dbuf; uint32_t slice_sz = dsz; int is_fat = 0;
 	if (a64_select_fat_slice(dbuf, dsz, &slice, &slice_sz, &is_fat) != 0) { a64_spin_unlock(&sh->vm_lock); return 0ull; }
 	uint64_t dbase = A64_DYLIB_BASE_START + (uint64_t)idx * A64_DYLIB_BASE_STEP;
+#ifndef ARM64RUN_HOST_TEST
+	extern uint64_t host_dsc_base(const char *path);
+	if (rpath_buf[0]) {
+		uint64_t dsc_va = host_dsc_base(rpath_buf);
+		if (dsc_va != 0ull) dbase = dsc_va;
+	}
+#endif
 	if (a64_map_image(vm, slice, slice_sz, dbase, 0, path, img_arena, img_arena_sz, arena_used, &dylibs[idx]) != 0) {
 		a64_spin_unlock(&sh->vm_lock); return 0ull;
 	}

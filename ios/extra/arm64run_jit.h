@@ -36,7 +36,7 @@
 
 static inline uint32_t a64_jit_hash(uint64_t pc) {
 	uint32_t lo = (uint32_t)pc, hi = (uint32_t)(pc >> 32);
-	return ((lo >> 2) ^ (lo >> 13) ^ (hi << 7) ^ (hi << 10)) & A64_JIT_TBL_MASK;
+	return ((lo >> 2) ^ (lo >> 13) ^ (lo >> 20) ^ (hi << 7) ^ (hi << 10)) & A64_JIT_TBL_MASK;
 }
 
 struct a64_jit_ent {
@@ -513,15 +513,15 @@ static inline void j_emit_chain_imm(struct jemit *e, uint64_t target_pc, uint64_
 	j_store_exit(e, target_pc, 0u);
 }
 
-/* Indirect dynamic chain (for RET / BR / BLR): target_pc in (JR6, JR7) */
+/* Indirect dynamic chain (for RET / BR / BLR): target_pc in (JR6, JR7).
+ * Never strips poisoned PAC bits so failed AUT* misses the cache and faults -21. */
 static inline void j_emit_chain_reg67(struct jemit *e, uint32_t is_arm64e) {
-	if (is_arm64e) {
-		j_movi32(e, JR12, 0x7fu);
-		j_dp_reg(e, JC_AL, JOP_AND, 0u, JR7, JR7, JR12);
-	}
-	/* hash matches a64_jit_hash(): mixes hi32 to eliminate cross-dylib slot collisions */
+	(void)is_arm64e;
+	/* hash matches a64_jit_hash(): mixes lo>>20 (DSC 0x180000000 vs main 0x100000000) & hi32 */
 	j_shift_imm(e, JR0, JR6, 1u /* LSR */, 2u);
 	j_shift_imm(e, JR1, JR6, 1u /* LSR */, 13u);
+	j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR0, JR0, JR1);
+	j_shift_imm(e, JR1, JR6, 1u /* LSR */, 20u);
 	j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR0, JR0, JR1);
 	j_shift_imm(e, JR1, JR7, 0u /* LSL */, 7u);
 	j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR0, JR0, JR1);

@@ -96,6 +96,8 @@ struct a64_tlv_tmpl {
 	uint64_t total_size;
 };
 
+#include "arm64run_pac.h"
+
 struct arm64_shared {
 	volatile uint32_t vm_lock;
 	volatile uint32_t atomic_lock;
@@ -122,6 +124,7 @@ struct arm64_shared {
 	uint32_t fixups_applied;
 	uint32_t classic_fixups;
 	uint64_t entry_pc;
+	struct a64_pac_keys pac_keys;
 	struct { uint64_t replacement; uint64_t replacee; uint64_t owner_base; } interposes[A64_MAX_INTERPOSES];
 	uint32_t n_interposes;
 	char last_err_sym[96];
@@ -258,6 +261,7 @@ static inline uint32_t a64_ror32(uint32_t v, unsigned n) {
 static inline uint8_t *a64_g2h(struct arm64_vm *vm, uint64_t gva, uint64_t len, int want_w) {
 	if (len == 0ull) return (uint8_t *)0;
 	struct arm64_shared *sh = a64_sh(vm);
+	if (sh->is_arm64e && ((gva >> 53) & 3u) != 0u) return (uint8_t *)0;
 	gva = a64_strip_pac(vm, gva);
 	uint32_t ep = sh->vm_epoch;
 	if (vm->last_epoch == ep && ep != 0u &&
@@ -2447,8 +2451,20 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 				next_pc = (uint64_t)((int64_t)vm->pc + ((int64_t)a64_sext((insn >> 5) & 0x3fffu, 14u) << 2));
 		} else if ((insn & 0xfe1ffc1fu) == 0xd61f0000u || (insn & 0xfefff800u) == 0xd61f0800u || (insn & 0xfefff800u) == 0xd63f0800u || (insn & 0xfffff800u) == 0xd65f0800u) {
 			uint32_t opc = (insn >> 21) & 3u;
-			uint32_t rn = (opc == 2u && (insn & 0x00000800u)) ? 30u : ((insn >> 5) & 31u);
-			uint64_t tgt = a64_strip_pac(vm, a64_get_x(vm, rn));
+			int is_auth = ((insn & 0x00000800u) != 0u);
+			int is_reg_mod = ((insn >> 24) & 1u) != 0u;
+			uint32_t rn = (opc == 2u && is_auth) ? 30u : ((insn >> 5) & 31u);
+			uint64_t raw = a64_get_x(vm, rn);
+			uint64_t tgt;
+			if (is_auth) {
+				uint32_t key_id = ((insn >> 10) & 1u) ? A64_PAC_KEY_IB : A64_PAC_KEY_IA;
+				uint64_t mod = (opc == 2u) ? vm->sp : (is_reg_mod ? a64_get_xsp(vm, insn & 31u) : 0ull);
+				tgt = a64_pac_auth(&sh_p->pac_keys, raw, mod, key_id);
+				if ((tgt >> 48) != 0ull) return a64_fault(vm, -21, tgt, insn);
+			} else {
+				if (sh_p->is_arm64e && ((raw >> 53) & 3u) != 0u) return a64_fault(vm, -21, raw, insn);
+				tgt = a64_strip_pac(vm, raw);
+			}
 			if (opc == 1u) vm->x[30] = next_pc;
 			next_pc = tgt;
 		} else if ((insn & 0xffe0001fu) == 0xd4000001u) {
@@ -2465,7 +2481,22 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 		} else if ((insn & 0xffe0001fu) == 0xd4200000u) {
 			return a64_fault(vm, -27, (uint64_t)((insn >> 5) & 0xffffu), insn);
 		} else if ((insn & 0xfffff000u) == 0xd5032000u) {
-			/* NOP / HINT / PACIASP / AUTIASP / PACIBSP / AUTIBSP / BTI */
+			/* NOP / HINT / BTI / real QARMA-64 PAC*SP / AUT*SP / PAC*Z / AUT*Z / *1716 */
+			switch (insn) {
+			case 0xd503231fu: vm->x[30] = a64_pac_sign(&sh_p->pac_keys, vm->x[30], 0ull, A64_PAC_KEY_IA); break;
+			case 0xd503233fu: vm->x[30] = a64_pac_sign(&sh_p->pac_keys, vm->x[30], vm->sp, A64_PAC_KEY_IA); break;
+			case 0xd503235fu: vm->x[30] = a64_pac_sign(&sh_p->pac_keys, vm->x[30], 0ull, A64_PAC_KEY_IB); break;
+			case 0xd503237fu: vm->x[30] = a64_pac_sign(&sh_p->pac_keys, vm->x[30], vm->sp, A64_PAC_KEY_IB); break;
+			case 0xd503239fu: vm->x[30] = a64_pac_auth(&sh_p->pac_keys, vm->x[30], 0ull, A64_PAC_KEY_IA); break;
+			case 0xd50323bfu: vm->x[30] = a64_pac_auth(&sh_p->pac_keys, vm->x[30], vm->sp, A64_PAC_KEY_IA); break;
+			case 0xd50323dfu: vm->x[30] = a64_pac_auth(&sh_p->pac_keys, vm->x[30], 0ull, A64_PAC_KEY_IB); break;
+			case 0xd50323ffu: vm->x[30] = a64_pac_auth(&sh_p->pac_keys, vm->x[30], vm->sp, A64_PAC_KEY_IB); break;
+			case 0xd503211fu: vm->x[17] = a64_pac_sign(&sh_p->pac_keys, vm->x[17], vm->x[16], A64_PAC_KEY_IA); break;
+			case 0xd503215fu: vm->x[17] = a64_pac_sign(&sh_p->pac_keys, vm->x[17], vm->x[16], A64_PAC_KEY_IB); break;
+			case 0xd503219fu: vm->x[17] = a64_pac_auth(&sh_p->pac_keys, vm->x[17], vm->x[16], A64_PAC_KEY_IA); break;
+			case 0xd50321dfu: vm->x[17] = a64_pac_auth(&sh_p->pac_keys, vm->x[17], vm->x[16], A64_PAC_KEY_IB); break;
+			default: break;
+			}
 		} else if ((insn & 0xfffff000u) == 0xd5033000u) {
 			if ((insn & 0xffu) == 0x5fu) vm->excl_valid = 0u;
 			else a64_dmb();
@@ -2791,11 +2822,13 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 			a64_spin_unlock(&sh_p->atomic_lock);
 			vm->pc = next_pc; return 0;
 		}
-		if (!is_vec && (insn & 0xff200400u) == 0xf8200400u) { /* ARMv8.3 LDRAA / LDRAB */
+		if (!is_vec && (insn & 0xff200400u) == 0xf8200400u) { /* ARMv8.3 LDRAA / LDRAB (QARMA-64 verified) */
 			uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u, w = (insn >> 11) & 1u;
+			uint32_t key_id = ((insn >> 23) & 1u) ? A64_PAC_KEY_DB : A64_PAC_KEY_DA;
 			uint32_t imm10 = (((insn >> 22) & 1u) << 9) | ((insn >> 12) & 0x1ffu);
 			int64_t off = a64_sext((uint64_t)imm10, 10u) << 3;
-			uint64_t base = a64_get_xsp(vm, rn) & A64_PAC_MASK;
+			uint64_t base = a64_pac_auth(&sh_p->pac_keys, a64_get_xsp(vm, rn), 0ull, key_id);
+			if ((base >> 48) != 0ull) return a64_fault(vm, -21, base, insn);
 			uint64_t addr = (uint64_t)((int64_t)base + off);
 			uint8_t *hp = a64_g2h(vm, addr, 8u, 0);
 			if (!hp) return a64_fault(vm, -34, addr, insn);
@@ -2921,8 +2954,14 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 				uint32_t op_hi = (insn >> 16) & 0x1fu;
 				uint64_t v = a64_get_x(vm, rn), res = 0ull;
 				if (is64 && op_hi == 1u && opcode2 <= 0x11u) {
-					/* ARMv8.3-A PAC/AUT/XPAC (0xdac1____): pointer operand is Xd, non-crypto strip */
-					res = a64_get_x(vm, rd) & A64_PAC_MASK;
+					/* ARMv8.3-A cryptographic QARMA-64 PAC / AUT / XPAC (0xdac1____) */
+					uint64_t ptr = a64_get_x(vm, rd);
+					uint64_t mod = (opcode2 >= 0x08u) ? 0ull : a64_get_xsp(vm, rn);
+					if (opcode2 <= 0x03u) res = a64_pac_sign(&sh_p->pac_keys, ptr, mod, opcode2);
+					else if (opcode2 <= 0x07u) res = a64_pac_auth(&sh_p->pac_keys, ptr, mod, opcode2 - 4u);
+					else if (opcode2 <= 0x0bu) res = a64_pac_sign(&sh_p->pac_keys, ptr, 0ull, opcode2 - 8u);
+					else if (opcode2 <= 0x0fu) res = a64_pac_auth(&sh_p->pac_keys, ptr, 0ull, opcode2 - 12u);
+					else res = ptr & A64_PAC_ADDR_MASK; /* XPACI / XPACD */
 				}
 				else if (op_hi != 0u) return a64_fault(vm, -40, vm->pc, insn);
 				else if (opcode2 == 0x0u) { uint32_t bits = is64 ? 64u : 32u; for (uint32_t i = 0u; i < bits; i++) res = (res << 1) | ((v >> i) & 1ull); }
@@ -2941,6 +2980,7 @@ static inline int a64_step_insn(struct arm64_vm *vm, uint32_t insn) {
 				else if (opcode2 == 0x9u) res = a64_shift_reg(a, 1u, (uint32_t)b, is64);
 				else if (opcode2 == 0xau) res = a64_shift_reg(a, 2u, (uint32_t)b, is64);
 				else if (opcode2 == 0xbu) res = a64_shift_reg(a, 3u, (uint32_t)b, is64);
+				else if (opcode2 == 0x0cu && is64) res = a64_pac_ga(&sh_p->pac_keys, a, a64_get_xsp(vm, rm)); /* PACGA */
 				else if (opcode2 >= 0x10u && opcode2 <= 0x17u) {
 					uint32_t szb = 1u << (opcode2 & 3u);
 					res = (uint64_t)a64_crc32_step((uint32_t)a, b, szb, (opcode2 >= 0x14u));

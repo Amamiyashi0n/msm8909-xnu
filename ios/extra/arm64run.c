@@ -10,6 +10,7 @@
  */
 #include "msh_abi.h"
 #include "arm64run_dyld.h"
+#include "arm64run_dsc.h"
 #include "arm64run_jit.h"
 
 uint64_t __ashldi3(uint64_t a, int b) {
@@ -74,6 +75,8 @@ int64_t __divdi3(int64_t a, int64_t b) {
 
 static struct arm64_vm g_vm;
 static struct a64_jit_ctx g_jit;
+static struct a64_dsc_ctx g_dsc;
+static uint8_t g_dsc_buf[A64_DSC_MAX_SZ];
 static struct a64_loaded_img g_main_img;
 static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
@@ -148,6 +151,19 @@ uint64_t host_cntfrq(struct arm64_vm *vm) {
 	uint32_t f = 0u;
 	__asm__ volatile("mrc p15, 0, %0, c14, c0, 0" : "=r"(f));
 	return f ? (uint64_t)f : 19200000ull;
+}
+void host_pac_seed(struct a64_pac_keys *pk) {
+	uint8_t raw[80];
+	int err = 0;
+	if (sys2_cf(500 /* SYS_getentropy */, (uint32_t)raw, sizeof(raw), &err) == 0 && err == 0) {
+		for (unsigned k = 0u; k < 5u; k++) {
+			pk->k[k][0] = a64_ld64(raw + k * 16u);
+			pk->k[k][1] = a64_ld64(raw + k * 16u + 8u);
+		}
+		pk->initialized = 1u;
+		return;
+	}
+	a64_pac_init_fallback(pk, host_cntvct(&g_vm) ^ ((uint64_t)(uint32_t)sys0(20) << 16));
 }
 
 static int read_path_into(const char *path, uint8_t *dst, uint32_t cap, uint32_t *out_sz) {
@@ -227,12 +243,25 @@ static int expand_token_path(const char *tmpl, const char *loader_dir, const cha
 	return 0;
 }
 
+uint64_t host_dsc_base(const char *path) {
+	const struct a64_dsc_entry *e = a64_dsc_find(&g_dsc, path);
+	return e ? e->cache_va : 0ull;
+}
+
 int host_load_dylib_ex(
 	const char *install_name,
 	const struct a64_loaded_img *loader,
 	const struct a64_loaded_img *main_img,
 	uint8_t *out_buf, uint32_t cap, uint32_t *out_sz, char out_path[128])
 {
+	/* Resolve system frameworks directly from dyld_v1 arm64e shared cache @ 0x180000000 */
+	const struct a64_dsc_entry *de = a64_dsc_find(&g_dsc, install_name);
+	if (de && de->file_sz <= cap) {
+		a64_copy(out_buf, g_dsc.buf + de->file_off, de->file_sz);
+		*out_sz = de->file_sz;
+		if (out_path) a64_strcpy_n(out_path, de->canon_path[0] ? de->canon_path : de->install_name, 128u);
+		return 0;
+	}
 	const char *canon = a64_canon_sys_dylib(install_name);
 	if (canon) return try_load_path(canon, out_buf, cap, out_sz, out_path);
 
@@ -1033,6 +1062,13 @@ void host_syscall64(struct arm64_vm *vm) {
 		if (olp) a64_st64(olp, (uint64_t)ol32);
 		a64_ret_bsd(vm, rc, err); return;
 	}
+	case 294u: { /* shared_region_check_np(uint64_t *start_address) */
+		uint8_t *op = a64_g2h(vm, vm->x[0], 8u, 1);
+		if (!op) { a64_ret_bsd(vm, -1, 14); return; }
+		if (!g_dsc.loaded) { a64_ret_bsd(vm, -1, 12); return; }
+		a64_st64(op, g_dsc.region_start);
+		a64_ret_bsd(vm, 0, 0); return;
+	}
 	case 310u: rc = sys1_cf(310, (uint32_t)vm->x[0], &err); a64_ret_bsd(vm, rc, err); return; /* getsid */
 	case 327u: a64_ret_bsd(vm, sys0(327), 0); return; /* issetugid */
 	case 336u: { /* proc_info(callnum, pid, flavor, uint64 arg, buffer, bufsz) — matches proc_info.c:285 */
@@ -1209,6 +1245,10 @@ void host_syscall64(struct arm64_vm *vm) {
 		rc = sys4_cf(516, (uint32_t)vm->x[0], (uint32_t)ap, (uint32_t)vm->x[2], (uint32_t)(vm->x[2] >> 32), &err);
 		a64_ret_bsd(vm, rc, err); return;
 	}
+	case 536u: { /* shared_region_map_and_slide_2_np(files_cnt, files, map_cnt, mappings) */
+		if ((uint32_t)vm->x[0] > 8u || (uint32_t)vm->x[2] > 32u) { a64_ret_bsd(vm, -1, 22); return; }
+		a64_ret_bsd(vm, g_dsc.loaded ? 0 : -1, g_dsc.loaded ? 0 : 22); return;
+	}
 	case 540u: case 541u: { /* preadv / pwritev (pv_w[0..4], no AAPCS pad per bsd/kern/sys_generic.c) */
 		uint32_t cnt = (uint32_t)vm->x[2];
 		if (cnt == 0u || cnt > 16u) { a64_ret_bsd(vm, -1, 22); return; }
@@ -1293,6 +1333,8 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 			return a64_run(vm);
 		if (__builtin_expect(vm->steps >= vm->max_steps, 0))
 			return a64_fault(vm, -99, vm->pc, 0u);
+		if (__builtin_expect(((vm->pc >> 53) & 3u) != 0u, 0))
+			return a64_fault(vm, -21, vm->pc, 0u);
 		if (sh->is_arm64e && (vm->pc >> 48) != 0ull)
 			vm->pc = a64_strip_pac(vm, vm->pc);
 		if (__builtin_expect(vm->pc == A64_RET_SENTINEL, 0)) {
@@ -1385,6 +1427,12 @@ int c_main(int argc, char **argv, char **envp) {
 	if (envp) { while (genvc < 15 && envp[genvc]) { genvp[genvc] = envp[genvc]; genvc++; } }
 
 	g_arena_used = 0u;
+	/* Load compact Apple dyld_v1 arm64e shared cache before linking main binary */
+	{
+		uint32_t dsc_sz = 0u;
+		if (read_path_into("/extra/dyld_shared_cache_arm64e", g_dsc_buf, sizeof(g_dsc_buf), &dsc_sz) == 0)
+			(void)a64_dsc_parse(&g_dsc, g_dsc_buf, dsc_sz);
+	}
 	int lrc = a64_load_and_link_ex(&g_vm, f_ptr, fsz,
 	    g_img_arena, sizeof(g_img_arena), &g_arena_used,
 	    g_stack_buf, sizeof(g_stack_buf),
@@ -1404,13 +1452,19 @@ int c_main(int argc, char **argv, char **envp) {
 		if (g_con_fd >= 0) sys1(6, (uint32_t)g_con_fd);
 		return 0x66;
 	}
-	/* Map dladdr string page into guest VA space */
+	/* Map dladdr string page and dyld_v1 arm64e shared cache header @ 0x180000000 into guest VA space */
 	{
 		struct arm64_shared *sh = a64_sh(&g_vm);
 		if (sh->nsegs < A64_MAX_SEGS) {
 			uint32_t si = sh->nsegs;
 			sh->segs[si].vmaddr = A64_DLADDR_BASE; sh->segs[si].vmsize = A64_DLADDR_BUF_SZ;
 			sh->segs[si].prot = 1u; sh->segs[si].host = g_dladdr_page;
+			a64_dmb(); sh->nsegs = si + 1u; sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
+		}
+		if (g_dsc.loaded && sh->nsegs < A64_MAX_SEGS) {
+			uint32_t si = sh->nsegs;
+			sh->segs[si].vmaddr = A64_DSC_BASE; sh->segs[si].vmsize = 0x1000u;
+			sh->segs[si].prot = 1u; sh->segs[si].host = g_dsc_buf;
 			a64_dmb(); sh->nsegs = si + 1u; sh->vm_epoch++; if (sh->vm_epoch == 0u) sh->vm_epoch = 1u;
 		}
 	}
