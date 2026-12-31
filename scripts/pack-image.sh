@@ -987,7 +987,327 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/lib
 strip -x "${EXTRA_STAGE}/libucode.dylib" 2>/dev/null || true
 echo "  /extra/libucode.dylib: $(wc -c < "${EXTRA_STAGE}/libucode.dylib") bytes (unmodified upstream ucode -> libjson-c + libpcre)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 16 system dylibs (#545/#547/#548/#549/#550)
+# Unmodified upstream libmd 1.1.0 (/usr/lib/libmd.0.dylib) inside shared cache (#551)
+LIBMD_TARBALL="${LIBMD_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/libmd-1.1.0.tar.xz}"
+LIBMD_SHA256="1bd6aa42275313af3141c7cf2e5b964e8b1fd488025caf2f971f43b00776b332"
+test -f "${LIBMD_TARBALL}" || { echo "[ERROR] libmd 1.1.0 tarball missing: ${LIBMD_TARBALL}" >&2; exit 1; }
+echo "${LIBMD_SHA256}  ${LIBMD_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/md_build" "${STAGE_DIR}/md_obj" "${STAGE_DIR}/md_inc"
+mkdir -p "${STAGE_DIR}/md_build" "${STAGE_DIR}/md_obj" "${STAGE_DIR}/md_inc"
+tar -xJf "${LIBMD_TARBALL}" -C "${STAGE_DIR}/md_build"
+MD_SRC="${STAGE_DIR}/md_build/libmd-1.1.0"
+cat > "${STAGE_DIR}/md_inc/config.h" <<'MDCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_STRING_H 1
+#define HAVE_SYS_TYPES_H 1
+#define LIBMD_BIG_ENDIAN 0
+MDCFG
+MD_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/md_inc" -I"${MD_SRC}/include" -I"${MD_SRC}/src"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in md2 md4 md5 rmd160 sha1 sha2; do
+  clang "${MD_CFLAGS[@]}" -c "${MD_SRC}/src/${f}.c" -o "${STAGE_DIR}/md_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libmd.0.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libmd.0.dylib" "${STAGE_DIR}/md_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libmd.0.dylib" 2>/dev/null || true
+echo "  /extra/libmd.0.dylib: $(wc -c < "${EXTRA_STAGE}/libmd.0.dylib") bytes (unmodified upstream libmd 1.1.0)"
+
+# Unmodified upstream jansson 2.13.1 (/usr/lib/libjansson.4.dylib) inside shared cache (#551)
+JAN_TARBALL="${JAN_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/jansson-2.13.1.tar.bz2}"
+JAN_SHA256="ee90a0f879d2b7b7159124ff22b937a2a9a8c36d3bb65d1da7dd3f04370a10bd"
+test -f "${JAN_TARBALL}" || { echo "[ERROR] jansson 2.13.1 tarball missing: ${JAN_TARBALL}" >&2; exit 1; }
+echo "${JAN_SHA256}  ${JAN_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/jan_build" "${STAGE_DIR}/jan_obj" "${STAGE_DIR}/jan_inc"
+mkdir -p "${STAGE_DIR}/jan_build" "${STAGE_DIR}/jan_obj" "${STAGE_DIR}/jan_inc"
+tar -xjf "${JAN_TARBALL}" -C "${STAGE_DIR}/jan_build"
+JAN_SRC="${STAGE_DIR}/jan_build/jansson-2.13.1"
+cat > "${STAGE_DIR}/jan_inc/jansson_config.h" <<'JCFG'
+#ifndef JANSSON_CONFIG_H
+#define JANSSON_CONFIG_H
+#define JSON_INLINE inline
+#define JSON_INTEGER_IS_LONG_LONG 1
+#define JSON_HAVE_LOCALECONV 1
+#define JSON_HAVE_ATOMIC_BUILTINS 1
+#define JSON_HAVE_SYNC_BUILTINS 1
+#define JANSSON_THREAD_SAFE 0
+#endif
+JCFG
+cat > "${STAGE_DIR}/jan_inc/jansson_private_config.h" <<'JPCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_LOCALE_H 1
+#define HAVE_STRTOLL 1
+#define HAVE_STRTOUL 1
+#define HAVE_SNPRINTF 1
+#define HAVE_VSNPRINTF 1
+#define HAVE_SYS_TIME_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_UNISTD_H 1
+#define HAVE_GETTIMEOFDAY 1
+#define HAVE_GETPID 1
+#define INITIAL_HASHTABLE_ORDER 3
+#define JSON_PARSER_MAX_DEPTH 2048
+long long strtoll(const char *nptr, char **endptr, int base);
+JPCFG
+cat > "${STAGE_DIR}/jan_inc/sched.h" <<'JSCH'
+static inline int sched_yield(void) { return 0; }
+JSCH
+cat > "${STAGE_DIR}/jan_inc/jan_glue.c" <<'JGLUE'
+#include <sys/time.h>
+#include <sys/types.h>
+extern int sys_gettimeofday(long long tv[2]);
+extern int sys_getpid(void);
+extern long sys_read(int fd, void *b, size_t n);
+extern long sys_write(int fd, const void *b, size_t n);
+int gettimeofday(struct timeval *tv, void *tz) {
+	(void)tz;
+	if (!tv) return 0;
+	long long raw[2] = { 0, 0 };
+	int r = sys_gettimeofday(raw);
+	tv->tv_sec = (long)raw[0];
+	tv->tv_usec = (int)raw[1];
+	return r;
+}
+pid_t getpid(void) { return (pid_t)sys_getpid(); }
+ssize_t read(int fd, void *b, size_t n) { return sys_read(fd, b, n); }
+ssize_t write(int fd, const void *b, size_t n) { return sys_write(fd, b, n); }
+JGLUE
+JAN_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/jan_inc" -I"${JAN_SRC}/src"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in dump error hashtable hashtable_seed load memory pack_unpack strbuffer strconv utf value version; do
+  clang "${JAN_CFLAGS[@]}" -c "${JAN_SRC}/src/${f}.c" -o "${STAGE_DIR}/jan_obj/${f}.o"
+done
+clang "${JAN_CFLAGS[@]}" -c "${STAGE_DIR}/jan_inc/jan_glue.c" -o "${STAGE_DIR}/jan_obj/jan_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libjansson.4.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libjansson.4.dylib" "${STAGE_DIR}/jan_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libjansson.4.dylib" 2>/dev/null || true
+echo "  /extra/libjansson.4.dylib: $(wc -c < "${EXTRA_STAGE}/libjansson.4.dylib") bytes (unmodified upstream jansson 2.13.1)"
+
+# Unmodified upstream libev 4.33 (/usr/lib/libev.4.dylib, EVBACKEND_KQUEUE) inside shared cache (#551)
+EV_TARBALL="${EV_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/libev-4.33.tar.gz}"
+EV_SHA256="507eb7b8d1015fbec5b935f34ebed15bf346bed04a11ab82b8eee848c4205aea"
+test -f "${EV_TARBALL}" || { echo "[ERROR] libev 4.33 tarball missing: ${EV_TARBALL}" >&2; exit 1; }
+echo "${EV_SHA256}  ${EV_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/ev_build" "${STAGE_DIR}/ev_obj" "${STAGE_DIR}/ev_inc"
+mkdir -p "${STAGE_DIR}/ev_build" "${STAGE_DIR}/ev_obj" "${STAGE_DIR}/ev_inc/sys"
+tar -xzf "${EV_TARBALL}" -C "${STAGE_DIR}/ev_build"
+EV_SRC="${STAGE_DIR}/ev_build/libev-4.33"
+cat > "${STAGE_DIR}/ev_inc/sys/event.h" <<'EVHDR'
+#ifndef _SYS_EVENT_H
+#define _SYS_EVENT_H
+#include <stdint.h>
+#include <sys/types.h>
+#include <time.h>
+#define EVFILT_READ   (-1)
+#define EVFILT_WRITE  (-2)
+#define EV_ADD        0x0001
+#define EV_DELETE     0x0002
+#define EV_ENABLE     0x0004
+#define EV_DISABLE    0x0008
+#define EV_ONESHOT    0x0010
+#define EV_CLEAR      0x0020
+#define EV_ERROR      0x4000
+struct kevent {
+	uintptr_t ident;
+	int16_t   filter;
+	uint16_t  flags;
+	uint32_t  fflags;
+	intptr_t  data;
+	void     *udata;
+};
+#define EV_SET(kevp, a, b, c, d, e, f) do { \
+	struct kevent *kevp_ = (kevp); \
+	kevp_->ident = (uintptr_t)(a); kevp_->filter = (int16_t)(b); \
+	kevp_->flags = (uint16_t)(c); kevp_->fflags = (uint32_t)(d); \
+	kevp_->data = (intptr_t)(e); kevp_->udata = (void *)(f); \
+} while (0)
+int kqueue(void);
+int kevent(int kq, const struct kevent *changelist, int nchanges,
+           struct kevent *eventlist, int nevents, const struct timespec *timeout);
+#endif
+EVHDR
+: > "${STAGE_DIR}/ev_inc/sys/wait.h"
+cat > "${STAGE_DIR}/ev_inc/ev_compat.h" <<'EVCMP'
+#ifndef EV_COMPAT_H
+#define EV_COMPAT_H
+typedef unsigned int sigset_t;
+static inline int getgid(void) { return 0; }
+static inline int getegid(void) { return 0; }
+static inline void perror(const char *s) { (void)s; }
+#endif
+EVCMP
+cat > "${STAGE_DIR}/ev_inc/ev_glue.c" <<'EVGLUE'
+#include <sys/types.h>
+#include <sys/event.h>
+#include <sys/time.h>
+extern int sys_kqueue(void);
+extern int sys_kevent(int kq, const void *cl, int nch, void *el, int nev, const void *ts);
+extern int sys_pipe(int fds[2]);
+extern long sys_read(int fd, void *b, size_t n);
+extern long sys_write(int fd, const void *b, size_t n);
+extern int sys_close(int fd);
+extern int sys_getpid(void);
+extern int sys_gettimeofday(long long tv[2]);
+int kqueue(void) { return sys_kqueue(); }
+int kevent(int kq, const struct kevent *cl, int nch, struct kevent *el, int nev, const struct timespec *ts) {
+	return sys_kevent(kq, cl, nch, el, nev, ts);
+}
+int pipe(int fds[2]) { return sys_pipe(fds); }
+ssize_t read(int fd, void *b, size_t n) { return sys_read(fd, b, n); }
+ssize_t write(int fd, const void *b, size_t n) { return sys_write(fd, b, n); }
+int close(int fd) { return sys_close(fd); }
+pid_t getpid(void) { return (pid_t)sys_getpid(); }
+uid_t getuid(void) { return 0u; }
+uid_t geteuid(void) { return 0u; }
+int gettimeofday(struct timeval *tv, void *tz) {
+	(void)tz;
+	if (!tv) return 0;
+	long long raw[2] = { 0, 0 };
+	int r = sys_gettimeofday(raw);
+	tv->tv_sec = (long)raw[0];
+	tv->tv_usec = (int)raw[1];
+	return r;
+}
+EVGLUE
+EV_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -include "${STAGE_DIR}/ev_inc/ev_compat.h"
+  -DEV_STANDALONE=1 -DEV_USE_KQUEUE=1 -DEV_USE_POLL=0 -DEV_USE_SELECT=0 -DEV_USE_EPOLL=0
+  -DEV_USE_PORT=0 -DEV_USE_LINUXAIO=0 -DEV_USE_IOURING=0 -DEV_USE_EVENTFD=0 -DEV_USE_INOTIFY=0
+  -DEV_USE_SIGNALFD=0 -DEV_USE_TIMERFD=0 -DEV_USE_CLOCK_SYSCALL=0 -DEV_USE_REALTIME=0
+  -DEV_USE_MONOTONIC=0 -DEV_USE_NANOSLEEP=0 -DEV_MULTIPLICITY=1 -DEV_FEATURE_BACKENDS=1
+  -DEV_NO_THREADS=1 -DEV_SIGNAL_ENABLE=0 -DEV_CHILD_ENABLE=0 -DEV_STAT_ENABLE=0
+  -DEV_FORK_ENABLE=0 -DEV_ASYNC_ENABLE=0 -DEV_EMBED_ENABLE=0 -DEV_VERIFY=0
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/ev_inc" -I"${EV_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+clang "${EV_CFLAGS[@]}" -c "${EV_SRC}/ev.c" -o "${STAGE_DIR}/ev_obj/ev.o"
+clang "${EV_CFLAGS[@]}" -c "${STAGE_DIR}/ev_inc/ev_glue.c" -o "${STAGE_DIR}/ev_obj/ev_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libev.4.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libev.4.dylib" "${STAGE_DIR}/ev_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libev.4.dylib" 2>/dev/null || true
+echo "  /extra/libev.4.dylib: $(wc -c < "${EXTRA_STAGE}/libev.4.dylib") bytes (unmodified upstream libev 4.33 EVBACKEND_KQUEUE)"
+
+# Unmodified upstream libubox 2021-08-19 (/usr/lib/libubox.dylib) linking libjson-c inside shared cache (#551)
+UBOX_TARBALL="${UBOX_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/libubox-2021-08-19-d716ac4b.tar.xz}"
+UBOX_SHA256="1cdb91ac0ee925f133ee9f70eac131a99def312fe7cf0aed44df84eb1762e30b"
+test -f "${UBOX_TARBALL}" || { echo "[ERROR] libubox tarball missing: ${UBOX_TARBALL}" >&2; exit 1; }
+echo "${UBOX_SHA256}  ${UBOX_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/ubox_build" "${STAGE_DIR}/ubox_obj" "${STAGE_DIR}/ubox_inc"
+mkdir -p "${STAGE_DIR}/ubox_build" "${STAGE_DIR}/ubox_obj" "${STAGE_DIR}/ubox_inc/sys" "${STAGE_DIR}/ubox_inc/machine"
+tar -xJf "${UBOX_TARBALL}" -C "${STAGE_DIR}/ubox_build"
+UBOX_SRC="${STAGE_DIR}/ubox_build/libubox-2021-08-19-d716ac4b"
+ln -s "${UBOX_SRC}" "${STAGE_DIR}/ubox_inc/libubox"
+cat > "${STAGE_DIR}/ubox_inc/machine/endian.h" <<'UBEND'
+#ifndef _MACHINE_ENDIAN_H
+#define _MACHINE_ENDIAN_H
+#ifndef LITTLE_ENDIAN
+#define LITTLE_ENDIAN 1234
+#define BIG_ENDIAN    4321
+#define BYTE_ORDER    LITTLE_ENDIAN
+#endif
+#define __LITTLE_ENDIAN LITTLE_ENDIAN
+#define __BIG_ENDIAN    BIG_ENDIAN
+#define __BYTE_ORDER    BYTE_ORDER
+#endif
+UBEND
+echo '#include <machine/endian.h>' > "${STAGE_DIR}/ubox_inc/machine/byte_order.h"
+echo '#define assert(x) ((void)0)' > "${STAGE_DIR}/ubox_inc/assert.h"
+cat > "${STAGE_DIR}/ubox_inc/sys/mman.h" <<'UBMM'
+#define PROT_NONE  0
+#define PROT_READ  1
+#define PROT_WRITE 2
+#define MAP_SHARED 1
+#define MAP_PRIVATE 2
+#define MAP_FIXED  0x0010
+#define MAP_ANON   0x1000
+#define MAP_FAILED ((void *)-1)
+static inline void *mmap(void *a, unsigned long l, int p, int f, int fd, long o) { (void)a;(void)l;(void)p;(void)f;(void)fd;(void)o; return MAP_FAILED; }
+static inline int munmap(void *a, unsigned long l) { (void)a;(void)l; return 0; }
+UBMM
+cat > "${STAGE_DIR}/ubox_inc/ubox_compat.h" <<'UBCMP'
+#ifndef UBOX_COMPAT_H
+#define UBOX_COMPAT_H
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+typedef unsigned char u_char;
+#ifndef alloca
+#define alloca __builtin_alloca
+#endif
+#ifndef _SC_PAGESIZE
+#define _SC_PAGESIZE 29
+#define EEXIST 17
+static inline long sysconf(int name) { return (name == _SC_PAGESIZE) ? 4096L : -1L; }
+static inline int ftruncate(int fd, long long len) { (void)fd;(void)len; return -1; }
+static inline int mkdir(const char *p, unsigned int m) { (void)p;(void)m; return -1; }
+static inline int mkstemp(char *t) { (void)t; return -1; }
+#endif
+#ifndef htobe32
+#define htobe32(x) __builtin_bswap32(x)
+#define be32toh(x) __builtin_bswap32(x)
+#define htobe64(x) __builtin_bswap64(x)
+#define be64toh(x) __builtin_bswap64(x)
+#define htobe16(x) __builtin_bswap16(x)
+#define be16toh(x) __builtin_bswap16(x)
+#define htole32(x) (x)
+#define le32toh(x) (x)
+#define htole64(x) (x)
+#define le64toh(x) (x)
+#define htole16(x) (x)
+#define le16toh(x) (x)
+#endif
+#ifndef cpu_to_be32
+#define cpu_to_be32(x) __builtin_bswap32(x)
+#define be32_to_cpu(x) __builtin_bswap32(x)
+#define cpu_to_be64(x) __builtin_bswap64(x)
+#define be64_to_cpu(x) __builtin_bswap64(x)
+#define cpu_to_be16(x) __builtin_bswap16(x)
+#define be16_to_cpu(x) __builtin_bswap16(x)
+#define cpu_to_le32(x) (x)
+#define le32_to_cpu(x) (x)
+#define cpu_to_le64(x) (x)
+#define le64_to_cpu(x) (x)
+#define cpu_to_le16(x) (x)
+#define le16_to_cpu(x) (x)
+#endif
+#ifndef bswap_16
+#define bswap_16(x) __builtin_bswap16(x)
+#define bswap_32(x) __builtin_bswap32(x)
+#define bswap_64(x) __builtin_bswap64(x)
+#endif
+#endif
+UBCMP
+UBOX_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DJSONC -U__APPLE__
+  -include "${STAGE_DIR}/ubox_inc/ubox_compat.h" -include "${STAGE_DIR}/ubox_inc/assert.h"
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/ubox_inc" -I"${UBOX_SRC}"
+  -I"${STAGE_DIR}/eco2_inc" -I"${JSONC_SRC}" -I"${STAGE_DIR}/uc_inc"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in avl avl-cmp base64 blob blobmsg blobmsg_json kvlist safe_list utils vlist; do
+  clang "${UBOX_CFLAGS[@]}" -c "${UBOX_SRC}/${f}.c" -o "${STAGE_DIR}/ubox_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libubox.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libubox.dylib" "${STAGE_DIR}/ubox_obj/"*.o \
+  "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libSystem64.dylib"
+strip -x "${EXTRA_STAGE}/libubox.dylib" 2>/dev/null || true
+echo "  /extra/libubox.dylib: $(wc -c < "${EXTRA_STAGE}/libubox.dylib") bytes (unmodified upstream libubox -> libjson-c)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 20 system dylibs (#545..#551)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -1005,7 +1325,11 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/libyaml-0.2.dylib" \
   "${EXTRA_STAGE}/liblzma.5.dylib" \
   "${EXTRA_STAGE}/libsodium.23.dylib" \
-  "${EXTRA_STAGE}/libucode.dylib"
+  "${EXTRA_STAGE}/libucode.dylib" \
+  "${EXTRA_STAGE}/libmd.0.dylib" \
+  "${EXTRA_STAGE}/libjansson.4.dylib" \
+  "${EXTRA_STAGE}/libev.4.dylib" \
+  "${EXTRA_STAGE}/libubox.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
 
 # Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549)
@@ -1023,7 +1347,7 @@ cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>MSM8909SharedCacheCount</key>
-	<string>16</string>
+	<string>20</string>
 </dict>
 </plist>
 PLIST
@@ -1135,15 +1459,40 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_stri
 chmod 0755 "${EXTRA_STAGE}/ios18_js64"
 echo "  /extra/ios18_js64: $(wc -c < "${EXTRA_STAGE}/ios18_js64") bytes (arm64 DSC ucode/sodium/lzma/yaml js64)"
 
-# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#550)
+# Darwin 24 syscalls 67/68/535 + dyld4/os_log + DSC libev/libmd/jansson/libubox + MSHookFunction (#551)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -w -include "${STAGE_DIR}/ubox_inc/ubox_compat.h" \
+  -isystem "${CLANG_RES_INC}" -I"${MD_SRC}/include" -I"${STAGE_DIR}/jan_inc" -I"${JAN_SRC}/src" \
+  -I"${STAGE_DIR}/ev_inc" -I"${EV_SRC}" -I"${STAGE_DIR}/ubox_inc" -I"${UBOX_SRC}" \
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_d24_64.c" -o "${STAGE_DIR}/ios18_d24_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_d24_64" "${STAGE_DIR}/ios18_d24_64.o" \
+  "${EXTRA_STAGE}/libmd.0.dylib" "${EXTRA_STAGE}/libjansson.4.dylib" \
+  "${EXTRA_STAGE}/libev.4.dylib" "${EXTRA_STAGE}/libubox.dylib" \
+  "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libSystem64.dylib"
+chmod 0755 "${EXTRA_STAGE}/ios18_d24_64"
+echo "  /extra/ios18_d24_64: $(wc -c < "${EXTRA_STAGE}/ios18_d24_64") bytes (arm64 D24 sc/libev/libmd/jansson/ubox d24_64)"
+
+# Native 32-bit armv7k Mach-O stamped LC_BUILD_VERSION(PLATFORM_IOS=2, minos=18.0, sdk=18.0) (#551)
+clang "${EXTRA_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_v7k.c" -o "${STAGE_DIR}/ios18_v7k.o"
+ld -arch armv7k -platform_version ios 18.0 18.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
+  -o "${EXTRA_STAGE}/ios18_v7k" "${STAGE_DIR}/ios18_v7k.o" 2>/dev/null
+python3 "${IOS_DIR}/tools/stamp_lc_build_version.py" "${EXTRA_STAGE}/ios18_v7k"
+chmod 0755 "${EXTRA_STAGE}/ios18_v7k"
+check_no_blx "ios18_v7k" "${EXTRA_STAGE}/ios18_v7k"
+echo "  /extra/ios18_v7k: $(wc -c < "${EXTRA_STAGE}/ios18_v7k") bytes (armv7k MH_MAGIC stamped iOS 18.0, 0-blx)"
+
+# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#551)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
   bn="$(basename "${bin}")"
   case "${bn}" in
-    *.dylib|ios18_univ) continue ;;
+    *.dylib|ios18_univ|ios18_v7k) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
@@ -1152,9 +1501,9 @@ done
 for plug in ios18_plug64.dylib ios18_hook64.dylib; do
   python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64)"
+echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64)"
 
-# True iOS 18 shared-cache-only layout (#546..#550): drop all 16 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546..#551): drop all 20 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
       "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
@@ -1162,7 +1511,9 @@ rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libnghttp2.14.dylib" \
       "${EXTRA_STAGE}/libzstd.1.dylib" "${EXTRA_STAGE}/libpcre.1.dylib" \
       "${EXTRA_STAGE}/libyaml-0.2.dylib" "${EXTRA_STAGE}/liblzma.5.dylib" \
-      "${EXTRA_STAGE}/libsodium.23.dylib" "${EXTRA_STAGE}/libucode.dylib"
+      "${EXTRA_STAGE}/libsodium.23.dylib" "${EXTRA_STAGE}/libucode.dylib" \
+      "${EXTRA_STAGE}/libmd.0.dylib" "${EXTRA_STAGE}/libjansson.4.dylib" \
+      "${EXTRA_STAGE}/libev.4.dylib" "${EXTRA_STAGE}/libubox.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

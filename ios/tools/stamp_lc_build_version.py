@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
 Stamp a genuine LC_BUILD_VERSION load command (PLATFORM_IOS=2, minos=18.0.0, sdk=18.0.0)
-into a static ARM64 MH_MAGIC_64 Mach-O binary's zero header padding and verify with otool.
+into a static ARM64 (MH_MAGIC_64) or ARMv7k (MH_MAGIC) Mach-O binary's zero header padding
+and verify with otool.
 """
 import struct
 import subprocess
@@ -10,30 +11,38 @@ import sys
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print(f"Usage: {sys.argv[0]} <arm64-macho>", file=sys.stderr)
+        print(f"Usage: {sys.argv[0]} <macho>", file=sys.stderr)
         return 1
     path = sys.argv[1]
     data = bytearray(open(path, "rb").read())
-    magic, cputype, cpusub, filetype, ncmds, sizeofcmds, flags, reserved = struct.unpack_from("<IIIIIIII", data, 0)
-    if magic != 0xFEEDFACF or cputype != 0x0100000C:
-        raise SystemExit(f"Not MH_MAGIC_64 ARM64: magic=0x{magic:x} cpu=0x{cputype:x}")
+    magic, cputype, cpusub, filetype, ncmds, sizeofcmds, flags = struct.unpack_from("<IIIIIII", data, 0)
+    if magic == 0xFEEDFACF and cputype == 0x0100000C:
+        hdr_sz = 32
+        seg_cmd, seg_hdr_sz, nsects_off, sect_sz, sect_off_pos = 0x19, 72, 64, 80, 48
+        expect_magic, expect_cpu = "MH_MAGIC_64", "ARM64"
+    elif magic == 0xFEEDFACE and cputype == 12:
+        hdr_sz = 28
+        seg_cmd, seg_hdr_sz, nsects_off, sect_sz, sect_off_pos = 0x1, 56, 48, 68, 40
+        expect_magic, expect_cpu = "MH_MAGIC", "ARM"
+    else:
+        raise SystemExit(f"Unsupported Mach-O: magic=0x{magic:x} cpu=0x{cputype:x}")
 
     # Find earliest nonzero section file offset to confirm safe header padding
-    off = 32
+    off = hdr_sz
     min_sec_off = len(data)
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from("<II", data, off)
         if cmd == 0x32:  # already has LC_BUILD_VERSION
             return 0
-        if cmd == 0x19:  # LC_SEGMENT_64
-            nsects = struct.unpack_from("<I", data, off + 64)[0]
+        if cmd == seg_cmd:
+            nsects = struct.unpack_from("<I", data, off + nsects_off)[0]
             for s in range(nsects):
-                sec_off = struct.unpack_from("<I", data, off + 72 + s * 80 + 48)[0]
+                sec_off = struct.unpack_from("<I", data, off + seg_hdr_sz + s * sect_sz + sect_off_pos)[0]
                 if sec_off > 0 and sec_off < min_sec_off:
                     min_sec_off = sec_off
         off += cmdsize
 
-    insert_at = 32 + sizeofcmds
+    insert_at = hdr_sz + sizeofcmds
     if insert_at + 24 > min_sec_off:
         raise SystemExit(f"Insufficient Mach-O header padding: {insert_at}+24 > {min_sec_off}")
     if any(data[insert_at:insert_at + 24]):
@@ -46,7 +55,7 @@ def main() -> int:
     open(path, "wb").write(data)
 
     out = subprocess.check_output(["otool", "-hv", "-l", path], text=True)
-    assert "MH_MAGIC_64" in out and "ARM64" in out and "LC_BUILD_VERSION" in out and "minos 18.0" in out, out[:1000]
+    assert expect_magic in out and expect_cpu in out and "LC_BUILD_VERSION" in out and "minos 18.0" in out, out[:1000]
     return 0
 
 

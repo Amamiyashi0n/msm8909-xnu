@@ -84,7 +84,7 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[5242880]; /* 5.0 MB */
+static uint8_t g_img_arena[6291456]; /* 6.0 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
 static uint8_t g_mmap_pool[2097152]; /* 2.0 MB */
@@ -809,6 +809,27 @@ void host_syscall64(struct arm64_vm *vm) {
 	}
 	case 65u: case 75u: /* msync / madvise on guest anonymous/file pool */
 		a64_ret_bsd(vm, 0, 0); return;
+	case 67u: { /* oslog_coproc_reg(uuid, file_path, file_path_len) — Darwin 24 (#551) */
+		uint64_t plen = vm->x[2];
+		uint8_t *up = a64_g2h(vm, vm->x[0], 16u, 0);
+		if (!up) { a64_ret_bsd(vm, -1, 14); return; }
+		uint8_t *pp = (plen > 0u && plen < 4096u) ? a64_g2h(vm, vm->x[1], plen, 0) : (uint8_t *)0;
+		if (plen > 0u && plen < 4096u && !pp) { a64_ret_bsd(vm, -1, 14); return; }
+		rc = sys3_cf(67, (uint32_t)up, (uint32_t)pp, (uint32_t)plen, &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
+	case 68u: { /* oslog_coproc(buff, buff_len, type, uuid, timestamp, offset, stream_log) — 9 words (#551) */
+		uint64_t blen = vm->x[1];
+		uint8_t *bp = (blen > 0u && blen <= 256u) ? a64_g2h(vm, vm->x[0], blen, 0) : (uint8_t *)0;
+		if (blen > 0u && blen <= 256u && !bp) { a64_ret_bsd(vm, -1, 14); return; }
+		uint8_t *up = a64_g2h(vm, vm->x[3], 16u, 0);
+		if (!up) { a64_ret_bsd(vm, -1, 14); return; }
+		rc = sys9_cf(68, (uint32_t)bp, (uint32_t)blen, (uint32_t)(blen >> 32),
+		    (uint32_t)vm->x[2], (uint32_t)up,
+		    (uint32_t)vm->x[4], (uint32_t)(vm->x[4] >> 32),
+		    (uint32_t)vm->x[5], (uint32_t)vm->x[6], &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
 	case 73u: (void)a64_guest_munmap(vm, vm->x[0], vm->x[1]); a64_ret_bsd(vm, 0, 0); return;
 	case 74u: { int mrc = a64_guest_mprotect(vm, vm->x[0], vm->x[1], (uint32_t)vm->x[2]); a64_ret_bsd(vm, mrc, mrc ? 12 : 0); return; }
 	case 78u: { /* mincore(addr, len, vec) */
@@ -1187,24 +1208,37 @@ void host_syscall64(struct arm64_vm *vm) {
 	case 363u: {
 		uint8_t cl32[16 * 20], el32[16 * 20], ts32[8];
 		int nch = (int)vm->x[2], nev = (int)vm->x[4];
-		if (nch < 0 || nch > 16 || nev < 0 || nev > 16) { a64_ret_bsd(vm, -1, 22); return; }
-		if (nch > 0) {
-			uint8_t *cl64 = a64_g2h(vm, vm->x[1], (uint64_t)nch * 32u, 0);
-			if (!cl64) { a64_ret_bsd(vm, -1, 14); return; }
-			for (int i = 0; i < nch; i++) {
-				const uint8_t *s = cl64 + i * 32; uint8_t *d = cl32 + i * 20;
+		if (nch < 0 || nch > 64 || nev < 0 || nev > 256) { a64_ret_bsd(vm, -1, 22); return; }
+		int k_nev = (nev > 16) ? 16 : nev;
+		uint8_t *cl64 = (nch > 0) ? a64_g2h(vm, vm->x[1], (uint64_t)nch * 32u, 0) : (uint8_t *)0;
+		if (nch > 0 && !cl64) { a64_ret_bsd(vm, -1, 14); return; }
+		uint8_t *el64 = (k_nev > 0 && vm->x[3]) ? a64_g2h(vm, vm->x[3], (uint64_t)k_nev * 32u, 1) : (uint8_t *)0;
+		if (k_nev > 0 && vm->x[3] && !el64) { a64_ret_bsd(vm, -1, 14); return; }
+		uint8_t *ts64 = vm->x[5] ? a64_g2h(vm, vm->x[5], 16u, 0) : (uint8_t *)0;
+		if (ts64) { a64_st32(ts32, (uint32_t)a64_ld64(ts64)); a64_st32(ts32 + 4, (uint32_t)a64_ld64(ts64 + 8)); }
+		int off = 0;
+		err = 0;
+		while (nch - off > 16) {
+			for (int i = 0; i < 16; i++) {
+				const uint8_t *s = cl64 + (off + i) * 32; uint8_t *d = cl32 + i * 20;
 				a64_st32(d + 0, (uint32_t)a64_ld64(s + 0)); a64_st16(d + 4, a64_ld16(s + 8));
 				a64_st16(d + 6, a64_ld16(s + 10)); a64_st32(d + 8, a64_ld32(s + 12));
 				a64_st32(d + 12, (uint32_t)a64_ld64(s + 16)); a64_st32(d + 16, (uint32_t)a64_ld64(s + 24));
 			}
+			rc = sys6_cf(363, (uint32_t)vm->x[0], (uint32_t)cl32, 16u, 0u, 0u, 0u, &err);
+			if (err != 0) { a64_ret_bsd(vm, rc, err); return; }
+			off += 16;
 		}
-		uint8_t *el64 = (nev > 0 && vm->x[3]) ? a64_g2h(vm, vm->x[3], (uint64_t)nev * 32u, 1) : (uint8_t *)0;
-		if (nev > 0 && vm->x[3] && !el64) { a64_ret_bsd(vm, -1, 14); return; }
-		uint8_t *ts64 = vm->x[5] ? a64_g2h(vm, vm->x[5], 16u, 0) : (uint8_t *)0;
-		if (ts64) { a64_st32(ts32, (uint32_t)a64_ld64(ts64)); a64_st32(ts32 + 4, (uint32_t)a64_ld64(ts64 + 8)); }
-		rc = sys6_cf(363, (uint32_t)vm->x[0], nch ? (uint32_t)cl32 : 0u, (uint32_t)nch, el64 ? (uint32_t)el32 : 0u, (uint32_t)nev, ts64 ? (uint32_t)ts32 : 0u, &err);
+		int rem = nch - off;
+		for (int i = 0; i < rem; i++) {
+			const uint8_t *s = cl64 + (off + i) * 32; uint8_t *d = cl32 + i * 20;
+			a64_st32(d + 0, (uint32_t)a64_ld64(s + 0)); a64_st16(d + 4, a64_ld16(s + 8));
+			a64_st16(d + 6, a64_ld16(s + 10)); a64_st32(d + 8, a64_ld32(s + 12));
+			a64_st32(d + 12, (uint32_t)a64_ld64(s + 16)); a64_st32(d + 16, (uint32_t)a64_ld64(s + 24));
+		}
+		rc = sys6_cf(363, (uint32_t)vm->x[0], rem ? (uint32_t)cl32 : 0u, (uint32_t)rem, el64 ? (uint32_t)el32 : 0u, el64 ? (uint32_t)k_nev : 0u, ts64 ? (uint32_t)ts32 : 0u, &err);
 		if (err == 0 && rc > 0 && el64) {
-			for (int i = 0; i < rc && i < nev; i++) {
+			for (int i = 0; i < rc && i < k_nev; i++) {
 				const uint8_t *s = el32 + i * 20; uint8_t *d = el64 + i * 32;
 				a64_st64(d + 0, (uint64_t)a64_ld32(s + 0)); a64_st16(d + 8, a64_ld16(s + 4));
 				a64_st16(d + 10, a64_ld16(s + 6)); a64_st32(d + 12, a64_ld32(s + 8));
@@ -1321,6 +1355,11 @@ void host_syscall64(struct arm64_vm *vm) {
 	case 516u: { /* ulock_wake(op, addr, uint64_t wake_val) */
 		uint8_t *ap = a64_g2h(vm, vm->x[1], 4u, 1); if (!ap) { a64_ret_bsd(vm, -1, 14); return; }
 		rc = sys4_cf(516, (uint32_t)vm->x[0], (uint32_t)ap, (uint32_t)vm->x[2], (uint32_t)(vm->x[2] >> 32), &err);
+		a64_ret_bsd(vm, rc, err); return;
+	}
+	case 535u: { /* objc_bp_assist_cfg_np(uint64_t adr, uint64_t ctl) — Darwin 24 (#551) */
+		rc = sys4_cf(535, (uint32_t)vm->x[0], (uint32_t)(vm->x[0] >> 32),
+		    (uint32_t)vm->x[1], (uint32_t)(vm->x[1] >> 32), &err);
 		a64_ret_bsd(vm, rc, err); return;
 	}
 	case 536u: { /* shared_region_map_and_slide_2_np(files_cnt, files, map_cnt, mappings) */

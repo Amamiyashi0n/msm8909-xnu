@@ -6876,3 +6876,103 @@ int system(const char *cmd) {
 	if (!cmd) return 0;
 	return -1;
 }
+
+/* ==== #551: Darwin 24 dyld4 & os_log exports backed by real syscalls 67/68/535 ==== */
+uint32_t dyld_get_active_platform(void) { return 2u; /* PLATFORM_IOS */ }
+
+int _dyld_shared_cache_contains_path(const char *path) {
+	if (!path || !path[0]) return 0;
+	const uint8_t *dsc = (const uint8_t *)((size_t)0x180000000ull);
+	static const char dsc_magic[16] = "dyld_v1  arm64e";
+	if (ios18_memcmp(dsc, dsc_magic, 15ul) != 0) return 0;
+	uint64_t reg_sz = *(const uint64_t *)(dsc + 0x1c8);
+	uint32_t img_off = *(const uint32_t *)(dsc + 0x1d8);
+	uint32_t img_cnt = *(const uint32_t *)(dsc + 0x1dc);
+	if (reg_sz < 0x1000ull || reg_sz > 0x01000000ull || img_cnt > 64u || img_off + img_cnt * 32u > 0x1000u) return 0;
+	for (uint32_t i = 0u; i < img_cnt; i++) {
+		uint32_t poff = *(const uint32_t *)(dsc + img_off + i * 32u + 24u);
+		if (poff < 0x1000u && ios18_strcmp((const char *)(dsc + poff), path) == 0) return 1;
+	}
+	uint32_t lcnt = ios18_dyld_image_count();
+	for (uint32_t i = 0u; i < lcnt; i++) {
+		uint64_t base = (uint64_t)(size_t)ios18_dyld_get_image_header(i);
+		if (base >= 0x180000000ull && base < 0x180000000ull + reg_sz) {
+			const char *nm = _dyld_get_image_name(i);
+			if (nm && ios18_strcmp(nm, path) == 0) return 1;
+		}
+	}
+	return 0;
+}
+
+struct ios18_os_log_obj {
+	uint8_t used;
+	uint8_t uuid[16];
+	char subsystem[32];
+	char category[32];
+};
+static os_unfair_lock g_oslog_lk = { 0u };
+static struct ios18_os_log_obj g_oslog_default = { 1u, { 0x18,0x24,0x00,0x01,0x4d,0x53,0x4d,0x38,0x39,0x30,0x39,0x44,0x45,0x46,0x4c,0x54 }, "default", "default" };
+static struct ios18_os_log_obj g_oslog_slots[16];
+
+int sys_oslog_coproc_reg(const uint8_t uuid[16], const char *file_path, size_t file_path_len) {
+	int e = 0;
+	long r = sc6(67, (long)uuid, (long)file_path, (long)file_path_len, 0, 0, 0, &e);
+	return e ? -e : (int)r;
+}
+int sys_oslog_coproc(const void *buff, uint64_t buff_len, uint32_t type, const uint8_t uuid[16], uint64_t timestamp, uint32_t offset, uint32_t stream_log) {
+	int e = 0;
+	long r = sc7(68, (long)buff, (long)buff_len, (long)type, (long)uuid, (long)timestamp, (long)offset, (long)stream_log, &e);
+	return e ? -e : (int)r;
+}
+int sys_objc_bp_assist_cfg_np(uint64_t adr, uint64_t ctl) {
+	int e = 0;
+	long r = sc6(535, (long)adr, (long)ctl, 0, 0, 0, 0, &e);
+	return e ? -e : (int)r;
+}
+
+void *os_log_create(const char *subsystem, const char *category) {
+	const char *sub = subsystem ? subsystem : "default";
+	const char *cat = category ? category : "default";
+	os_unfair_lock_lock(&g_oslog_lk);
+	int free_idx = -1;
+	for (uint32_t i = 0u; i < 16u; i++) {
+		if (g_oslog_slots[i].used && ios18_strcmp(g_oslog_slots[i].subsystem, sub) == 0 && ios18_strcmp(g_oslog_slots[i].category, cat) == 0) {
+			os_unfair_lock_unlock(&g_oslog_lk);
+			return &g_oslog_slots[i];
+		}
+		if (!g_oslog_slots[i].used && free_idx < 0) free_idx = (int)i;
+	}
+	if (free_idx < 0) {
+		os_unfair_lock_unlock(&g_oslog_lk);
+		return &g_oslog_default;
+	}
+	struct ios18_os_log_obj *obj = &g_oslog_slots[free_idx];
+	ios18_memset(obj, 0, sizeof(*obj));
+	obj->used = 1u;
+	ios18_strlcpy(obj->subsystem, sub, sizeof(obj->subsystem));
+	ios18_strlcpy(obj->category, cat, sizeof(obj->category));
+	uint32_t h1 = ios18_fnv1a((const uint8_t *)sub, (uint32_t)ios18_strlen(sub));
+	uint32_t h2 = ios18_fnv1a((const uint8_t *)cat, (uint32_t)ios18_strlen(cat));
+	uint32_t h3 = h1 ^ (h2 * 0x9e3779b1u);
+	uint32_t h4 = h2 ^ (h1 * 0x85ebca6bu) ^ (uint32_t)free_idx;
+	ios18_memcpy(obj->uuid + 0, &h1, 4ul);
+	ios18_memcpy(obj->uuid + 4, &h2, 4ul);
+	ios18_memcpy(obj->uuid + 8, &h3, 4ul);
+	ios18_memcpy(obj->uuid + 12, &h4, 4ul);
+	os_unfair_lock_unlock(&g_oslog_lk);
+	return obj;
+}
+
+int os_log_type_enabled(void *log, uint8_t type) {
+	return (log != (void *)0 && type <= 0x11u) ? 1 : 0;
+}
+
+void _os_log_impl(void *dso, void *log, uint8_t type, const char *format, const uint8_t *buf, uint32_t size) {
+	(void)dso; (void)buf; (void)size;
+	struct ios18_os_log_obj *obj = log ? (struct ios18_os_log_obj *)log : &g_oslog_default;
+	const char *msg = format ? format : "";
+	size_t mlen = ios18_strlen(msg);
+	if (mlen > 200ul) mlen = 200ul;
+	uint64_t ts = clock_gettime_nsec_np(6);
+	(void)sys_oslog_coproc(msg, (uint64_t)mlen, (uint32_t)type, obj->uuid, ts, 0u, 0u);
+}

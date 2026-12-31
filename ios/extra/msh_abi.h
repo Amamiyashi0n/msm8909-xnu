@@ -310,6 +310,43 @@ static inline int32_t sys8_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2
 	if (out_err) *out_err = cf ? (int)r0 : 0;
 	return cf ? -1 : (int32_t)r0;
 }
+/* 9-word Darwin BSD syscall (0-blx): r0..r6 hold words 0..6, [sp+28..32] hold words 7..8 per systemcalls.c:449 */
+__attribute__((naked)) static int32_t sys9_cf(
+	int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+	uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8, int *out_err)
+{
+	__asm__ volatile(
+		"push {r4, r5, r6, r8, lr}\n\t"
+		"sub sp, sp, #44\n\t"
+		"mov r12, r0\n\t"
+		"mov r0, r1\n\t"
+		"mov r1, r2\n\t"
+		"mov r2, r3\n\t"
+		"ldr r3, [sp, #64]\n\t"
+		"ldr r4, [sp, #68]\n\t"
+		"ldr r5, [sp, #72]\n\t"
+		"ldr r6, [sp, #76]\n\t"
+		"ldr r8, [sp, #80]\n\t"
+		"str r8, [sp, #28]\n\t"
+		"ldr r8, [sp, #84]\n\t"
+		"str r8, [sp, #32]\n\t"
+		"svc #0x80\n\t"
+		"ldr r8, [sp, #88]\n\t"
+		"mov r2, #0\n\t"
+		"movcs r2, #1\n\t"
+		"cmp r8, #0\n\t"
+		"beq 1f\n\t"
+		"cmp r2, #0\n\t"
+		"moveq r3, #0\n\t"
+		"streq r3, [r8]\n\t"
+		"strne r0, [r8]\n\t"
+		"1:\n\t"
+		"cmp r2, #0\n\t"
+		"mvnne r0, #0\n\t"
+		"add sp, sp, #44\n\t"
+		"pop {r4, r5, r6, r8, pc}\n\t"
+	);
+}
 static inline int32_t sys7_cf(int32_t num, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4, uint32_t a5, uint32_t a6, int *out_err) {
 	register uint32_t r0 __asm__("r0") = a0;
 	register uint32_t r1 __asm__("r1") = a1;

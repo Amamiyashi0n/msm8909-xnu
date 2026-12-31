@@ -12,7 +12,7 @@ PAGE = 0x1000
 HDR_SIZE = 0x1000
 MAPPING_OFF = 0x200
 IMAGES_OFF = 0x280
-STRINGS_OFF = 0x580
+STRINGS_OFF = 0x600
 
 def page_up(n: int) -> int:
     return (n + PAGE - 1) & ~(PAGE - 1)
@@ -35,7 +35,7 @@ def macho_vm_span(data: bytes) -> int:
     return page_up(hi - lo)
 
 def main() -> int:
-    if len(sys.argv) < 6 or len(sys.argv) > 22:
+    if len(sys.argv) < 6 or len(sys.argv) > 26:
         print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [opt dylibs...]", file=sys.stderr)
         return 2
     out_path = sys.argv[1]
@@ -52,6 +52,10 @@ def main() -> int:
         "/usr/lib/liblzma.5.dylib",
         "/usr/lib/libsodium.23.dylib",
         "/usr/lib/libucode.dylib",
+        "/usr/lib/libmd.0.dylib",
+        "/usr/lib/libjansson.4.dylib",
+        "/usr/lib/libev.4.dylib",
+        "/usr/lib/libubox.dylib",
     ]
     specs = [
         ("/usr/lib/libSystem.B.dylib", sys.argv[2]),

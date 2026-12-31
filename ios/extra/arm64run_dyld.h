@@ -435,6 +435,17 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 		return "/extra/libsodium.23.dylib";
 	if (a64_streq(name, "/usr/lib/libucode.dylib"))
 		return "/extra/libucode.dylib";
+	if (a64_streq(name, "/usr/lib/libmd.0.dylib") ||
+	    a64_streq(name, "/usr/lib/libmd.dylib"))
+		return "/extra/libmd.0.dylib";
+	if (a64_streq(name, "/usr/lib/libjansson.4.dylib") ||
+	    a64_streq(name, "/usr/lib/libjansson.dylib"))
+		return "/extra/libjansson.4.dylib";
+	if (a64_streq(name, "/usr/lib/libev.4.dylib") ||
+	    a64_streq(name, "/usr/lib/libev.dylib"))
+		return "/extra/libev.4.dylib";
+	if (a64_streq(name, "/usr/lib/libubox.dylib"))
+		return "/extra/libubox.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";

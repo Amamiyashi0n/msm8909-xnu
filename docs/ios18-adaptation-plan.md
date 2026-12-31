@@ -241,3 +241,9 @@
 - `kernel/xnu-10063-port/xnu-10063/BUILD/` 当前已清退，Phase 1 首次编译内核需从零全量重编（`scripts/build-kernel.sh` 会自动补种 `export-hdrs-shims/` 与空 `iokit` filelist）。
 - 4 个活跃嵌套仓库（`boot/unixnu-loader`、`kernel/xnu-10063-port`、`kernel/xnu-10063-port/xnu-10063`、`docs/history-bringup`）仍为本地 gitlink，大改前建议确保随时可用本地提交回滚。
 - 严格保留 `boot/aboot-restore/sahara_reset_900e.py` 与 `aboot` v2/`lk2nd` 安全网，禁止执行未确认的 `fastboot flash` / `fastboot erase`。
+
+### Phase 5 / Milestone `#551` — Darwin 24 系统调用 `67`/`68`/`535`、`dyld4`/`os_log`、20 镜像 DSC 与原生 `armv7k` `ios 18.0`（已完成，`4/4` 实机通过，2026-12-31）
+1. **内核落地 `67`/`68`/`535`**：`oslog_coproc_reg (67)`、`oslog_coproc (68)` 与 `objc_bp_assist_cfg_np (535)` 按 `xnu-11417.140.69` 校验语义落地于 `bsd/kern/sys_generic.c`（自旋锁 16 槽 UUID 注册表 + `kern.oslog_coproc_stats` `104 B` 与 `kern.objc_bp_assist_stat` `24 B` 只读 sysctl；`msm_coproc_priv_ok()` 对齐 `556`/`557` 校验 `task_is_driver() || kauth_cred_issuser()`）。
+2. **20 镜像 `dyld_shared_cache_arm64e` 与 `arm64run` 桥接**：新增 `sys9_cf()`、`dyld_get_active_platform()`、`_dyld_shared_cache_contains_path()` 与 `os_log_create`/`os_log_type_enabled`/`_os_log_impl`；集成 4 个 SHA-256 固定上游库（`libmd 1.1.0`、`jansson 2.13.1`、`libev 4.33` `EVBACKEND_KQUEUE`、`libubox` 动态链接 `libjson-c`），并修复 `arm64run.c` `case 363u` `kevent` `nev` 上限（`16 -> 256`，`nch <= 64` 分块）；第 33 个签名客体 `/extra/ios18_d24_64` 接入 Wave 4。
+3. **原生 32 位 `armv7k` `LC_BUILD_VERSION(ios 18.0)` 实证**：`stamp_lc_build_version.py` 扩展支持 32 位 `MH_MAGIC` `CPU_TYPE_ARM`，`/extra/ios18_v7k`（`4,336 B`, `0-blx`）在 `xnu-10063` 上直接调用 `67`/`68`/`535` 与 sysctl 回读并返回 `0x18`（注：`clang 24.0.0git` 驱动仍拒绝 `-target armv7k-apple-ios18.0`，采用 `ios10.0` 编译 + `ld -platform_version ios 18.0 18.0` + `stamp_lc_build_version.py`）。
+4. **实机验收（`dacbce4`, `0` 手动重启）**：`M551_FAST`（`f339e2ff...`, `475.8s`）与 `M551_RUN1..3`（`94d7797c...`, 归档 `xnu-boot-551-verified.img`, `636.9s`/`648.0s`/`634.9s`）`4/4` 全部通过（`20/20 JIT_STAT fl=1 dis=0!`、`0 W4F_`、`IOS18_D24_*` 5/5、`IOS18_V7K_*` 2/2）。
