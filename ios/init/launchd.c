@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 33 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#551) */
-	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[33] = {
+	/* Transparent kernel execve() of 35 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#552) */
+	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[35] = {
 		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u, 0u },
 		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u, 0u },
 		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu, 0u },
@@ -289,6 +289,8 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_h2_64",      "IOS18_H2_KERNEL_OK!",         0x18u, 0u }, /* wave 4 core 0: nghttp2/zstd/pcre (#549) */
 		{ "/extra/ios18_js64",       "IOS18_JS_KERNEL_OK!",         0x18u, 0u }, /* wave 4 core 1: ucode/sodium/lzma/yaml (#550) */
 		{ "/extra/ios18_d24_64",     "IOS18_D24_KERNEL_OK!",        0x18u, 0u }, /* wave 4 core 2: D24 sc/libev/libmd/jansson/ubox (#551) */
+		{ "/extra/ios18_eco3_64",    "IOS18_ECO3_KERNEL_OK!",       0x18u, 0u }, /* wave 4 core 3: 24-img DSC nettle/cares/uci/jf (#552) */
+		{ "/extra/ios18_e64",        "IOS18_E64_KERNEL_OK!",        0x18u, 0u }, /* wave 4: signed dynamic arm64e PIE AUTH_BIND/REBASE (#552) */
 	};
 	for (uint32_t i = 0u; i < 13u; i++) {
 		int32_t ic64 = 0;
@@ -306,8 +308,8 @@ static void run_extra_msh_smoke(void) {
 	}
 	/* Run heavy guests in 4 SMP waves across 4 Cortex-A7 cores (fb0 serialized via /tmp/.fb0.lk flock) */
 	for (uint8_t w = 1u; w <= 4u; w++) {
-		int pids[8]; uint32_t idxs[8]; uint32_t np = 0u;
-		for (uint32_t i = 13u; i < 33u; i++) {
+		int pids[10]; uint32_t idxs[10]; uint32_t np = 0u;
+		for (uint32_t i = 13u; i < 35u; i++) {
 			if ((k_arm64[i].fl & 3u) != (w & 3u)) continue;
 			if (w == 4u && i < 25u) continue;
 			if (w < 4u && i >= 25u) continue;
@@ -340,17 +342,23 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	int32_t icv = 0;
-	int vpid = sys_fork_pair(&icv);
-	if (icv) {
-		char *avv[2] = { "/extra/ios18_v7k", (char *)0 };
-		char *evv[1] = { (char *)0 };
-		sys3(59, (uint32_t)"/extra/ios18_v7k", (uint32_t)avv, (uint32_t)evv);
-		sys1(1, 0xde);
-	} else if (vpid > 0) {
-		int stv = 0;
-		sys4(7, (uint32_t)vpid, (uint32_t)&stv, 0, 0);
-		if (((stv >> 8) & 0xff) == 0x18) con_puts("IOS18_V7K_KERNEL_OK!");
+	static const struct { const char *p; const char *b; } k_v7[2] = {
+		{ "/extra/ios18_v7k",     "IOS18_V7K_KERNEL_OK!" },
+		{ "/extra/ios18_v7k_dyn", "IOS18_V7K_DYN_KERNEL_OK!" },
+	};
+	for (uint32_t vi = 0u; vi < 2u; vi++) {
+		int32_t icv = 0;
+		int vpid = sys_fork_pair(&icv);
+		if (icv) {
+			char *avv[2] = { (char *)(uint32_t)k_v7[vi].p, (char *)0 };
+			char *evv[1] = { (char *)0 };
+			sys3(59, (uint32_t)k_v7[vi].p, (uint32_t)avv, (uint32_t)evv);
+			sys1(1, 0xde);
+		} else if (vpid > 0) {
+			int stv = 0;
+			sys4(7, (uint32_t)vpid, (uint32_t)&stv, 0, 0);
+			if (((stv >> 8) & 0xff) == 0x18) con_puts(k_v7[vi].b);
+		}
 	}
 	int32_t icm = 0;
 	int mpid = sys_fork_pair(&icm);

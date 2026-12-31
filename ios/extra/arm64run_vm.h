@@ -46,7 +46,7 @@ typedef unsigned int size_t;
 #define A64_ARM_THREAD_STATE64     6u
 
 #define A64_MAX_SEGS               128u
-#define A64_MAX_DYLIBS             20u
+#define A64_MAX_DYLIBS             24u
 #define A64_MAX_INTERPOSES         32u
 #define A64_MAX_MMAPS              128u
 #define A64_MAX_TLV_TMPLS          16u
@@ -1115,7 +1115,7 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 		vm->pc = next_pc; return 0;
 	}
 	/* AdvSIMD SHRN / SHRN2 (shift right narrow by immediate): 0Q0011110 immh immb 100001 Rn Rd */
-	if ((insn & 0xbf80fc00u) == 0x0f008400u) {
+	if ((insn & 0xbf80fc00u) == 0x0f008400u && ((insn >> 19) & 0xfu) != 0u) {
 		uint32_t q = (insn >> 30) & 1u, immh = (insn >> 19) & 0xfu, immb = (insn >> 16) & 7u;
 		uint32_t dsz = (immh & 4u) ? 4u : (immh & 2u) ? 2u : (immh & 1u) ? 1u : 0u;
 		if (dsz == 0u || (immh & 8u)) return a64_fault(vm, -65, vm->pc, insn);
@@ -1489,6 +1489,20 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 				uint64_t v = a64_vread_elem(vm->v[rn], off0 + i * esz, esz);
 				uint64_t ext = is_uns ? v : a64_sext(v, esz * 8u);
 				a64_vwrite_elem(tmp, i * dsz, dsz, ext << sh_amt);
+			}
+			a64_copy(vm->v[rd], tmp, 16u);
+			vm->pc = next_pc; return 0;
+		}
+	}
+	if ((insn & 0xbf3ffc00u) == 0x2e213800u) { /* AdvSIMD SHLL / SHLL2 (by element size) */
+		uint32_t hi = (insn >> 30) & 1u, sz = (insn >> 22) & 3u;
+		if (sz < 3u) {
+			uint32_t esz = 1u << sz, dsz = esz * 2u, cnt = 16u / dsz, off0 = hi ? 8u : 0u;
+			uint32_t sh_amt = esz * 8u;
+			uint8_t tmp[16]; a64_zero(tmp, 16u);
+			for (uint32_t i = 0u; i < cnt; i++) {
+				uint64_t v = a64_vread_elem(vm->v[rn], off0 + i * esz, esz);
+				a64_vwrite_elem(tmp, i * dsz, dsz, v << sh_amt);
 			}
 			a64_copy(vm->v[rd], tmp, 16u);
 			vm->pc = next_pc; return 0;

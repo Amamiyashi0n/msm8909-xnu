@@ -1307,7 +1307,448 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/lib
 strip -x "${EXTRA_STAGE}/libubox.dylib" 2>/dev/null || true
 echo "  /extra/libubox.dylib: $(wc -c < "${EXTRA_STAGE}/libubox.dylib") bytes (unmodified upstream libubox -> libjson-c)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 20 system dylibs (#545..#551)
+# Unmodified upstream nettle 3.7.3 (/usr/lib/libnettle.8.dylib) inside shared cache (#552)
+NETTLE_TARBALL="${NETTLE_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/nettle-3.7.3.tar.gz}"
+NETTLE_SHA256="661f5eb03f048a3b924c3a8ad2515d4068e40f67e774e8a26827658007e3bcf0"
+test -f "${NETTLE_TARBALL}" || { echo "[ERROR] nettle 3.7.3 tarball missing: ${NETTLE_TARBALL}" >&2; exit 1; }
+echo "${NETTLE_SHA256}  ${NETTLE_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/nettle_build" "${STAGE_DIR}/nettle_obj" "${STAGE_DIR}/nettle_inc"
+mkdir -p "${STAGE_DIR}/nettle_build" "${STAGE_DIR}/nettle_obj" "${STAGE_DIR}/nettle_inc"
+tar -xzf "${NETTLE_TARBALL}" -C "${STAGE_DIR}/nettle_build"
+NETTLE_SRC="${STAGE_DIR}/nettle_build/nettle-3.7.3"
+cat > "${STAGE_DIR}/nettle_inc/config.h" <<'NTCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define SIZEOF_LONG 8
+#define HAVE_BUILTIN_BSWAP64 1
+#define NETTLE_VERSION "3.7.3"
+NTCFG
+cat > "${STAGE_DIR}/nettle_inc/version.h" <<'NTVER'
+#ifndef NETTLE_VERSION_H_INCLUDED
+#define NETTLE_VERSION_H_INCLUDED
+#define NETTLE_VERSION_MAJOR 3
+#define NETTLE_VERSION_MINOR 7
+#endif
+NTVER
+cat > "${STAGE_DIR}/nettle_inc/hashes_stub.c" <<'NTHS'
+#include "nettle-meta.h"
+const struct nettle_hash * const _nettle_hashes[] = { &nettle_sha256, 0 };
+NTHS
+cat > "${STAGE_DIR}/nettle_inc/nettle_glue.c" <<'NTGL'
+#include <stddef.h>
+int nettle_version_major(void) { return 3; }
+int nettle_version_minor(void) { return 7; }
+NTGL
+NETTLE_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/nettle_inc" -I"${NETTLE_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in aes128-set-decrypt-key aes128-set-encrypt-key aes192-set-decrypt-key aes192-set-encrypt-key \
+  aes256-set-decrypt-key aes256-set-encrypt-key aes-decrypt-internal aes-decrypt aes-encrypt-internal \
+  aes-encrypt aes-encrypt-table aes-invert-internal aes-set-decrypt-key aes-set-encrypt-key \
+  aes-set-key-internal chacha-core-internal chacha-crypt chacha-poly1305 chacha-set-key chacha-set-nonce \
+  ctr16 gcm-aes128 gcm-aes256 gcm hkdf hmac hmac-sha256 memxor3 memxor nettle-lookup-hash \
+  pbkdf2-hmac-sha256 pbkdf2 poly1305-aes poly1305-internal sha256-compress sha256-meta sha256 \
+  sha3-256 sha3 sha3-permute write-be32 write-le32 write-le64; do
+  clang "${NETTLE_CFLAGS[@]}" -c "${NETTLE_SRC}/${f}.c" -o "${STAGE_DIR}/nettle_obj/${f}.o"
+done
+clang "${NETTLE_CFLAGS[@]}" -c "${STAGE_DIR}/nettle_inc/hashes_stub.c" -o "${STAGE_DIR}/nettle_obj/hashes_stub.o"
+clang "${NETTLE_CFLAGS[@]}" -c "${STAGE_DIR}/nettle_inc/nettle_glue.c" -o "${STAGE_DIR}/nettle_obj/nettle_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libnettle.8.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libnettle.8.dylib" "${STAGE_DIR}/nettle_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libnettle.8.dylib" 2>/dev/null || true
+echo "  /extra/libnettle.8.dylib: $(wc -c < "${EXTRA_STAGE}/libnettle.8.dylib") bytes (unmodified upstream nettle 3.7.3)"
+
+# Unmodified upstream c-ares 1.18.1 (/usr/lib/libcares.2.dylib) inside shared cache (#552)
+CARES_TARBALL="${CARES_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/c-ares-1.18.1.tar.gz}"
+CARES_SHA256="1a7d52a8a84a9fbffb1be9133c0f6e17217d91ea5a6fa61f6b4729cda78ebbcf"
+test -f "${CARES_TARBALL}" || { echo "[ERROR] c-ares 1.18.1 tarball missing: ${CARES_TARBALL}" >&2; exit 1; }
+echo "${CARES_SHA256}  ${CARES_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/cares_build" "${STAGE_DIR}/cares_obj" "${STAGE_DIR}/cares_inc"
+mkdir -p "${STAGE_DIR}/cares_build" "${STAGE_DIR}/cares_obj" "${STAGE_DIR}/cares_inc"
+tar -xzf "${CARES_TARBALL}" -C "${STAGE_DIR}/cares_build"
+CARES_SRC="${STAGE_DIR}/cares_build/c-ares-1.18.1"
+cat > "${STAGE_DIR}/cares_inc/ares_build.h" <<'CABLD'
+#ifndef __CARES_BUILD_H
+#define __CARES_BUILD_H
+#include <sys/types.h>
+#include <sys/socket.h>
+#define CARES_TYPEOF_ARES_SOCKLEN_T socklen_t
+#define CARES_TYPEOF_ARES_SSIZE_T ssize_t
+typedef CARES_TYPEOF_ARES_SOCKLEN_T ares_socklen_t;
+typedef CARES_TYPEOF_ARES_SSIZE_T ares_ssize_t;
+#endif
+CABLD
+cat > "${STAGE_DIR}/cares_inc/ares_config.h" <<'CACFG'
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_STRINGS_H 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_LIMITS_H 1
+#define HAVE_ERRNO_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_SYS_SOCKET_H 1
+#define HAVE_SYS_TIME_H 1
+#define HAVE_TIME_H 1
+#define TIME_WITH_SYS_TIME 1
+#define HAVE_NETINET_IN_H 1
+#define HAVE_ARPA_INET_H 1
+#define HAVE_UNISTD_H 1
+#define HAVE_STDBOOL_H 1
+#define HAVE_BOOL_T 1
+#define HAVE_NETDB_H 1
+#define HAVE_STRUCT_IN6_ADDR 1
+#define HAVE_STRUCT_SOCKADDR_IN6 1
+#define HAVE_STRUCT_TIMEVAL 1
+#define HAVE_AF_INET6 1
+#define HAVE_RECV 1
+#define HAVE_SEND 1
+#define RECV_TYPE_ARG1 int
+#define RECV_TYPE_ARG2 void *
+#define RECV_TYPE_ARG3 size_t
+#define RECV_TYPE_ARG4 int
+#define RECV_TYPE_RETV ssize_t
+#define SEND_TYPE_ARG1 int
+#define SEND_QUAL_ARG2 const
+#define SEND_TYPE_ARG2 void *
+#define SEND_TYPE_ARG3 size_t
+#define SEND_TYPE_ARG4 int
+#define SEND_TYPE_RETV ssize_t
+#define EMSGSIZE 40
+#define isascii(c) (((unsigned)(c)) < 128)
+#define CARES_STATICLIB 0
+CACFG
+cat > "${STAGE_DIR}/cares_inc/ares_ipv6.h" <<'CA6'
+#ifndef _ARES_IPV6_H
+#define _ARES_IPV6_H
+#include <netinet/in.h>
+#endif
+CA6
+cat > "${STAGE_DIR}/cares_inc/netdb.h" <<'CANDB'
+#ifndef _CARES_NETDB_H
+#define _CARES_NETDB_H
+#include <sys/socket.h>
+struct hostent { char *h_name; char **h_aliases; int h_addrtype; int h_length; char **h_addr_list; };
+#endif
+CANDB
+cat > "${STAGE_DIR}/cares_inc/cares_glue.c" <<'CAGL'
+#include <stdlib.h>
+#include <stddef.h>
+#include <string.h>
+#include "ares_setup.h"
+#include "ares.h"
+#include "ares_private.h"
+void *(*ares_malloc)(size_t size) = malloc;
+void *(*ares_realloc)(void *ptr, size_t size) = realloc;
+void (*ares_free)(void *ptr) = free;
+int ares_library_init(int flags) { (void)flags; return 0; }
+void ares_library_cleanup(void) {}
+int ares__is_onion_domain(const char *name) {
+	if (!name) return 0;
+	size_t l = strlen(name);
+	if (l > 0 && name[l - 1] == '.') l--;
+	return (l >= 6 && memcmp(name + l - 6, ".onion", 6) == 0);
+}
+struct ares_addrinfo_cname *ares__malloc_addrinfo_cname(void) {
+	struct ares_addrinfo_cname *c = ares_malloc(sizeof(*c));
+	if (!c) return NULL;
+	memset(c, 0, sizeof(*c));
+	return c;
+}
+struct ares_addrinfo_cname *ares__append_addrinfo_cname(struct ares_addrinfo_cname **head) {
+	struct ares_addrinfo_cname *tail = ares__malloc_addrinfo_cname();
+	struct ares_addrinfo_cname *last = *head;
+	if (!tail) return NULL;
+	if (!last) { *head = tail; return tail; }
+	while (last->next) last = last->next;
+	last->next = tail;
+	return tail;
+}
+void ares__addrinfo_cat_cnames(struct ares_addrinfo_cname **head, struct ares_addrinfo_cname *tail) {
+	struct ares_addrinfo_cname *last = *head;
+	if (!last) { *head = tail; return; }
+	while (last->next) last = last->next;
+	last->next = tail;
+}
+struct ares_addrinfo_node *ares__malloc_addrinfo_node(void) {
+	struct ares_addrinfo_node *n = ares_malloc(sizeof(*n));
+	if (!n) return NULL;
+	memset(n, 0, sizeof(*n));
+	return n;
+}
+struct ares_addrinfo_node *ares__append_addrinfo_node(struct ares_addrinfo_node **head) {
+	struct ares_addrinfo_node *tail = ares__malloc_addrinfo_node();
+	struct ares_addrinfo_node *last = *head;
+	if (!tail) return NULL;
+	if (!last) { *head = tail; return tail; }
+	while (last->ai_next) last = last->ai_next;
+	last->ai_next = tail;
+	return tail;
+}
+void ares__addrinfo_cat_nodes(struct ares_addrinfo_node **head, struct ares_addrinfo_node *tail) {
+	struct ares_addrinfo_node *last = *head;
+	if (!last) { *head = tail; return; }
+	while (last->ai_next) last = last->ai_next;
+	last->ai_next = tail;
+}
+CAGL
+CARES_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -DBUILDING_CARES -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/cares_inc" -I"${CARES_SRC}/include"
+  -I"${CARES_SRC}/src/lib" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in ares__addrinfo2hostent ares__addrinfo_localhost ares__parse_into_addrinfo ares_create_query \
+  ares_data ares_expand_name ares_expand_string ares_free_hostent ares_free_string ares_freeaddrinfo \
+  ares_llist ares_mkquery ares_nowarn ares_parse_a_reply ares_parse_aaaa_reply ares_parse_srv_reply \
+  ares_parse_txt_reply ares_strcasecmp ares_strdup ares_strerror ares_version bitncmp inet_net_pton; do
+  clang "${CARES_CFLAGS[@]}" -c "${CARES_SRC}/src/lib/${f}.c" -o "${STAGE_DIR}/cares_obj/${f}.o"
+done
+clang "${CARES_CFLAGS[@]}" -c "${STAGE_DIR}/cares_inc/cares_glue.c" -o "${STAGE_DIR}/cares_obj/cares_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libcares.2.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libcares.2.dylib" "${STAGE_DIR}/cares_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libcares.2.dylib" 2>/dev/null || true
+echo "  /extra/libcares.2.dylib: $(wc -c < "${EXTRA_STAGE}/libcares.2.dylib") bytes (unmodified upstream c-ares 1.18.1)"
+
+# Unmodified upstream uci (/usr/lib/libuci.dylib -> libubox -> libjson-c -> libSystem 4-layer DAG) (#552)
+UCI_TARBALL="${UCI_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/uci-2019-05-17-f199b961.tar.xz}"
+UCI_SHA256="bd860a1a97a5c8f1cd77875afcadba9dafff0c4a0d6743ba0c915d76e1c624cd"
+test -f "${UCI_TARBALL}" || { echo "[ERROR] uci tarball missing: ${UCI_TARBALL}" >&2; exit 1; }
+echo "${UCI_SHA256}  ${UCI_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/uci_build" "${STAGE_DIR}/uci_obj" "${STAGE_DIR}/uci_inc"
+mkdir -p "${STAGE_DIR}/uci_build" "${STAGE_DIR}/uci_obj" "${STAGE_DIR}/uci_inc/sys"
+tar -xJf "${UCI_TARBALL}" -C "${STAGE_DIR}/uci_build"
+UCI_SRC="${STAGE_DIR}/uci_build/uci-2019-05-17-f199b961"
+cat > "${STAGE_DIR}/uci_inc/uci_config.h" <<'UCCFG'
+#define UCI_PREFIX "/tmp"
+UCCFG
+cat > "${STAGE_DIR}/uci_inc/sys/file.h" <<'UCFILE'
+#ifndef _SYS_FILE_H
+#define _SYS_FILE_H
+#define LOCK_SH 1
+#define LOCK_EX 2
+#define LOCK_UN 8
+static inline int flock(int fd, int op) { (void)fd; (void)op; return 0; }
+#endif
+UCFILE
+cat > "${STAGE_DIR}/uci_inc/sys/stat.h" <<'UCSTAT'
+#ifndef _SYS_STAT_H
+#define _SYS_STAT_H
+#include <stdint.h>
+#define S_IFMT   0170000
+#define S_IFREG  0100000
+#define S_IFDIR  0040000
+#define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
+#define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+struct stat { uint32_t st_dev; uint16_t st_mode; uint16_t st_nlink; uint8_t _rest[136]; };
+int stat(const char *path, struct stat *st);
+int fstat(int fd, struct stat *st);
+#endif
+UCSTAT
+cat > "${STAGE_DIR}/uci_inc/dlfcn.h" <<'UCDL'
+#ifndef _DLFCN_H
+#define _DLFCN_H
+#define RTLD_NOW 2
+#define RTLD_GLOBAL 8
+static inline void *dlopen(const char *p, int f) { (void)p; (void)f; return (void *)0; }
+static inline void *dlsym(void *h, const char *s) { (void)h; (void)s; return (void *)0; }
+static inline int dlclose(void *h) { (void)h; return 0; }
+#endif
+UCDL
+cat > "${STAGE_DIR}/uci_inc/glob.h" <<'UCGLOB'
+#ifndef _GLOB_H
+#define _GLOB_H
+#include <stddef.h>
+#define GLOB_MARK 2
+typedef struct { size_t gl_pathc; char **gl_pathv; } glob_t;
+static inline int glob(const char *pat, int fl, int (*err)(const char *, int), glob_t *p) { (void)pat; (void)fl; (void)err; p->gl_pathc = 0; p->gl_pathv = NULL; return 3; }
+static inline void globfree(glob_t *p) { (void)p; }
+#endif
+UCGLOB
+cat > "${STAGE_DIR}/uci_inc/libgen.h" <<'UCLG'
+#ifndef _LIBGEN_H
+#define _LIBGEN_H
+static inline char *basename(char *p) {
+	if (!p || !*p) return (char *)".";
+	char *last = p;
+	for (char *s = p; *s; s++) if (*s == '/') last = s + 1;
+	return last;
+}
+#endif
+UCLG
+cat > "${STAGE_DIR}/uci_inc/uci_compat.h" <<'UCCMP'
+#ifndef UCI_COMPAT_H
+#define UCI_COMPAT_H
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifndef O_RDONLY
+#define O_RDONLY 0
+#define O_WRONLY 1
+#define O_RDWR   2
+#define O_CREAT  0x0200
+#define O_TRUNC  0x0400
+#endif
+#ifndef ENOSYS
+#define ENOSYS 78
+#endif
+int asprintf(char **ret, const char *fmt, ...);
+int open(const char *path, int flags, ...);
+int fsync(int fd);
+int fileno(FILE *fp);
+FILE *fdopen(int fd, const char *mode);
+char *strtok(char *s, const char *delim);
+char *strsep(char **stringp, const char *delim);
+char *realpath(const char *path, char *resolved);
+char *mktemp(char *tmpl);
+#endif
+UCCMP
+cat > "${STAGE_DIR}/uci_inc/uci_glue.c" <<'UCGLUE'
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+extern int sys_open(const char *p, int f, int m);
+extern int sys_close(int fd);
+extern long sys_lseek(int fd, long long off, int whence);
+extern int sys_fstat(int fd, void *st144);
+extern char *strtok_r(char *str, const char *delim, char **saveptr);
+struct uci_ios18_file {
+	int fd;
+	uint8_t used;
+	uint8_t eof;
+	uint8_t err;
+	uint8_t unget_v;
+	uint8_t unget_c[4];
+};
+static struct uci_ios18_file g_ufiles[8];
+int open(const char *path, int flags, ...) {
+	int mode = 0;
+	if (flags & 0x0200) {
+		va_list ap;
+		va_start(ap, flags);
+		mode = va_arg(ap, int);
+		va_end(ap);
+	}
+	return sys_open(path, flags, mode);
+}
+int close(int fd) { return sys_close(fd); }
+off_t lseek(int fd, off_t off, int whence) { return (off_t)sys_lseek(fd, (long long)off, whence); }
+int fsync(int fd) { (void)fd; return 0; }
+int fstat(int fd, struct stat *st) { return sys_fstat(fd, st); }
+int stat(const char *path, struct stat *st) {
+	int fd = sys_open(path, 0, 0);
+	if (fd < 0) return -1;
+	int r = sys_fstat(fd, st);
+	(void)sys_close(fd);
+	return r;
+}
+int fileno(FILE *fp) {
+	if (!fp) return -1;
+	return ((struct uci_ios18_file *)fp)->fd;
+}
+FILE *fdopen(int fd, const char *mode) {
+	(void)mode;
+	if (fd < 0) return (FILE *)0;
+	for (unsigned i = 0u; i < 8u; i++) {
+		if (!g_ufiles[i].used) {
+			g_ufiles[i].fd = fd;
+			g_ufiles[i].used = 1u;
+			g_ufiles[i].eof = 0u;
+			g_ufiles[i].err = 0u;
+			g_ufiles[i].unget_v = 0u;
+			return (FILE *)&g_ufiles[i];
+		}
+	}
+	return (FILE *)0;
+}
+char *strtok(char *s, const char *delim) {
+	static char *sv = (char *)0;
+	return strtok_r(s, delim, &sv);
+}
+char *strsep(char **sp, const char *delim) {
+	char *s = *sp;
+	if (!s) return (char *)0;
+	char *p = s;
+	while (*p) {
+		for (const char *d = delim; *d; d++) {
+			if (*p == *d) { *p = '\0'; *sp = p + 1; return s; }
+		}
+		p++;
+	}
+	*sp = (char *)0;
+	return s;
+}
+char *realpath(const char *path, char *resolved) {
+	if (!path) return (char *)0;
+	if (resolved) { strcpy(resolved, path); return resolved; }
+	return strdup(path);
+}
+char *mktemp(char *tmpl) { return tmpl; }
+UCGLUE
+UCI_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DUCI_PREFIX='"/tmp"' -U__APPLE__
+  -include "${STAGE_DIR}/ubox_inc/ubox_compat.h" -include "${STAGE_DIR}/ubox_inc/assert.h"
+  -include "${STAGE_DIR}/uci_inc/uci_compat.h"
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/uci_inc" -I"${UCI_SRC}"
+  -I"${STAGE_DIR}/ubox_inc" -I"${UBOX_SRC}" -I"${STAGE_DIR}/eco2_inc" -I"${JSONC_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in libuci file util delta parse; do
+  clang "${UCI_CFLAGS[@]}" -c "${UCI_SRC}/${f}.c" -o "${STAGE_DIR}/uci_obj/${f}.o"
+done
+clang "${UCI_CFLAGS[@]}" -c "${STAGE_DIR}/uci_inc/uci_glue.c" -o "${STAGE_DIR}/uci_obj/uci_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libuci.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libuci.dylib" "${STAGE_DIR}/uci_obj/"*.o \
+  "${EXTRA_STAGE}/libubox.dylib" "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libSystem64.dylib"
+strip -x "${EXTRA_STAGE}/libuci.dylib" 2>/dev/null || true
+echo "  /extra/libuci.dylib: $(wc -c < "${EXTRA_STAGE}/libuci.dylib") bytes (unmodified upstream uci -> libubox -> libjson-c)"
+
+# Unmodified upstream jsonfilter (/usr/lib/libjsonfilter.dylib -> libubox + libjson-c + libpcre) (#552)
+JF_TARBALL="${JF_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/jsonfilter-2018-02-04-c7e938d6.tar.xz}"
+JF_SHA256="0601b4d7aa5ee096e99388a57cb0701673ab58fccd6ed2984a2abbd4f846e045"
+test -f "${JF_TARBALL}" || { echo "[ERROR] jsonfilter tarball missing: ${JF_TARBALL}" >&2; exit 1; }
+echo "${JF_SHA256}  ${JF_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/jf_build" "${STAGE_DIR}/jf_obj" "${STAGE_DIR}/jf_inc"
+mkdir -p "${STAGE_DIR}/jf_build" "${STAGE_DIR}/jf_obj" "${STAGE_DIR}/jf_inc"
+tar -xJf "${JF_TARBALL}" -C "${STAGE_DIR}/jf_build"
+JF_SRC="${STAGE_DIR}/jf_build/jsonfilter-2018-02-04-c7e938d6"
+echo '#include <pcreposix.h>' > "${STAGE_DIR}/jf_inc/regex.h"
+env -i PATH=/usr/bin:/bin /usr/bin/gcc -std=gnu11 -O2 -w "${JF_SRC}/contrib/lemon.c" -o "${STAGE_DIR}/jf_inc/lemon"
+cp "${JF_SRC}/contrib/lempar.c" "${JF_SRC}/lempar.c"
+(cd "${JF_SRC}" && "${STAGE_DIR}/jf_inc/lemon" parser.y)
+JF_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DJSONC -D_GNU_SOURCE -U__APPLE__
+  -include "${STAGE_DIR}/ubox_inc/ubox_compat.h" -include "${STAGE_DIR}/ubox_inc/assert.h"
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/jf_inc" -I"${JF_SRC}"
+  -I"${STAGE_DIR}/ubox_inc" -I"${UBOX_SRC}" -I"${STAGE_DIR}/eco2_inc" -I"${JSONC_SRC}"
+  -I"${STAGE_DIR}/pcre_inc" -I"${PCRE_SRC}" -I"${IOS_DIR}/extra/ios18_curl_inc"
+  -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in ast lexer matcher parser; do
+  clang "${JF_CFLAGS[@]}" -c "${JF_SRC}/${f}.c" -o "${STAGE_DIR}/jf_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libjsonfilter.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libjsonfilter.dylib" "${STAGE_DIR}/jf_obj/"*.o \
+  "${EXTRA_STAGE}/libubox.dylib" "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libpcre.1.dylib" \
+  "${EXTRA_STAGE}/libSystem64.dylib"
+strip -x "${EXTRA_STAGE}/libjsonfilter.dylib" 2>/dev/null || true
+echo "  /extra/libjsonfilter.dylib: $(wc -c < "${EXTRA_STAGE}/libjsonfilter.dylib") bytes (unmodified upstream jsonfilter -> libubox+json-c+pcre)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 24 system dylibs (#545..#552)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -1329,7 +1770,11 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/libmd.0.dylib" \
   "${EXTRA_STAGE}/libjansson.4.dylib" \
   "${EXTRA_STAGE}/libev.4.dylib" \
-  "${EXTRA_STAGE}/libubox.dylib"
+  "${EXTRA_STAGE}/libubox.dylib" \
+  "${EXTRA_STAGE}/libnettle.8.dylib" \
+  "${EXTRA_STAGE}/libcares.2.dylib" \
+  "${EXTRA_STAGE}/libuci.dylib" \
+  "${EXTRA_STAGE}/libjsonfilter.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
 
 # Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549)
@@ -1347,7 +1792,7 @@ cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>MSM8909SharedCacheCount</key>
-	<string>20</string>
+	<string>24</string>
 </dict>
 </plist>
 PLIST
@@ -1484,26 +1929,99 @@ chmod 0755 "${EXTRA_STAGE}/ios18_v7k"
 check_no_blx "ios18_v7k" "${EXTRA_STAGE}/ios18_v7k"
 echo "  /extra/ios18_v7k: $(wc -c < "${EXTRA_STAGE}/ios18_v7k") bytes (armv7k MH_MAGIC stamped iOS 18.0, 0-blx)"
 
-# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#551)
+# 24-image DSC (nettle/c-ares/uci/jsonfilter 4-layer DAG) + MSHookFunction(ares_version) (#552)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -w -DJSONC -include "${STAGE_DIR}/ubox_inc/ubox_compat.h" -U__APPLE__ \
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/nettle_inc" -I"${NETTLE_SRC}" \
+  -I"${STAGE_DIR}/cares_inc" -I"${CARES_SRC}/include" \
+  -I"${STAGE_DIR}/uci_inc" -I"${UCI_SRC}" \
+  -I"${STAGE_DIR}/jf_inc" -I"${JF_SRC}" \
+  -I"${STAGE_DIR}/ubox_inc" -I"${UBOX_SRC}" -I"${STAGE_DIR}/eco2_inc" -I"${STAGE_DIR}/uc_inc" -I"${JSONC_SRC}" \
+  -I"${STAGE_DIR}/pcre_inc" -I"${PCRE_SRC}" \
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_eco3_64.c" -o "${STAGE_DIR}/ios18_eco3_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_eco3_64" "${STAGE_DIR}/ios18_eco3_64.o" \
+  "${EXTRA_STAGE}/libnettle.8.dylib" "${EXTRA_STAGE}/libcares.2.dylib" \
+  "${EXTRA_STAGE}/libuci.dylib" "${EXTRA_STAGE}/libjsonfilter.dylib" \
+  "${EXTRA_STAGE}/libubox.dylib" "${EXTRA_STAGE}/libjson-c.dylib" \
+  "${EXTRA_STAGE}/libpcre.1.dylib" "${EXTRA_STAGE}/libSystem64.dylib"
+chmod 0755 "${EXTRA_STAGE}/ios18_eco3_64"
+echo "  /extra/ios18_eco3_64: $(wc -c < "${EXTRA_STAGE}/ios18_eco3_64") bytes (arm64 DSC nettle/cares/uci/jf eco3_64)"
+
+# Genuine signed dynamic arm64e PIE (/extra/ios18_e64 + /extra/ios18_e64_lib.dylib, ptr_fmt=12 AUTH_BIND/AUTH_REBASE) (#552)
+clang -target arm64e-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_e64_lib.c" -o "${STAGE_DIR}/ios18_e64_lib.o"
+ld -arch arm64e -platform_version ios 18.0 18.0 -dylib \
+  -install_name /usr/lib/system/libsystem_kernel.dylib -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_e64_lib.dylib" "${STAGE_DIR}/ios18_e64_lib.o" 2>/dev/null
+clang -target arm64e-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -c "${IOS_DIR}/extra/ios18_e64.c" -o "${STAGE_DIR}/ios18_e64.o"
+ld -arch arm64e -platform_version ios 18.0 18.0 -execute -pie -e _main -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_e64" "${STAGE_DIR}/ios18_e64.o" "${EXTRA_STAGE}/ios18_e64_lib.dylib" 2>/dev/null
+python3 -c '
+import sys
+old = b"/usr/lib/system/libsystem_kernel.dylib"
+new = b"/extra/ios18_e64_lib.dylib"
+pad = new + b"\x00" * (len(old) - len(new))
+for p in sys.argv[1:]:
+    b = bytearray(open(p, "rb").read())
+    assert old in b, f"marker missing in {p}"
+    open(p, "wb").write(b.replace(old, pad, 1))
+' "${EXTRA_STAGE}/ios18_e64_lib.dylib" "${EXTRA_STAGE}/ios18_e64"
+chmod 0755 "${EXTRA_STAGE}/ios18_e64_lib.dylib" "${EXTRA_STAGE}/ios18_e64"
+echo "  /extra/ios18_e64_lib.dylib: $(wc -c < "${EXTRA_STAGE}/ios18_e64_lib.dylib") bytes (arm64e AUTH_REBASE dylib)"
+echo "  /extra/ios18_e64: $(wc -c < "${EXTRA_STAGE}/ios18_e64") bytes (arm64e dynamic PIE ptr_fmt=12)"
+
+# Native 32-bit armv7 dynamic PIE with ld64-emitted LC_BUILD_VERSION(PLATFORM_IOS=2, minos=18.0, sdk=18.0) (#552)
+# Links against staging-only v7_libSystem.B.dylib (NOT copied to EXRD; mockfs supplies real /usr/lib/libSystem.B.dylib)
+V7_DYN_CFLAGS=(
+  -target armv7-apple-ios10.0 -marm -Oz -fno-jump-tables -ffixed-r9
+  -ffreestanding -fno-stack-protector -fno-builtin -mno-unaligned-access
+  -mno-implicit-float -Xclang -target-feature -Xclang -neon -Wno-inline-asm
+)
+clang "${V7_DYN_CFLAGS[@]}" -fPIC -c "${IOS_DIR}/libSystem/libsys.c" -o "${STAGE_DIR}/v7_libsys.o"
+ld -arch armv7 -platform_version ios 10.0 10.0 -dylib \
+  -install_name /usr/lib/system/libsystem_kernel.dylib \
+  -no_encryption -no_warn_inits -segalign 0x1000 \
+  -o "${STAGE_DIR}/v7_libSystem.B.dylib" "${STAGE_DIR}/v7_libsys.o" 2>/dev/null
+python3 -c '
+import sys
+p = sys.argv[1]
+b = bytearray(open(p, "rb").read())
+old = b"/usr/lib/system/libsystem_kernel.dylib"
+new = b"/usr/lib/libSystem.B.dylib"
+assert old in b, "install_name marker not found"
+open(p, "wb").write(b.replace(old, new + b"\x00" * (len(old) - len(new)), 1))
+' "${STAGE_DIR}/v7_libSystem.B.dylib"
+clang "${V7_DYN_CFLAGS[@]}" -fPIE -c "${IOS_DIR}/extra/ios18_v7k_dyn.c" -o "${STAGE_DIR}/ios18_v7k_dyn.o"
+ld -arch armv7 -platform_version ios 18.0 18.0 -execute -pie -no_fixup_chains -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_v7k_dyn" "${STAGE_DIR}/ios18_v7k_dyn.o" "${STAGE_DIR}/v7_libSystem.B.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_v7k_dyn"
+check_no_blx "ios18_v7k_dyn" "${EXTRA_STAGE}/ios18_v7k_dyn"
+echo "  /extra/ios18_v7k_dyn: $(wc -c < "${EXTRA_STAGE}/ios18_v7k_dyn") bytes (armv7 dynamic PIE native iOS 18.0, 0-blx)"
+
+# Sign all thin arm64/arm64e Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#552)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
   bn="$(basename "${bin}")"
   case "${bn}" in
-    *.dylib|ios18_univ|ios18_v7k) continue ;;
+    *.dylib|ios18_univ|ios18_v7k|ios18_v7k_dyn) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ] || [ "${bn}" = "ios18_eco3_64" ] || [ "${bn}" = "ios18_e64" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
   fi
 done
-for plug in ios18_plug64.dylib ios18_hook64.dylib; do
+for plug in ios18_plug64.dylib ios18_hook64.dylib ios18_e64_lib.dylib; do
   python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64)"
+echo "  LC_CODE_SIGNATURE: signed all thin arm64/arm64e executables + 3 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64/eco3_64/e64)"
 
-# True iOS 18 shared-cache-only layout (#546..#551): drop all 20 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546..#552): drop all 24 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
       "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
@@ -1513,7 +2031,9 @@ rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/libyaml-0.2.dylib" "${EXTRA_STAGE}/liblzma.5.dylib" \
       "${EXTRA_STAGE}/libsodium.23.dylib" "${EXTRA_STAGE}/libucode.dylib" \
       "${EXTRA_STAGE}/libmd.0.dylib" "${EXTRA_STAGE}/libjansson.4.dylib" \
-      "${EXTRA_STAGE}/libev.4.dylib" "${EXTRA_STAGE}/libubox.dylib"
+      "${EXTRA_STAGE}/libev.4.dylib" "${EXTRA_STAGE}/libubox.dylib" \
+      "${EXTRA_STAGE}/libnettle.8.dylib" "${EXTRA_STAGE}/libcares.2.dylib" \
+      "${EXTRA_STAGE}/libuci.dylib" "${EXTRA_STAGE}/libjsonfilter.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

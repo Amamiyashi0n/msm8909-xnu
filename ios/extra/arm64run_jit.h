@@ -128,6 +128,7 @@ struct a64_jit_ctx {
 #define A64J_O_PC_REL   ((uint32_t)(__builtin_offsetof(struct arm64_vm, pc) - __builtin_offsetof(struct arm64_vm, sp)))
 #define A64J_O_NZCV_REL ((uint32_t)(__builtin_offsetof(struct arm64_vm, nzcv) - __builtin_offsetof(struct arm64_vm, sp)))
 #define A64J_VM_SP_OFF  ((uint32_t)__builtin_offsetof(struct arm64_vm, sp))
+#define A64J_VM_V_OFF   ((uint32_t)__builtin_offsetof(struct arm64_vm, v))
 
 #define A64J_JS_STK_BL  0u
 #define A64J_JS_STK_BH  4u
@@ -1417,19 +1418,104 @@ static inline int a64_jit_emit_op(
 		return 1;
 	}
 
-	/* ADC / ADCS / SBC / SBCS 64-bit */
-	if ((insn & 0x9fe0fc00u) == 0x9a000000u) {
-		uint32_t is_sub = (insn >> 30) & 1u, setf = (insn >> 29) & 1u;
+	/* ADC / ADCS / SBC / SBCS 32-bit & 64-bit (#552 JIT v5) */
+	if ((insn & 0x9fe0fc00u) == 0x9a000000u || (insn & 0x9fe0fc00u) == 0x1a000000u) {
+		uint32_t is64 = insn >> 31, is_sub = (insn >> 30) & 1u, setf = (insn >> 29) & 1u;
 		uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
 		j_load_g64(e, rn, JR6, JR7, 0);
 		j_load_g64(e, rm, JR8, JR9, 0);
 		j_ldr_imm(e, JC_AL, JR12, JR10, A64J_O_NZCV_REL);
 		j_msr_apsr_f(e, JR12);
-		j_dp_reg(e, JC_AL, is_sub ? JOP_SBC : JOP_ADC, 1u, JR6, JR6, JR8);
-		j_dp_reg(e, JC_AL, is_sub ? JOP_SBC : JOP_ADC, setf, JR7, JR7, JR9);
-		if (setf) j_save_nzcv64(e, JR6, JR7);
-		if (rd < 31u) j_store_g64(e, rd, JR6, JR7, 0);
+		if (is64) {
+			j_dp_reg(e, JC_AL, is_sub ? JOP_SBC : JOP_ADC, 1u, JR6, JR6, JR8);
+			j_dp_reg(e, JC_AL, is_sub ? JOP_SBC : JOP_ADC, setf, JR7, JR7, JR9);
+			if (setf) j_save_nzcv64(e, JR6, JR7);
+			if (rd < 31u) j_store_g64(e, rd, JR6, JR7, 0);
+		} else {
+			j_dp_reg(e, JC_AL, is_sub ? JOP_SBC : JOP_ADC, setf, JR6, JR6, JR8);
+			if (setf) j_save_nzcv32(e);
+			if (rd < 31u) j_store_g32z(e, rd, JR6, 0);
+		}
 		return 1;
+	}
+
+	/* AdvSIMD AND / BIC / ORR / ORN / EOR 8B/16B (#552 JIT v5) */
+	if ((insn & 0x9f20fc00u) == 0x0e201c00u) {
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, size = (insn >> 22) & 3u;
+		if (!u || size == 0u) {
+			uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+			uint32_t nw = q ? 4u : 2u;
+			for (uint32_t k = 0u; k < nw; k++) {
+				j_ldr_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rn * 16u + k * 4u);
+				j_ldr_imm(e, JC_AL, JR8, JR4, A64J_VM_V_OFF + rm * 16u + k * 4u);
+				if (!u && size == 0u) j_dp_reg(e, JC_AL, JOP_AND, 0u, JR6, JR6, JR8);
+				else if (!u && size == 1u) j_dp_reg(e, JC_AL, JOP_BIC, 0u, JR6, JR6, JR8);
+				else if (!u && size == 2u) j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
+				else if (!u && size == 3u) {
+					j_dp_reg(e, JC_AL, JOP_MVN, 0u, JR8, 0u, JR8);
+					j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
+				} else {
+					j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR6, JR6, JR8);
+				}
+				j_str_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rd * 16u + k * 4u);
+			}
+			if (!q) {
+				j_movi32(e, JR12, 0u);
+				j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 8u);
+				j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 12u);
+			}
+			return 1;
+		}
+	}
+
+	/* AdvSIMD NOT / MVN 8B/16B (#552 JIT v5) */
+	if ((insn & 0xbffffc00u) == 0x2e205800u) {
+		uint32_t q = (insn >> 30) & 1u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+		uint32_t nw = q ? 4u : 2u;
+		for (uint32_t k = 0u; k < nw; k++) {
+			j_ldr_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rn * 16u + k * 4u);
+			j_dp_reg(e, JC_AL, JOP_MVN, 0u, JR6, 0u, JR6);
+			j_str_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rd * 16u + k * 4u);
+		}
+		if (!q) {
+			j_movi32(e, JR12, 0u);
+			j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 8u);
+			j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 12u);
+		}
+		return 1;
+	}
+
+	/* AdvSIMD ADD / SUB 2S/4S/2D (#552 JIT v5) */
+	if ((insn & 0x9f20fc00u) == 0x0e208400u) {
+		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, size = (insn >> 22) & 3u;
+		uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+		if (size == 2u) {
+			uint32_t nw = q ? 4u : 2u;
+			for (uint32_t k = 0u; k < nw; k++) {
+				j_ldr_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rn * 16u + k * 4u);
+				j_ldr_imm(e, JC_AL, JR8, JR4, A64J_VM_V_OFF + rm * 16u + k * 4u);
+				j_dp_reg(e, JC_AL, u ? JOP_SUB : JOP_ADD, 0u, JR6, JR6, JR8);
+				j_str_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rd * 16u + k * 4u);
+			}
+			if (!q) {
+				j_movi32(e, JR12, 0u);
+				j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 8u);
+				j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 12u);
+			}
+			return 1;
+		} else if (size == 3u && q == 1u) {
+			for (uint32_t l = 0u; l < 2u; l++) {
+				j_ldr_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rn * 16u + l * 8u);
+				j_ldr_imm(e, JC_AL, JR7, JR4, A64J_VM_V_OFF + rn * 16u + l * 8u + 4u);
+				j_ldr_imm(e, JC_AL, JR8, JR4, A64J_VM_V_OFF + rm * 16u + l * 8u);
+				j_ldr_imm(e, JC_AL, JR9, JR4, A64J_VM_V_OFF + rm * 16u + l * 8u + 4u);
+				j_dp_reg(e, JC_AL, u ? JOP_SUB : JOP_ADD, 1u, JR6, JR6, JR8);
+				j_dp_reg(e, JC_AL, u ? JOP_SBC : JOP_ADC, 0u, JR7, JR7, JR9);
+				j_str_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rd * 16u + l * 8u);
+				j_str_imm(e, JC_AL, JR7, JR4, A64J_VM_V_OFF + rd * 16u + l * 8u + 4u);
+			}
+			return 1;
+		}
 	}
 
 	/* CSEL / CSINC / CSINV / CSNEG (32/64) */

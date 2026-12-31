@@ -446,6 +446,16 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 		return "/extra/libev.4.dylib";
 	if (a64_streq(name, "/usr/lib/libubox.dylib"))
 		return "/extra/libubox.dylib";
+	if (a64_streq(name, "/usr/lib/libnettle.8.dylib") ||
+	    a64_streq(name, "/usr/lib/libnettle.dylib"))
+		return "/extra/libnettle.8.dylib";
+	if (a64_streq(name, "/usr/lib/libcares.2.dylib") ||
+	    a64_streq(name, "/usr/lib/libcares.dylib"))
+		return "/extra/libcares.2.dylib";
+	if (a64_streq(name, "/usr/lib/libuci.dylib"))
+		return "/extra/libuci.dylib";
+	if (a64_streq(name, "/usr/lib/libjsonfilter.dylib"))
+		return "/extra/libjsonfilter.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";
