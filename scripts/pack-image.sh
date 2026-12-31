@@ -587,7 +587,110 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/lib
 strip -x "${EXTRA_STAGE}/libjson-c.dylib" 2>/dev/null || true
 echo "  /extra/libjson-c.dylib: $(wc -c < "${EXTRA_STAGE}/libjson-c.dylib") bytes (unmodified upstream json-c 0.15)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 9 system dylibs (#545/#547/#548)
+# Unmodified upstream nghttp2 1.44.0 (/usr/lib/libnghttp2.14.dylib) inside shared cache (#549)
+NGHTTP2_TARBALL="${NGHTTP2_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/nghttp2-1.44.0.tar.xz}"
+NGHTTP2_SHA256="5699473b29941e8dafed10de5c8cb37a3581edf62ba7d04b911ca247d4de3c5d"
+test -f "${NGHTTP2_TARBALL}" || { echo "[ERROR] nghttp2 1.44.0 tarball missing: ${NGHTTP2_TARBALL}" >&2; exit 1; }
+echo "${NGHTTP2_SHA256}  ${NGHTTP2_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/h2_inc" "${STAGE_DIR}/ng_build" "${STAGE_DIR}/ng_obj"
+mkdir -p "${STAGE_DIR}/h2_inc/nghttp2" "${STAGE_DIR}/ng_build" "${STAGE_DIR}/ng_obj"
+tar -xJf "${NGHTTP2_TARBALL}" -C "${STAGE_DIR}/ng_build"
+NG_SRC="${STAGE_DIR}/ng_build/nghttp2-1.44.0"
+sed -e 's/@PACKAGE_VERSION@/1.44.0/g' -e 's/@PACKAGE_VERSION_NUM@/0x012c00/g' \
+  "${NG_SRC}/lib/includes/nghttp2/nghttp2ver.h.in" > "${STAGE_DIR}/h2_inc/nghttp2/nghttp2ver.h"
+cat > "${STAGE_DIR}/h2_inc/config.h" <<'NGCFG'
+#define NGHTTP2_NO_SSIZE_T 0
+#define htons(x) __builtin_bswap16((unsigned short)(x))
+#define ntohs(x) __builtin_bswap16((unsigned short)(x))
+#define htonl(x) __builtin_bswap32((unsigned int)(x))
+#define ntohl(x) __builtin_bswap32((unsigned int)(x))
+NGCFG
+NG_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -DBUILDING_NGHTTP2 -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/h2_inc" -I"${NG_SRC}/lib/includes" -I"${NG_SRC}/lib"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in "${NG_SRC}/lib/"nghttp2_*.c; do
+  bn="$(basename "${f}" .c)"
+  clang "${NG_CFLAGS[@]}" -c "${f}" -o "${STAGE_DIR}/ng_obj/${bn}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libnghttp2.14.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libnghttp2.14.dylib" "${STAGE_DIR}/ng_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libnghttp2.14.dylib" 2>/dev/null || true
+echo "  /extra/libnghttp2.14.dylib: $(wc -c < "${EXTRA_STAGE}/libnghttp2.14.dylib") bytes (unmodified upstream nghttp2 1.44.0)"
+
+# Unmodified upstream zstd 1.5.2 (/usr/lib/libzstd.1.dylib) inside shared cache (#549)
+ZSTD_TARBALL="${ZSTD_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/zstd-1.5.2.tar.gz}"
+ZSTD_SHA256="7c42d56fac126929a6a85dbc73ff1db2411d04f104fae9bdea51305663a83fd0"
+test -f "${ZSTD_TARBALL}" || { echo "[ERROR] zstd 1.5.2 tarball missing: ${ZSTD_TARBALL}" >&2; exit 1; }
+echo "${ZSTD_SHA256}  ${ZSTD_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/zstd_build" "${STAGE_DIR}/zstd_obj"
+mkdir -p "${STAGE_DIR}/zstd_build" "${STAGE_DIR}/zstd_obj"
+tar -xzf "${ZSTD_TARBALL}" -C "${STAGE_DIR}/zstd_build"
+ZSTD_SRC="${STAGE_DIR}/zstd_build/zstd-1.5.2/lib"
+ZSTD_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w
+  -DZSTD_DISABLE_ASM -DZSTD_LEGACY_SUPPORT=0 -DHUF_FORCE_DECOMPRESS_X1 -DZSTD_FORCE_DECOMPRESS_SEQUENCES_SHORT
+  -isystem "${CLANG_RES_INC}" -I"${ZSTD_SRC}" -I"${ZSTD_SRC}/common"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in "${ZSTD_SRC}/common/"*.c "${ZSTD_SRC}/compress/"*.c "${ZSTD_SRC}/decompress/"*.c; do
+  bn="$(basename "${f}" .c)"
+  case "${bn}" in pool|threading|zstdmt_compress) continue ;; esac
+  clang "${ZSTD_CFLAGS[@]}" -c "${f}" -o "${STAGE_DIR}/zstd_obj/${bn}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libzstd.1.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libzstd.1.dylib" "${STAGE_DIR}/zstd_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libzstd.1.dylib" 2>/dev/null || true
+echo "  /extra/libzstd.1.dylib: $(wc -c < "${EXTRA_STAGE}/libzstd.1.dylib") bytes (unmodified upstream zstd 1.5.2)"
+
+# Unmodified upstream pcre 8.45 (/usr/lib/libpcre.1.dylib) inside shared cache (#549)
+PCRE_TARBALL="${PCRE_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/pcre-8.45.tar.bz2}"
+PCRE_SHA256="4dae6fdcd2bb0bb6c37b5f97c33c2be954da743985369cddac3546e3218bffb8"
+test -f "${PCRE_TARBALL}" || { echo "[ERROR] pcre 8.45 tarball missing: ${PCRE_TARBALL}" >&2; exit 1; }
+echo "${PCRE_SHA256}  ${PCRE_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/pcre_build" "${STAGE_DIR}/pcre_obj" "${STAGE_DIR}/pcre_inc"
+mkdir -p "${STAGE_DIR}/pcre_build" "${STAGE_DIR}/pcre_obj" "${STAGE_DIR}/pcre_inc"
+tar -xjf "${PCRE_TARBALL}" -C "${STAGE_DIR}/pcre_build"
+PCRE_SRC="${STAGE_DIR}/pcre_build/pcre-8.45"
+cp "${PCRE_SRC}/pcre.h.generic" "${STAGE_DIR}/pcre_inc/pcre.h"
+cp "${PCRE_SRC}/pcre_chartables.c.dist" "${STAGE_DIR}/pcre_inc/pcre_chartables.c"
+cat > "${STAGE_DIR}/pcre_inc/config.h" <<'PCCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_LIMITS_H 1
+#define HAVE_STRING_H 1
+#define HAVE_MEMMOVE 1
+#define HAVE_STRERROR 1
+#define LINK_SIZE 2
+#define MATCH_LIMIT 10000000
+#define MATCH_LIMIT_RECURSION 10000000
+#define NEWLINE 10
+#define MAX_NAME_SIZE 32
+#define MAX_NAME_COUNT 10000
+#define PARENS_NEST_LIMIT 250
+#define POSIX_MALLOC_THRESHOLD 10
+#define PCRE_STATIC 0
+#define SUPPORT_PCRE8 1
+PCCFG
+PCRE_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/pcre_inc" -I"${PCRE_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in pcre_byte_order pcre_compile pcre_config pcre_dfa_exec pcre_exec pcre_fullinfo pcre_get pcre_globals pcre_maketables pcre_newline pcre_ord2utf8 pcre_refcount pcre_string_utils pcre_study pcre_tables pcre_ucd pcre_valid_utf8 pcre_version pcre_xclass; do
+  clang "${PCRE_CFLAGS[@]}" -c "${PCRE_SRC}/${f}.c" -o "${STAGE_DIR}/pcre_obj/${f}.o"
+done
+clang "${PCRE_CFLAGS[@]}" -c "${STAGE_DIR}/pcre_inc/pcre_chartables.c" -o "${STAGE_DIR}/pcre_obj/pcre_chartables.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libpcre.1.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libpcre.1.dylib" "${STAGE_DIR}/pcre_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libpcre.1.dylib" 2>/dev/null || true
+echo "  /extra/libpcre.1.dylib: $(wc -c < "${EXTRA_STAGE}/libpcre.1.dylib") bytes (unmodified upstream pcre 8.45)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 12 system dylibs (#545/#547/#548/#549)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -598,10 +701,13 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/libmbedtls.dylib" \
   "${EXTRA_STAGE}/libbz2.1.0.dylib" \
   "${EXTRA_STAGE}/libexpat.1.dylib" \
-  "${EXTRA_STAGE}/libjson-c.dylib"
+  "${EXTRA_STAGE}/libjson-c.dylib" \
+  "${EXTRA_STAGE}/libnghttp2.14.dylib" \
+  "${EXTRA_STAGE}/libzstd.1.dylib" \
+  "${EXTRA_STAGE}/libpcre.1.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
 
-# Real bundle Info.plist parsed by NSBundle.mainBundle (#548)
+# Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549)
 cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -616,7 +722,7 @@ cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>MSM8909SharedCacheCount</key>
-	<string>9</string>
+	<string>12</string>
 </dict>
 </plist>
 PLIST
@@ -696,7 +802,21 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_stri
 chmod 0755 "${EXTRA_STAGE}/ios18_eco2_64"
 echo "  /extra/ios18_eco2_64: $(wc -c < "${EXTRA_STAGE}/ios18_eco2_64") bytes (arm64 Info.plist/bz2/expat/json-c/LV eco2_64)"
 
-# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547/#548)
+# Real HTTP/2 multiplexed client/server (nghttp2 1.44.0) + zstd 1.5.2 + pcre 8.45 + MSHookFunction (#549)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -w \
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/h2_inc" -I"${NG_SRC}/lib/includes" -I"${ZSTD_SRC}" \
+  -I"${STAGE_DIR}/pcre_inc" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_h2_64.c" -o "${STAGE_DIR}/ios18_h2_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_h2_64" "${STAGE_DIR}/ios18_h2_64.o" \
+  "${EXTRA_STAGE}/libnghttp2.14.dylib" "${EXTRA_STAGE}/libzstd.1.dylib" "${EXTRA_STAGE}/libpcre.1.dylib" \
+  "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+chmod 0755 "${EXTRA_STAGE}/ios18_h2_64"
+echo "  /extra/ios18_h2_64: $(wc -c < "${EXTRA_STAGE}/ios18_h2_64") bytes (arm64 DSC nghttp2/zstd/pcre h2_64)"
+
+# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547/#548/#549)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
@@ -704,7 +824,7 @@ for bin in "${EXTRA_STAGE}"/ios18_*; do
   case "${bn}" in
     *.dylib|ios18_univ) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
@@ -713,14 +833,15 @@ done
 for plug in ios18_plug64.dylib ios18_hook64.dylib; do
   python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64)"
+echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64)"
 
-# True iOS 18 shared-cache-only layout (#546/#547/#548): drop all 9 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546..#549): drop all 12 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
       "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
       "${EXTRA_STAGE}/libbz2.1.0.dylib" "${EXTRA_STAGE}/libexpat.1.dylib" \
-      "${EXTRA_STAGE}/libjson-c.dylib"
+      "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libnghttp2.14.dylib" \
+      "${EXTRA_STAGE}/libzstd.1.dylib" "${EXTRA_STAGE}/libpcre.1.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

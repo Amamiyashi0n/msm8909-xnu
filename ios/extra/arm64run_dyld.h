@@ -415,6 +415,15 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 		return "/extra/libexpat.1.dylib";
 	if (a64_streq(name, "/usr/lib/libjson-c.dylib"))
 		return "/extra/libjson-c.dylib";
+	if (a64_streq(name, "/usr/lib/libnghttp2.14.dylib") ||
+	    a64_streq(name, "/usr/lib/libnghttp2.dylib"))
+		return "/extra/libnghttp2.14.dylib";
+	if (a64_streq(name, "/usr/lib/libzstd.1.dylib") ||
+	    a64_streq(name, "/usr/lib/libzstd.dylib"))
+		return "/extra/libzstd.1.dylib";
+	if (a64_streq(name, "/usr/lib/libpcre.1.dylib") ||
+	    a64_streq(name, "/usr/lib/libpcre.dylib"))
+		return "/extra/libpcre.1.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";

@@ -12,7 +12,7 @@ PAGE = 0x1000
 HDR_SIZE = 0x1000
 MAPPING_OFF = 0x200
 IMAGES_OFF = 0x280
-STRINGS_OFF = 0x400
+STRINGS_OFF = 0x480
 
 def page_up(n: int) -> int:
     return (n + PAGE - 1) & ~(PAGE - 1)
@@ -35,8 +35,8 @@ def macho_vm_span(data: bytes) -> int:
     return page_up(hi - lo)
 
 def main() -> int:
-    if len(sys.argv) < 6 or len(sys.argv) > 11:
-        print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [libz] [libmbedtls] [libbz2] [libexpat] [libjson-c]", file=sys.stderr)
+    if len(sys.argv) < 6 or len(sys.argv) > 14:
+        print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [libz] [libmbedtls] [libbz2] [libexpat] [libjson-c] [libnghttp2] [libzstd] [libpcre]", file=sys.stderr)
         return 2
     out_path = sys.argv[1]
     opt_names = [
@@ -45,6 +45,9 @@ def main() -> int:
         "/usr/lib/libbz2.1.0.dylib",
         "/usr/lib/libexpat.1.dylib",
         "/usr/lib/libjson-c.dylib",
+        "/usr/lib/libnghttp2.14.dylib",
+        "/usr/lib/libzstd.1.dylib",
+        "/usr/lib/libpcre.1.dylib",
     ]
     specs = [
         ("/usr/lib/libSystem.B.dylib", sys.argv[2]),

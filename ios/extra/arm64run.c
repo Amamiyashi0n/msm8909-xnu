@@ -68,7 +68,7 @@ int64_t __divdi3(int64_t a, int64_t b) {
 #define A64_HC_IMAGE_SLIDE      0x18000du
 #define A64_HC_ICACHE_INVAL     0x18000eu
 
-#define A64_DYLIB_BUF_STRIDE    393216u /* 384 KB per dylib */
+#define A64_DYLIB_BUF_STRIDE    458752u /* 448 KB per dylib (fits zstd 1.5.2) */
 #define A64_MAX_THREADS         8u
 #define A64_RTLD_DEFAULT        0xfffffffffffffffeull
 #define A64_DLADDR_BASE         0x0000007ffe000000ull
@@ -1388,10 +1388,24 @@ static void jit_sync_seg(struct a64_jit_ctx *jc, const struct arm64_vm *vm, uint
 		jc->js.stk_host    = (uint32_t)vm->last_host;
 		jc->js.stk_ep      = ep;
 	} else {
-		jc->js.d0_base_lo = (uint32_t)lbase;
-		jc->js.d0_base_hi = (uint32_t)(lbase >> 32);
-		jc->js.d0_end_lo  = (uint32_t)lend;
-		jc->js.d0_host    = (uint32_t)vm->last_host;
+		uint32_t nb_lo = (uint32_t)lbase, nb_hi = (uint32_t)(lbase >> 32);
+		uint32_t ne_lo = (uint32_t)lend,  nh = (uint32_t)vm->last_host;
+		if (jc->js.d0_ep == ep && jc->js.d0_base_lo == nb_lo && jc->js.d0_base_hi == nb_hi && jc->js.d0_end_lo == ne_lo) {
+			jc->js.d0_host = nh; jc->js.d0_prot = vm->last_prot;
+			return;
+		}
+		if (jc->js.d0_ep == ep && jc->js.d0_end_lo > jc->js.d0_base_lo) {
+			jc->js.d1_base_lo = jc->js.d0_base_lo;
+			jc->js.d1_base_hi = jc->js.d0_base_hi;
+			jc->js.d1_end_lo  = jc->js.d0_end_lo;
+			jc->js.d1_host    = jc->js.d0_host;
+			jc->js.d1_prot    = jc->js.d0_prot;
+			jc->js.d1_ep      = jc->js.d0_ep;
+		}
+		jc->js.d0_base_lo = nb_lo;
+		jc->js.d0_base_hi = nb_hi;
+		jc->js.d0_end_lo  = ne_lo;
+		jc->js.d0_host    = nh;
 		jc->js.d0_prot    = vm->last_prot;
 		jc->js.d0_ep      = ep;
 	}
@@ -1478,7 +1492,7 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 		ep = sh->vm_epoch ? sh->vm_epoch : 1u;
 		if (vm->last_vmaddr >= A64_STACK_BASE && vm->last_vmaddr < A64_STACK_BASE + 0x01000000ull)
 			jit_sync_seg(jc, vm, ep, 1);
-		else if (jc->js.exit_kind == 2u || vm->last_vmaddr >= 0x100000000ull)
+		else if (jc->js.exit_kind == 2u)
 			jit_sync_seg(jc, vm, ep, 0);
 	}
 	return vm->exit_code;

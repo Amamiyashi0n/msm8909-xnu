@@ -7,8 +7,8 @@
  * resolves system dylibs directly out of the contiguous cache payload.
  */
 #define A64_DSC_BASE    0x0000000180000000ull
-#define A64_DSC_MAX_SZ  (1792u * 1024u)
-#define A64_DSC_MAX_IMG 12u
+#define A64_DSC_MAX_SZ  (3072u * 1024u)
+#define A64_DSC_MAX_IMG 16u
 
 struct a64_dsc_entry {
 	uint64_t cache_va;
