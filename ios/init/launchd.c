@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 31 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#549) */
-	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[31] = {
+	/* Transparent kernel execve() of 32 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#550) */
+	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[32] = {
 		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u, 0u },
 		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u, 0u },
 		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu, 0u },
@@ -287,6 +287,7 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_cs64",       "IOS18_CS64_KERNEL_OK!",       0x18u, 0u }, /* wave 4 core 3: LC_CODE_SIGNATURE/csops/zlib (#547) */
 		{ "/extra/ios18_eco2_64",    "IOS18_ECO2_KERNEL_OK!",       0x18u, 0u }, /* wave 4 core 3: Info.plist/bz2/expat/json-c/LV (#548) */
 		{ "/extra/ios18_h2_64",      "IOS18_H2_KERNEL_OK!",         0x18u, 0u }, /* wave 4 core 0: nghttp2/zstd/pcre (#549) */
+		{ "/extra/ios18_js64",       "IOS18_JS_KERNEL_OK!",         0x18u, 0u }, /* wave 4 core 1: ucode/sodium/lzma/yaml (#550) */
 	};
 	for (uint32_t i = 0u; i < 13u; i++) {
 		int32_t ic64 = 0;
@@ -304,8 +305,8 @@ static void run_extra_msh_smoke(void) {
 	}
 	/* Run heavy guests in 4 SMP waves across 4 Cortex-A7 cores (fb0 serialized via /tmp/.fb0.lk flock) */
 	for (uint8_t w = 1u; w <= 4u; w++) {
-		int pids[6]; uint32_t idxs[6]; uint32_t np = 0u;
-		for (uint32_t i = 13u; i < 31u; i++) {
+		int pids[7]; uint32_t idxs[7]; uint32_t np = 0u;
+		for (uint32_t i = 13u; i < 32u; i++) {
 			if ((k_arm64[i].fl & 3u) != (w & 3u)) continue;
 			if (w == 4u && i < 25u) continue;
 			if (w < 4u && i >= 25u) continue;
@@ -324,7 +325,18 @@ static void run_extra_msh_smoke(void) {
 		for (uint32_t k = 0u; k < np; k++) {
 			int st64 = 0;
 			sys4(7, (uint32_t)pids[k], (uint32_t)&st64, 0, 0);
-			if (((st64 >> 8) & 0xffu) == (uint32_t)k_arm64[idxs[k]].rc) con_puts(k_arm64[idxs[k]].banner);
+			if (((st64 >> 8) & 0xffu) == (uint32_t)k_arm64[idxs[k]].rc) {
+				con_puts(k_arm64[idxs[k]].banner);
+			} else {
+				const char *hx = "0123456789abcdef";
+				char fb[24];
+				fb[0]='W'; fb[1]='4'; fb[2]='F'; fb[3]='_';
+				uint32_t ix = idxs[k], sv = (uint32_t)st64;
+				fb[4] = hx[(ix >> 4) & 0xfu]; fb[5] = hx[ix & 0xfu]; fb[6] = '=';
+				for (int q = 0; q < 8; q++) fb[7 + q] = hx[(sv >> (28 - 4 * q)) & 0xfu];
+				fb[15] = '!'; fb[16] = 0;
+				con_puts(fb);
+			}
 		}
 	}
 	int32_t icm = 0;

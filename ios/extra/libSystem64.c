@@ -894,12 +894,12 @@ typedef struct ios18_file {
 	uint8_t eof;
 	uint8_t err;
 	uint8_t unget_v;
-	int unget_c;
+	uint8_t unget_c[4];
 } FILE;
 static FILE g_files[16];
-static FILE g_std_in = { 0, 1, 0, 0, 0, 0 };
-static FILE g_std_out = { 1, 1, 0, 0, 0, 0 };
-static FILE g_std_err = { 2, 1, 0, 0, 0, 0 };
+static FILE g_std_in = { 0, 1, 0, 0, 0, { 0, 0, 0, 0 } };
+static FILE g_std_out = { 1, 1, 0, 0, 0, { 0, 0, 0, 0 } };
+static FILE g_std_err = { 2, 1, 0, 0, 0, { 0, 0, 0, 0 } };
 FILE *__stdinp = &g_std_in;
 FILE *__stdoutp = &g_std_out;
 FILE *__stderrp = &g_std_err;
@@ -935,7 +935,7 @@ int fclose(FILE *fp) {
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *fp) {
 	if (!fp || !ptr || size == 0 || nmemb == 0) return 0;
 	size_t want = size * nmemb, got = 0; uint8_t *dst = (uint8_t *)ptr;
-	if (fp->unget_v && want > 0) { dst[got++] = (uint8_t)fp->unget_c; fp->unget_v = 0u; }
+	while (fp->unget_v > 0u && got < want) { dst[got++] = fp->unget_c[--fp->unget_v]; }
 	while (got < want) {
 		long r = sys_read(fp->fd, dst + got, want - got);
 		if (r < 0) { fp->err = 1u; break; }
@@ -5245,9 +5245,8 @@ void *mmap(void *addr, size_t len, int prot, int flags, int fd, long off) {
 int munmap(void *addr, size_t len) { return sys_munmap(addr, len); }
 int mprotect(void *addr, size_t len, int prot) { return sys_mprotect(addr, len, prot); }
 int ungetc(int c, FILE *fp) {
-	if (!fp || c == -1 || fp->unget_v) return -1;
-	fp->unget_c = (uint8_t)c;
-	fp->unget_v = 1u;
+	if (!fp || c == -1 || fp->unget_v >= 4u) return -1;
+	fp->unget_c[fp->unget_v++] = (uint8_t)c;
 	fp->eof = 0u;
 	return (int)(uint8_t)c;
 }

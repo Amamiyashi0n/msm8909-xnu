@@ -424,6 +424,17 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 	if (a64_streq(name, "/usr/lib/libpcre.1.dylib") ||
 	    a64_streq(name, "/usr/lib/libpcre.dylib"))
 		return "/extra/libpcre.1.dylib";
+	if (a64_streq(name, "/usr/lib/libyaml-0.2.dylib") ||
+	    a64_streq(name, "/usr/lib/libyaml.dylib"))
+		return "/extra/libyaml-0.2.dylib";
+	if (a64_streq(name, "/usr/lib/liblzma.5.dylib") ||
+	    a64_streq(name, "/usr/lib/liblzma.dylib"))
+		return "/extra/liblzma.5.dylib";
+	if (a64_streq(name, "/usr/lib/libsodium.23.dylib") ||
+	    a64_streq(name, "/usr/lib/libsodium.dylib"))
+		return "/extra/libsodium.23.dylib";
+	if (a64_streq(name, "/usr/lib/libucode.dylib"))
+		return "/extra/libucode.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";

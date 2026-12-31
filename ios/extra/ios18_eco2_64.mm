@@ -86,7 +86,7 @@ static int phase1_bundle_plist(void) {
 	if (!bid || ios18_strcmp([bid UTF8String], "com.msm8909.ios18.runtime") != 0) return -2;
 	if (!dn  || ios18_strcmp([dn UTF8String], "MSM8909 iOS 18") != 0) return -3;
 	if (!ver || ios18_strcmp([ver UTF8String], "18.0") != 0) return -4;
-	if (!cnt || ios18_strcmp([cnt UTF8String], "12") != 0) return -5;
+	if (!cnt || ios18_strcmp([cnt UTF8String], "16") != 0) return -5;
 	con_puts("IOS18_ECO2_BUNDLE_OK!");
 	return 0;
 }

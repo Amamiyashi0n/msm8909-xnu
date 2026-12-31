@@ -84,7 +84,7 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[4194304]; /* 4.0 MB */
+static uint8_t g_img_arena[5242880]; /* 5.0 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
 static uint8_t g_mmap_pool[2097152]; /* 2.0 MB */
@@ -1460,7 +1460,12 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 		if (__builtin_expect(ent->gpc == pc && ent->gen == jc->gen && ent->host_fn != 0u, 1)) {
 			uint64_t rem64 = vm->max_steps - vm->steps;
 			uint32_t budget = (rem64 > A64_JIT_SLICE_MAX) ? A64_JIT_SLICE_MAX : (uint32_t)rem64;
-			jc->js.ep = ep;
+			if (__builtin_expect(jc->js.ep != ep, 0)) {
+				jc->js.stk_end_lo = 0u; jc->js.stk_base_lo = 1u;
+				jc->js.d0_end_lo = 0u;  jc->js.d0_base_lo = 1u;
+				jc->js.d1_end_lo = 0u;  jc->js.d1_base_lo = 1u;
+				jc->js.ep = ep;
+			}
 			jc->js.gen = jc->gen;
 			jc->js.is_arm64e = sh->is_arm64e;
 			jc->js.exit_kind = 0u;
@@ -1490,6 +1495,12 @@ static int a64_run_jit(struct arm64_vm *vm, struct a64_jit_ctx *jc) {
 		int rc = a64_step(vm);
 		if (__builtin_expect(rc != 0, 0)) return rc;
 		ep = sh->vm_epoch ? sh->vm_epoch : 1u;
+		if (__builtin_expect(jc->js.ep != ep, 0)) {
+			jc->js.stk_end_lo = 0u; jc->js.stk_base_lo = 1u;
+			jc->js.d0_end_lo = 0u;  jc->js.d0_base_lo = 1u;
+			jc->js.d1_end_lo = 0u;  jc->js.d1_base_lo = 1u;
+			jc->js.ep = ep;
+		}
 		if (vm->last_vmaddr >= A64_STACK_BASE && vm->last_vmaddr < A64_STACK_BASE + 0x01000000ull)
 			jit_sync_seg(jc, vm, ep, 1);
 		else if (jc->js.exit_kind == 2u)

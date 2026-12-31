@@ -80,6 +80,21 @@ struct a64_jit_prof {
 	uint32_t epoch;
 };
 
+#define A64_JIT_MAX_EDGES  16384u
+#define A64_JIT_EDGE_BUCKS 4096u
+#define A64_JIT_EDGE_MASK  (A64_JIT_EDGE_BUCKS - 1u)
+
+static inline uint32_t a64_jit_edge_hash(uint64_t pc) {
+	return ((uint32_t)(pc >> 2) ^ (uint32_t)(pc >> 14) ^ (uint32_t)(pc >> 32)) & A64_JIT_EDGE_MASK;
+}
+
+struct a64_jit_edge {
+	uint64_t dst_gpc;
+	uint32_t patch_off;  /* byte offset of B instruction from rw_va/code_va */
+	uint32_t orig_word;  /* original B miss_idx word */
+	int32_t  next;
+};
+
 struct a64_jit_ctx {
 	uint32_t code_va;      /* RX alias (execute-only + read, NEVER marked NX!) */
 	uint32_t rw_va;        /* RW alias (write-only staging sharing exact physical pages) */
@@ -94,14 +109,18 @@ struct a64_jit_ctx {
 	uint32_t blocks_compiled;
 	uint32_t blocks_entered;
 	uint32_t flushes;
-	uint32_t stub_stk;
-	uint32_t stub_d01_r;
-	uint32_t stub_d01_w;
+	uint32_t edges_patched;
+	uint32_t stub_stk_off;
+	uint32_t stub_d01_r_off;
+	uint32_t stub_d01_w_off;
 	uint32_t stub_bytes;
 	uint64_t jit_steps;
 	struct a64_jit_state js;
 	struct a64_jit_ent tbl[A64_JIT_TBL_SZ];
 	struct a64_jit_prof prof[A64_JIT_PROF_SZ];
+	uint32_t n_edges;
+	int32_t edge_head[A64_JIT_EDGE_BUCKS];
+	struct a64_jit_edge edges[A64_JIT_MAX_EDGES];
 };
 
 /* Verify exact offsets against struct arm64_vm (relative to r4=vm and r10=&vm->sp) */
@@ -289,6 +308,7 @@ static inline int a64_jit_init(struct a64_jit_ctx *jc) {
 	jc->gen = 1u;
 	jc->js.tbl_ptr = (uint32_t)&jc->tbl[0];
 	jc->js.gen = 1u;
+	for (uint32_t i = 0u; i < A64_JIT_EDGE_BUCKS; i++) jc->edge_head[i] = -1;
 	return 0;
 }
 
@@ -302,6 +322,11 @@ static inline void a64_jit_flush(struct a64_jit_ctx *jc, uint32_t new_ep) {
 	jc->js.gen = jc->gen;
 	jc->epoch = new_ep;
 	jc->js.ep = new_ep;
+	jc->js.stk_end_lo = 0u; jc->js.stk_base_lo = 1u;
+	jc->js.d0_end_lo = 0u;  jc->js.d0_base_lo = 1u;
+	jc->js.d1_end_lo = 0u;  jc->js.d1_base_lo = 1u;
+	jc->n_edges = 0u;
+	for (uint32_t i = 0u; i < A64_JIT_EDGE_BUCKS; i++) jc->edge_head[i] = -1;
 	jc->flushes++;
 	a64_zero(jc->prof, sizeof(jc->prof));
 }
@@ -319,16 +344,44 @@ static inline void a64_jit_inval_range(struct a64_jit_ctx *jc, uint64_t va, uint
 			jc->tbl[i].gen = 0u;
 		}
 	}
+	int unpatched = 0;
+	for (uint32_t i = 0u; i < jc->n_edges; i++) {
+		uint64_t dg = jc->edges[i].dst_gpc;
+		uint32_t poff = jc->edges[i].patch_off;
+		if (dg >= lo && dg < hi && poff + 4u <= jc->code_used) {
+			*(volatile uint32_t *)(jc->rw_va + poff) = jc->edges[i].orig_word;
+			unpatched = 1;
+		}
+	}
+	if (unpatched) {
+		__asm__ volatile("dmb sy" ::: "memory");
+		for (uint32_t i = 0u; i < jc->n_edges; i++) {
+			uint64_t dg = jc->edges[i].dst_gpc;
+			uint32_t poff = jc->edges[i].patch_off;
+			if (dg >= lo && dg < hi && poff + 4u <= jc->code_used) {
+				j_icache_inv(jc->rw_va + poff, 4u);
+				j_icache_inv(jc->code_va + poff, 4u);
+			}
+		}
+	}
 }
 
 /* ---- ARMv7 ARM32 pure-C instruction emitter (100% 0-blx!) ---- */
+struct jemit_pend_edge {
+	uint64_t dst_gpc;
+	uint32_t patch_off;
+	uint32_t orig_word;
+};
 struct jemit {
 	uint32_t *buf;
 	uint32_t pos;
 	uint32_t cap;
-	uint32_t stub_stk;
-	uint32_t stub_d01_r;
-	uint32_t stub_d01_w;
+	uint32_t start_off;
+	uint32_t stub_stk_off;
+	uint32_t stub_d01_r_off;
+	uint32_t stub_d01_w_off;
+	struct jemit_pend_edge pend[4];
+	uint32_t n_pend;
 	int oom;
 };
 static inline void je(struct jemit *e, uint32_t w) {
@@ -474,6 +527,7 @@ static inline uint32_t j_b_placeholder(struct jemit *e, uint32_t cond) {
 	uint32_t idx = e->pos; je(e, (cond << 28) | 0x0a000000u); return idx;
 }
 static inline void j_patch_b(struct jemit *e, uint32_t idx, uint32_t target_idx) {
+	if (idx >= e->cap) { e->oom = 1; return; }
 	int32_t diff = (int32_t)target_idx - (int32_t)(idx + 2u);
 	e->buf[idx] = (e->buf[idx] & 0xff000000u) | ((uint32_t)diff & 0x00ffffffu);
 }
@@ -510,41 +564,24 @@ static inline void j_store_exit(struct jemit *e, uint64_t pc, uint32_t kind) {
 	j_str_imm(e, JC_AL, JR2, JR11, A64J_JS_KIND);
 	j_pop_ret(e);
 }
-/* Direct-threaded chain to constant target PC (uses host_fn + 4 inner entry, 0-blx!).
- * Checks self-loop directly, otherwise probes 1024-entry hash table in ARM32! */
+/* Direct-threaded PC-relative 'B <target_inner>' chaining (1 ARM32 cycle, 0-blx, 0 hash!).
+ * Self-loops branch directly; cross-block edges emit a patchable 'B miss' placeholder
+ * recorded in e->pend[] and linked/back-patched against jc->tbl & jc->edges[]. */
 static inline void j_emit_chain_imm(struct jemit *e, uint64_t target_pc, uint64_t head_pc, uint32_t inner_idx) {
 	if (target_pc == head_pc) {
 		uint32_t bp = j_b_placeholder(e, JC_AL);
 		j_patch_b(e, bp, inner_idx);
 		return;
 	}
-	uint32_t slot = a64_jit_hash(target_pc);
-	j_ldr_imm(e, JC_AL, JR0, JR11, A64J_JS_TBL);
-	if (slot * 16u < 4096u) {
-		j_add_imm(e, JR0, JR0, slot * 16u);
-	} else {
-		j_movi32(e, JR12, slot * 16u);
-		j_dp_reg(e, JC_AL, JOP_ADD, 0u, JR0, JR0, JR12);
-	}
-	j_ldr_imm(e, JC_AL, JR1, JR0, 0u);  /* ent.gpc lo */
-	j_movi32(e, JR2, (uint32_t)target_pc);
-	j_dp_reg(e, JC_AL, JOP_CMP, 1u, 0u, JR1, JR2);
-	uint32_t m0 = j_b_placeholder(e, JC_NE);
-	j_ldr_imm(e, JC_AL, JR1, JR0, 4u);  /* ent.gpc hi */
-	j_movi32(e, JR2, (uint32_t)(target_pc >> 32));
-	j_dp_reg(e, JC_AL, JOP_CMP, 1u, 0u, JR1, JR2);
-	uint32_t m1 = j_b_placeholder(e, JC_NE);
-	j_ldr_imm(e, JC_AL, JR1, JR0, 12u); /* ent.gen */
-	j_ldr_imm(e, JC_AL, JR2, JR11, A64J_JS_GEN);
-	j_dp_reg(e, JC_AL, JOP_CMP, 1u, 0u, JR1, JR2);
-	uint32_t m2 = j_b_placeholder(e, JC_NE);
-	j_ldr_imm(e, JC_AL, JR12, JR0, 8u); /* ent.host_fn */
-	j_add_imm(e, JR12, JR12, 4u);       /* skip push {r4-r11, lr} */
-	j_bx(e, JC_AL, JR12);
+	uint32_t bp = j_b_placeholder(e, JC_AL);
 	uint32_t miss_idx = e->pos;
-	j_patch_b(e, m0, miss_idx);
-	j_patch_b(e, m1, miss_idx);
-	j_patch_b(e, m2, miss_idx);
+	j_patch_b(e, bp, miss_idx);
+	if (!e->oom && bp < e->cap && e->n_pend < 4u) {
+		e->pend[e->n_pend].dst_gpc = target_pc;
+		e->pend[e->n_pend].patch_off = e->start_off + bp * 4u;
+		e->pend[e->n_pend].orig_word = e->buf[bp];
+		e->n_pend++;
+	}
 	j_store_exit(e, target_pc, 0u);
 }
 
@@ -610,16 +647,14 @@ static inline void j_save_nzcv32(struct jemit *e) {
 }
 
 /* Shared out-of-line 0-blx TLB lookup subroutines emitted once at code_va+0.
- * Shrinks every non-stack load/store from ~160 B to 24 B (6.7x smaller I-cache footprint).
+ * Called via PC-relative 'BL' (4 B, hardware RSB predicted, 0 'blx r*'!).
+ * Epoch invariant maintained by a64_run_jit(): slots are cleared whenever js->ep changes,
+ * so no per-access epoch comparison is needed inside the hot stub!
  * Inputs: (JR6, JR7)=guest addr, JR3=size in {1,2,4,8,16}, JR11=&jc->js, JR14=ret.
  * Output: JR0=host VA (nonzero) on hit, 0 on miss. Preserves JR4..JR11, JR14. */
 static inline void j_emit_one_slot_check(struct jemit *e, uint32_t o_bl, uint32_t o_bh,
-	uint32_t o_el, uint32_t o_h, uint32_t o_prot, uint32_t o_ep, int want_w, uint32_t *miss_out, int *n_miss)
+	uint32_t o_el, uint32_t o_h, uint32_t o_prot, int want_w, uint32_t *miss_out, int *n_miss)
 {
-	j_ldr_imm(e, JC_AL, JR0, JR11, o_ep);
-	j_ldr_imm(e, JC_AL, JR1, JR11, A64J_JS_EP);
-	j_dp_reg(e, JC_AL, JOP_CMP, 1u, 0u, JR0, JR1);
-	miss_out[(*n_miss)++] = j_b_placeholder(e, JC_NE);
 	if (want_w) {
 		j_ldr_imm(e, JC_AL, JR0, JR11, o_prot);
 		j_dp_imm8(e, JC_AL, JOP_TST, 1u, 0u, JR0, 2u);
@@ -650,14 +685,14 @@ static inline void a64_jit_emit_stubs(struct a64_jit_ctx *jc) {
 	se.oom = 0;
 
 	/* stub_stk: single RW stack cache */
-	jc->stub_stk = jc->code_va + se.pos * 4u;
+	jc->stub_stk_off = se.pos * 4u;
 	j_cmp_imm(&se, JR3, 4u);
 	uint32_t sa = j_b_placeholder(&se, JC_CC);
 	j_dp_imm8(&se, JC_AL, JOP_TST, 1u, 0u, JR6, 3u);
 	uint32_t s_un = j_b_placeholder(&se, JC_NE);
 	j_patch_b(&se, sa, se.pos);
 	uint32_t sm[8]; int nsm = 0;
-	j_emit_one_slot_check(&se, A64J_JS_STK_BL, A64J_JS_STK_BH, A64J_JS_STK_EL, A64J_JS_STK_H, 0u, A64J_JS_STK_EP, 0, sm, &nsm);
+	j_emit_one_slot_check(&se, A64J_JS_STK_BL, A64J_JS_STK_BH, A64J_JS_STK_EL, A64J_JS_STK_H, 0u, 0, sm, &nsm);
 	uint32_t sf = se.pos;
 	j_patch_b(&se, s_un, sf);
 	for (int i = 0; i < nsm; i++) j_patch_b(&se, sm[i], sf);
@@ -666,18 +701,18 @@ static inline void a64_jit_emit_stubs(struct a64_jit_ctx *jc) {
 
 	/* stub_d01_r & stub_d01_w: 2-entry non-stack data TLB (d0 then d1) */
 	for (int w = 0; w < 2; w++) {
-		uint32_t sva = jc->code_va + se.pos * 4u;
-		if (w == 0) jc->stub_d01_r = sva; else jc->stub_d01_w = sva;
+		uint32_t soff = se.pos * 4u;
+		if (w == 0) jc->stub_d01_r_off = soff; else jc->stub_d01_w_off = soff;
 		j_cmp_imm(&se, JR3, 4u);
 		uint32_t da = j_b_placeholder(&se, JC_CC);
 		j_dp_imm8(&se, JC_AL, JOP_TST, 1u, 0u, JR6, 3u);
 		uint32_t dun = j_b_placeholder(&se, JC_NE);
 		j_patch_b(&se, da, se.pos);
 		uint32_t m0[8], m1[8]; int nm0 = 0, nm1 = 0;
-		j_emit_one_slot_check(&se, A64J_JS_D0_BL, A64J_JS_D0_BH, A64J_JS_D0_EL, A64J_JS_D0_H, A64J_JS_D0_PROT, A64J_JS_D0_EP, w, m0, &nm0);
+		j_emit_one_slot_check(&se, A64J_JS_D0_BL, A64J_JS_D0_BH, A64J_JS_D0_EL, A64J_JS_D0_H, A64J_JS_D0_PROT, w, m0, &nm0);
 		uint32_t t1 = se.pos;
 		for (int i = 0; i < nm0; i++) j_patch_b(&se, m0[i], t1);
-		j_emit_one_slot_check(&se, A64J_JS_D1_BL, A64J_JS_D1_BH, A64J_JS_D1_EL, A64J_JS_D1_H, A64J_JS_D1_PROT, A64J_JS_D1_EP, w, m1, &nm1);
+		j_emit_one_slot_check(&se, A64J_JS_D1_BL, A64J_JS_D1_BH, A64J_JS_D1_EL, A64J_JS_D1_H, A64J_JS_D1_PROT, w, m1, &nm1);
 		uint32_t df = se.pos;
 		j_patch_b(&se, dun, df);
 		for (int i = 0; i < nm1; i++) j_patch_b(&se, m1[i], df);
@@ -692,18 +727,19 @@ static inline void a64_jit_emit_stubs(struct a64_jit_ctx *jc) {
 	jc->code_used = bytes;
 }
 
-/* Compact 0-blx call to shared TLB stub (24 B hit path!).
+/* Compact 0-blx PC-relative 'BL <stub>' call (16 B hit path, hardware RSB predicted!).
  * Guest addr in (JR6, JR7); size in {1,2,4,8,16}.
  * On miss: restores r5 += (block_len - cur_idx), stores exit_pc = cur_pc, kind = 2, pops. */
 static inline void j_emit_addr_check(
 	struct jemit *e, int is_stack, int want_w, uint32_t sz,
 	uint64_t cur_pc, uint32_t cur_idx, uint32_t *patch_n_fixups, uint32_t *n_fixups)
 {
-	uint32_t sva = is_stack ? e->stub_stk : (want_w ? e->stub_d01_w : e->stub_d01_r);
+	uint32_t soff = is_stack ? e->stub_stk_off : (want_w ? e->stub_d01_w_off : e->stub_d01_r_off);
 	j_movi32(e, JR3, sz);
-	j_movi32(e, JR12, sva);
-	je(e, 0xe1a0e00fu); /* mov lr, pc */
-	j_bx(e, JC_AL, JR12);
+	int32_t cur_w = (int32_t)((e->start_off >> 2) + e->pos);
+	int32_t tgt_w = (int32_t)(soff >> 2);
+	int32_t diff = tgt_w - (cur_w + 2);
+	je(e, 0xeb000000u | ((uint32_t)diff & 0x00ffffffu)); /* bl <stub> */
 	j_cmp_imm(e, JR0, 0u);
 	uint32_t ok_jmp = j_b_placeholder(e, JC_NE);
 	if (*n_fixups < 64u) {
@@ -1143,6 +1179,28 @@ static inline int a64_jit_emit_op(
 		return 0;
 	}
 
+	/* LDRSB / LDRSH unsigned imm (32/64) */
+	if ((insn & 0x3f800000u) == 0x39800000u) {
+		uint32_t sz_log = insn >> 30, sz = 1u << sz_log, opc = (insn >> 22) & 3u;
+		if (sz_log > 1u || opc < 2u) return 0;
+		uint32_t imm = ((insn >> 10) & 0xfffu) << sz_log;
+		uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u;
+		j_load_g64(e, rn, JR6, JR7, 1);
+		if (imm) {
+			j_movi32(e, JR12, imm);
+			j_dp_reg(e, JC_AL, JOP_ADD, 1u, JR6, JR6, JR12);
+			j_dp_imm8(e, JC_AL, JOP_ADC, 0u, JR7, JR7, 0u);
+		}
+		j_emit_addr_check(e, (rn == 31u), 0, sz, pc, idx, patch_n_fixups, n_fixups);
+		if (rt < 31u) {
+			if (sz_log == 0u) { j_ldrb_imm(e, JR2, JR0, 0u); je(e, 0xe6af2072u); /* sxtb r2, r2 */ }
+			else              { j_ldrh(e, JR2, JR0);         je(e, 0xe6bf2072u); /* sxth r2, r2 */ }
+			if (opc == 2u) { j_shift_imm(e, JR3, JR2, 2u, 31u); j_store_g64(e, rt, JR2, JR3, 0); }
+			else           { j_store_g32z(e, rt, JR2, 0); }
+		}
+		return 1;
+	}
+
 	/* LDRSW unsigned imm */
 	if ((insn & 0xffc00000u) == 0xb9800000u) {
 		uint32_t imm = ((insn >> 10) & 0xfffu) << 2;
@@ -1159,6 +1217,130 @@ static inline int a64_jit_emit_op(
 			j_shift_imm(e, JR3, JR2, 2u, 31u);
 			j_store_g64(e, rt, JR2, JR3, 0);
 		}
+		return 1;
+	}
+
+	/* LDRSW pre-index / post-index imm9 */
+	if ((insn & 0xffe00400u) == 0xb8800400u) {
+		uint32_t is_pre = (insn >> 11) & 1u;
+		int32_t simm = (int32_t)a64_sext((insn >> 12) & 0x1ffu, 9u);
+		uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u;
+		if (rn == rt && rn != 31u) return 0;
+		j_load_g64(e, rn, JR6, JR7, 1);
+		if (is_pre && simm != 0) {
+			j_load_imm64(e, JR8, JR9, (uint64_t)(int64_t)simm);
+			j_dp_reg(e, JC_AL, JOP_ADD, 1u, JR6, JR6, JR8);
+			j_dp_reg(e, JC_AL, JOP_ADC, 0u, JR7, JR7, JR9);
+		}
+		j_emit_addr_check(e, (rn == 31u), 0, 4u, pc, idx, patch_n_fixups, n_fixups);
+		if (rt < 31u) {
+			j_ldr_imm(e, JC_AL, JR2, JR0, 0u);
+			j_shift_imm(e, JR3, JR2, 2u, 31u);
+			j_store_g64(e, rt, JR2, JR3, 0);
+		}
+		if (!is_pre && simm != 0) {
+			j_load_imm64(e, JR8, JR9, (uint64_t)(int64_t)simm);
+			j_dp_reg(e, JC_AL, JOP_ADD, 1u, JR6, JR6, JR8);
+			j_dp_reg(e, JC_AL, JOP_ADC, 0u, JR7, JR7, JR9);
+		}
+		j_store_g64(e, rn, JR6, JR7, 1);
+		return 1;
+	}
+
+	/* LDRSW register offset (UXTW=2, LSL=3, SXTW=6) */
+	if ((insn & 0xffe00c00u) == 0xb8a00800u) {
+		uint32_t rm = (insn >> 16) & 31u, opt = (insn >> 13) & 7u, sbit = (insn >> 12) & 1u;
+		uint32_t rn = (insn >> 5) & 31u, rt = insn & 31u;
+		if (opt != 2u && opt != 3u && opt != 6u) return 0;
+		j_load_g64(e, rn, JR6, JR7, 1);
+		j_load_g64(e, rm, JR8, JR9, 0);
+		if (opt == 2u) j_movi32(e, JR9, 0u);
+		else if (opt == 6u) j_shift_imm(e, JR9, JR8, 2u, 31u);
+		if (sbit) j_shift64_imm(e, JR8, JR9, 0u, 2u, JR8, JR9);
+		j_dp_reg(e, JC_AL, JOP_ADD, 1u, JR6, JR6, JR8);
+		j_dp_reg(e, JC_AL, JOP_ADC, 0u, JR7, JR7, JR9);
+		j_emit_addr_check(e, (rn == 31u), 0, 4u, pc, idx, patch_n_fixups, n_fixups);
+		if (rt < 31u) {
+			j_ldr_imm(e, JC_AL, JR2, JR0, 0u);
+			j_shift_imm(e, JR3, JR2, 2u, 31u);
+			j_store_g64(e, rt, JR2, JR3, 0);
+		}
+		return 1;
+	}
+
+	/* Data-processing (1-source): RBIT, REV16, REV32/REV, CLZ, CLS (32/64) — native Cortex-A7! */
+	if ((insn & 0x5fe00000u) == 0x5ac00000u && ((insn >> 16) & 0x1fu) == 0u) {
+		uint32_t is64 = insn >> 31, opc2 = (insn >> 10) & 0x3fu;
+		uint32_t rn = (insn >> 5) & 31u, rd = insn & 31u;
+		if (opc2 > 5u) return 0;
+		if (rd >= 31u) return 1;
+		j_load_g64(e, rn, JR6, JR7, 0);
+		if (opc2 == 0u) { /* RBIT */
+			if (!is64) {
+				je(e, 0xe6ff6f36u); /* rbit r6, r6 */
+				j_store_g32z(e, rd, JR6, 0);
+			} else {
+				je(e, 0xe6ff8f37u); /* rbit r8, r7 */
+				je(e, 0xe6ff7f36u); /* rbit r7, r6 */
+				j_store_g64(e, rd, JR8, JR7, 0);
+			}
+		} else if (opc2 == 1u) { /* REV16 */
+			je(e, 0xe6bf6fb6u); /* rev16 r6, r6 */
+			if (is64) { je(e, 0xe6bf7fb7u); j_store_g64(e, rd, JR6, JR7, 0); }
+			else j_store_g32z(e, rd, JR6, 0);
+		} else if (opc2 == 2u) { /* REV (32) / REV32 (64) */
+			je(e, 0xe6bf6f36u); /* rev r6, r6 */
+			if (is64) { je(e, 0xe6bf7f37u); j_store_g64(e, rd, JR6, JR7, 0); }
+			else j_store_g32z(e, rd, JR6, 0);
+		} else if (opc2 == 3u) { /* REV (64) */
+			if (!is64) return 0;
+			je(e, 0xe6bf8f37u); /* rev r8, r7 */
+			je(e, 0xe6bf7f36u); /* rev r7, r6 */
+			j_store_g64(e, rd, JR8, JR7, 0);
+		} else if (opc2 == 4u) { /* CLZ */
+			if (!is64) {
+				je(e, 0xe16f6f16u); /* clz r6, r6 */
+				j_store_g32z(e, rd, JR6, 0);
+			} else {
+				j_cmp_imm(e, JR7, 0u);
+				je(e, 0x116f6f17u); /* clzne r6, r7 */
+				je(e, 0x016f6f16u); /* clzeq r6, r6 */
+				je(e, 0x02866020u); /* addeq r6, r6, #32 */
+				j_movi32(e, JR7, 0u);
+				j_store_g64(e, rd, JR6, JR7, 0);
+			}
+		} else { /* CLS: (top ? ~v : v) -> clz - 1 */
+			if (!is64) {
+				j_shift_imm(e, JR8, JR6, 2u, 31u);
+				j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR6, JR6, JR8);
+				je(e, 0xe16f6f16u); /* clz r6, r6 */
+				j_dp_imm8(e, JC_AL, JOP_SUB, 0u, JR6, JR6, 1u);
+				j_store_g32z(e, rd, JR6, 0);
+			} else {
+				j_shift_imm(e, JR8, JR7, 2u, 31u);
+				j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR6, JR6, JR8);
+				j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR7, JR7, JR8);
+				j_cmp_imm(e, JR7, 0u);
+				je(e, 0x116f6f17u); /* clzne r6, r7 */
+				je(e, 0x016f6f16u); /* clzeq r6, r6 */
+				je(e, 0x02866020u); /* addeq r6, r6, #32 */
+				j_dp_imm8(e, JC_AL, JOP_SUB, 0u, JR6, JR6, 1u);
+				j_movi32(e, JR7, 0u);
+				j_store_g64(e, rd, JR6, JR7, 0);
+			}
+		}
+		return 1;
+	}
+
+	/* UDIV / SDIV 32-bit (native ARMv7VE Cortex-A7; /0 returns 0, INT_MIN/-1 returns INT_MIN) */
+	if ((insn & 0xffe0f800u) == 0x1ac00800u) {
+		uint32_t is_s = (insn >> 10) & 1u;
+		uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+		if (rd >= 31u) return 1;
+		j_load_g32(e, rn, JR6, 0);
+		j_load_g32(e, rm, JR8, 0);
+		je(e, (is_s ? 0xe710f010u : 0xe730f010u) | (JR0 << 16) | (JR8 << 8) | JR6);
+		j_store_g32z(e, rd, JR0, 0);
 		return 1;
 	}
 
@@ -1494,7 +1676,7 @@ static inline uint32_t a64_jit_compile(struct arm64_vm *vm, struct a64_jit_ctx *
 	if (jc->disabled) return 0u;
 	if (jc->stub_bytes == 0u) a64_jit_emit_stubs(jc);
 	struct arm64_shared *sh = a64_sh(vm);
-	if (jc->code_used + 4096u > jc->code_cap) {
+	if (jc->code_used + 8192u > jc->code_cap) {
 		uint32_t cep = sh->code_epoch ? sh->code_epoch : 1u;
 		a64_jit_flush(jc, cep);
 	}
@@ -1504,10 +1686,12 @@ static inline uint32_t a64_jit_compile(struct arm64_vm *vm, struct a64_jit_ctx *
 	em.buf = (uint32_t *)(jc->rw_va + start_off);
 	em.pos = 0u;
 	em.cap = (jc->code_cap - start_off) / 4u;
-	if (em.cap > 1024u) em.cap = 1024u;
-	em.stub_stk = jc->stub_stk;
-	em.stub_d01_r = jc->stub_d01_r;
-	em.stub_d01_w = jc->stub_d01_w;
+	if (em.cap > 2048u) em.cap = 2048u;
+	em.start_off = start_off;
+	em.stub_stk_off = jc->stub_stk_off;
+	em.stub_d01_r_off = jc->stub_d01_r_off;
+	em.stub_d01_w_off = jc->stub_d01_w_off;
+	em.n_pend = 0u;
 	em.oom = 0;
 
 	/* Outer entry (called from C): push {r4-r11, lr} */
@@ -1614,6 +1798,7 @@ static inline uint32_t a64_jit_compile(struct arm64_vm *vm, struct a64_jit_ctx *
 
 	if (count == 0u || em.oom) return 0u;
 	if (!terminated) j_store_exit(&em, pc, 0u);
+	if (em.oom || cmp_idx >= em.cap || sub_idx >= em.cap) return 0u;
 
 	/* Patch block length N into budget check and mid-block bailout restores */
 	em.buf[cmp_idx] |= (count & 0xffu);
@@ -1621,21 +1806,78 @@ static inline uint32_t a64_jit_compile(struct arm64_vm *vm, struct a64_jit_ctx *
 	for (uint32_t i = 0u; i < n_fixups; i++) {
 		uint32_t pi = patch_n_fixups[i] >> 8;
 		uint32_t ci = patch_n_fixups[i] & 0xffu;
+		if (pi >= em.cap) return 0u;
 		em.buf[pi] |= ((count - ci) & 0xffu);
 	}
 
 	uint32_t bytes = em.pos * 4u;
 	jc->code_used = start_off + bytes;
-	__asm__ volatile("dmb sy" ::: "memory");
-	j_icache_inv(jc->rw_va + start_off, bytes);
-	j_icache_inv(jc->code_va + start_off, bytes);
-
 	uint32_t host_fn = jc->code_va + start_off;
 	uint32_t slot = a64_jit_hash(head_pc);
 	jc->tbl[slot].gpc = head_pc;
 	jc->tbl[slot].host_fn = host_fn;
 	jc->tbl[slot].gen = jc->gen;
 	jc->blocks_compiled++;
+
+	/* Link outgoing pending edges (direct B if target already compiled, else register in edge table) */
+	for (uint32_t i = 0u; i < em.n_pend; i++) {
+		uint64_t dg = em.pend[i].dst_gpc;
+		uint32_t poff = em.pend[i].patch_off;
+		uint32_t ow = em.pend[i].orig_word;
+		if (jc->n_edges < A64_JIT_MAX_EDGES) {
+			uint32_t ei = jc->n_edges++;
+			uint32_t b = a64_jit_edge_hash(dg);
+			jc->edges[ei].dst_gpc = dg;
+			jc->edges[ei].patch_off = poff;
+			jc->edges[ei].orig_word = ow;
+			jc->edges[ei].next = jc->edge_head[b];
+			jc->edge_head[b] = (int32_t)ei;
+		}
+		uint32_t tslot = a64_jit_hash(dg);
+		if (jc->tbl[tslot].gpc == dg && jc->tbl[tslot].gen == jc->gen && jc->tbl[tslot].host_fn != 0u) {
+			int32_t cur_w = (int32_t)(poff >> 2);
+			int32_t tgt_w = (int32_t)((jc->tbl[tslot].host_fn - jc->code_va + 4u) >> 2);
+			*(volatile uint32_t *)(jc->rw_va + poff) = 0xea000000u | ((uint32_t)(tgt_w - (cur_w + 2)) & 0x00ffffffu);
+			jc->edges_patched++;
+		}
+	}
+
+	__asm__ volatile("dmb sy" ::: "memory");
+	j_icache_inv(jc->rw_va + start_off, bytes);
+	j_icache_inv(jc->code_va + start_off, bytes);
+
+	/* Back-patch any already-emitted waiting edges targeting head_pc */
+	{
+		uint32_t b = a64_jit_edge_hash(head_pc);
+		int32_t tgt_w = (int32_t)((start_off + 4u) >> 2);
+		int32_t idx = jc->edge_head[b];
+		int patched_any = 0;
+		while (idx >= 0) {
+			struct a64_jit_edge *ed = &jc->edges[idx];
+			if (ed->dst_gpc == head_pc && ed->patch_off + 4u <= jc->code_used) {
+				int32_t cur_w = (int32_t)(ed->patch_off >> 2);
+				uint32_t bw = 0xea000000u | ((uint32_t)(tgt_w - (cur_w + 2)) & 0x00ffffffu);
+				if (*(volatile uint32_t *)(jc->rw_va + ed->patch_off) != bw) {
+					*(volatile uint32_t *)(jc->rw_va + ed->patch_off) = bw;
+					jc->edges_patched++;
+					patched_any = 1;
+				}
+			}
+			idx = ed->next;
+		}
+		if (patched_any) {
+			__asm__ volatile("dmb sy" ::: "memory");
+			idx = jc->edge_head[b];
+			while (idx >= 0) {
+				struct a64_jit_edge *ed = &jc->edges[idx];
+				if (ed->dst_gpc == head_pc && ed->patch_off + 4u <= jc->code_used) {
+					j_icache_inv(jc->rw_va + ed->patch_off, 4u);
+					j_icache_inv(jc->code_va + ed->patch_off, 4u);
+				}
+				idx = ed->next;
+			}
+		}
+	}
 	return host_fn;
 }
 

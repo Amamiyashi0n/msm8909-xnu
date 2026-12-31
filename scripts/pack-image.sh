@@ -681,16 +681,313 @@ PCRE_CFLAGS=(
   -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/pcre_inc" -I"${PCRE_SRC}"
   -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
 )
-for f in pcre_byte_order pcre_compile pcre_config pcre_dfa_exec pcre_exec pcre_fullinfo pcre_get pcre_globals pcre_maketables pcre_newline pcre_ord2utf8 pcre_refcount pcre_string_utils pcre_study pcre_tables pcre_ucd pcre_valid_utf8 pcre_version pcre_xclass; do
+for f in pcre_byte_order pcre_compile pcre_config pcre_dfa_exec pcre_exec pcre_fullinfo pcre_get pcre_globals pcre_maketables pcre_newline pcre_ord2utf8 pcre_refcount pcre_string_utils pcre_study pcre_tables pcre_ucd pcre_valid_utf8 pcre_version pcre_xclass pcreposix; do
   clang "${PCRE_CFLAGS[@]}" -c "${PCRE_SRC}/${f}.c" -o "${STAGE_DIR}/pcre_obj/${f}.o"
 done
 clang "${PCRE_CFLAGS[@]}" -c "${STAGE_DIR}/pcre_inc/pcre_chartables.c" -o "${STAGE_DIR}/pcre_obj/pcre_chartables.o"
 ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libpcre.1.dylib \
   -segalign 0x1000 -o "${EXTRA_STAGE}/libpcre.1.dylib" "${STAGE_DIR}/pcre_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
 strip -x "${EXTRA_STAGE}/libpcre.1.dylib" 2>/dev/null || true
-echo "  /extra/libpcre.1.dylib: $(wc -c < "${EXTRA_STAGE}/libpcre.1.dylib") bytes (unmodified upstream pcre 8.45)"
+echo "  /extra/libpcre.1.dylib: $(wc -c < "${EXTRA_STAGE}/libpcre.1.dylib") bytes (unmodified upstream pcre 8.45 + pcreposix)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 12 system dylibs (#545/#547/#548/#549)
+# Unmodified upstream yaml 0.2.5 (/usr/lib/libyaml-0.2.dylib) inside shared cache (#550)
+YAML_TARBALL="${YAML_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/yaml-0.2.5.tar.gz}"
+YAML_SHA256="c642ae9b75fee120b2d96c712538bd2cf283228d2337df2cf2988e3c02678ef4"
+test -f "${YAML_TARBALL}" || { echo "[ERROR] yaml 0.2.5 tarball missing: ${YAML_TARBALL}" >&2; exit 1; }
+echo "${YAML_SHA256}  ${YAML_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/yaml_build" "${STAGE_DIR}/yaml_obj" "${STAGE_DIR}/yaml_inc"
+mkdir -p "${STAGE_DIR}/yaml_build" "${STAGE_DIR}/yaml_obj" "${STAGE_DIR}/yaml_inc"
+tar -xzf "${YAML_TARBALL}" -C "${STAGE_DIR}/yaml_build"
+YAML_SRC="${STAGE_DIR}/yaml_build/yaml-0.2.5"
+cat > "${STAGE_DIR}/yaml_inc/config.h" <<'YCFG'
+#define YAML_VERSION_MAJOR 0
+#define YAML_VERSION_MINOR 2
+#define YAML_VERSION_PATCH 5
+#define YAML_VERSION_STRING "0.2.5"
+#define HAVE_CONFIG_H 1
+YCFG
+YAML_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/yaml_inc" -I"${YAML_SRC}/include" -I"${YAML_SRC}/src"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in api dumper emitter loader parser reader scanner writer; do
+  clang "${YAML_CFLAGS[@]}" -c "${YAML_SRC}/src/${f}.c" -o "${STAGE_DIR}/yaml_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libyaml-0.2.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libyaml-0.2.dylib" "${STAGE_DIR}/yaml_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libyaml-0.2.dylib" 2>/dev/null || true
+echo "  /extra/libyaml-0.2.dylib: $(wc -c < "${EXTRA_STAGE}/libyaml-0.2.dylib") bytes (unmodified upstream yaml 0.2.5)"
+
+# Unmodified upstream xz 5.2.5 (/usr/lib/liblzma.5.dylib) inside shared cache (#550)
+XZ_TARBALL="${XZ_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/xz-5.2.5.tar.bz2}"
+XZ_SHA256="5117f930900b341493827d63aa910ff5e011e0b994197c3b71c08a20228a42df"
+test -f "${XZ_TARBALL}" || { echo "[ERROR] xz 5.2.5 tarball missing: ${XZ_TARBALL}" >&2; exit 1; }
+echo "${XZ_SHA256}  ${XZ_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/xz_build" "${STAGE_DIR}/xz_obj" "${STAGE_DIR}/xz_inc"
+mkdir -p "${STAGE_DIR}/xz_build" "${STAGE_DIR}/xz_obj" "${STAGE_DIR}/xz_inc"
+tar -xjf "${XZ_TARBALL}" -C "${STAGE_DIR}/xz_build"
+XZ_SRC="${STAGE_DIR}/xz_build/xz-5.2.5/src"
+echo '#include <string.h>' > "${STAGE_DIR}/xz_inc/memory.h"
+cat > "${STAGE_DIR}/xz_inc/config.h" <<'XCFG'
+#define HAVE_INTTYPES_H 1
+#define HAVE_STDINT_H 1
+#define HAVE_STDBOOL_H 1
+#define HAVE_LIMITS_H 1
+#define HAVE_STRING_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_MEMORY_H 1
+#define HAVE_ENCODER_LZMA2 1
+#define HAVE_DECODER_LZMA2 1
+#define HAVE_ENCODER_LZMA1 1
+#define HAVE_DECODER_LZMA1 1
+#define HAVE_CHECK_CRC32 1
+#define HAVE_CHECK_CRC64 1
+#define HAVE_CHECK_SHA256 1
+#define HAVE_MF_HC3 1
+#define HAVE_MF_HC4 1
+#define HAVE_MF_BT2 1
+#define HAVE_MF_BT3 1
+#define HAVE_MF_BT4 1
+#define TUKLIB_FAST_UNALIGNED_ACCESS 1
+#define ASSUME_RAM 128
+#define PACKAGE_NAME "XZ Utils"
+#define PACKAGE_VERSION "5.2.5"
+#define PACKAGE_BUGREPORT "noreply"
+XCFG
+cat > "${STAGE_DIR}/xz_inc/mythread.h" <<'XMT'
+#ifndef MYTHREAD_H
+#define MYTHREAD_H
+#include "sysdefs.h"
+#include <errno.h>
+typedef int mythread_mutex;
+#define MYTHREAD_MUTEX_INITIALIZER 0
+#define mythread_once(func) do { static unsigned char once_ = 0; if (!once_) { (func)(); once_ = 1; } } while (0)
+#define mythread_mutex_init(m) 0
+#define mythread_mutex_destroy(m) ((void)0)
+#define mythread_mutex_lock(m) ((void)0)
+#define mythread_mutex_unlock(m) ((void)0)
+#define mythread_sync(mutex) for (int mythread_i_ = 0; mythread_i_ < 1; mythread_i_++)
+#endif
+XMT
+XZ_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -DTUKLIB_SYMBOL_PREFIX=lzma_ -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/xz_inc" -I"${XZ_SRC}/common" -I"${XZ_SRC}/liblzma/api"
+  -I"${XZ_SRC}/liblzma/common" -I"${XZ_SRC}/liblzma/check" -I"${XZ_SRC}/liblzma/lz"
+  -I"${XZ_SRC}/liblzma/rangecoder" -I"${XZ_SRC}/liblzma/lzma" -I"${XZ_SRC}/liblzma/delta" -I"${XZ_SRC}/liblzma/simple"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in common/common.c common/block_util.c common/easy_preset.c \
+  common/filter_common.c common/index.c common/stream_flags_common.c common/vli_size.c \
+  common/alone_encoder.c common/block_buffer_encoder.c common/block_encoder.c \
+  common/block_header_encoder.c common/easy_buffer_encoder.c common/easy_encoder.c \
+  common/easy_encoder_memusage.c common/filter_buffer_encoder.c common/filter_encoder.c \
+  common/filter_flags_encoder.c common/index_encoder.c common/stream_buffer_encoder.c \
+  common/stream_encoder.c common/stream_flags_encoder.c common/vli_encoder.c \
+  common/alone_decoder.c common/auto_decoder.c common/block_buffer_decoder.c \
+  common/block_decoder.c common/block_header_decoder.c common/easy_decoder_memusage.c \
+  common/filter_buffer_decoder.c common/filter_decoder.c common/filter_flags_decoder.c \
+  common/index_decoder.c common/index_hash.c common/stream_buffer_decoder.c \
+  common/stream_decoder.c common/stream_flags_decoder.c common/vli_decoder.c \
+  check/check.c check/crc32_table.c check/crc32_fast.c check/crc64_table.c check/crc64_fast.c check/sha256.c \
+  lz/lz_encoder.c lz/lz_encoder_mf.c lz/lz_decoder.c \
+  lzma/lzma_encoder_presets.c lzma/lzma_encoder.c lzma/lzma_encoder_optimum_fast.c \
+  lzma/lzma_encoder_optimum_normal.c lzma/fastpos_table.c lzma/lzma_decoder.c \
+  lzma/lzma2_encoder.c lzma/lzma2_decoder.c rangecoder/price_table.c; do
+  bn="$(basename "${f}" .c)"
+  clang "${XZ_CFLAGS[@]}" -c "${XZ_SRC}/liblzma/${f}" -o "${STAGE_DIR}/xz_obj/${bn}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/liblzma.5.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/liblzma.5.dylib" "${STAGE_DIR}/xz_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/liblzma.5.dylib" 2>/dev/null || true
+echo "  /extra/liblzma.5.dylib: $(wc -c < "${EXTRA_STAGE}/liblzma.5.dylib") bytes (unmodified upstream xz 5.2.5)"
+
+# Unmodified upstream libsodium 1.0.18 (/usr/lib/libsodium.23.dylib) inside shared cache (#550)
+SOD_TARBALL="${SOD_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/libsodium-1.0.18-2022-02-27-2e9b4c47.tar.xz}"
+SOD_SHA256="7bec6dcc5f5591db34b103efff6989feea573b63913c6ce400db1c583c475554"
+test -f "${SOD_TARBALL}" || { echo "[ERROR] libsodium 1.0.18 tarball missing: ${SOD_TARBALL}" >&2; exit 1; }
+echo "${SOD_SHA256}  ${SOD_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/sod_build" "${STAGE_DIR}/sod_obj" "${STAGE_DIR}/sod_inc"
+mkdir -p "${STAGE_DIR}/sod_build" "${STAGE_DIR}/sod_obj" "${STAGE_DIR}/sod_inc/sodium"
+tar -xJf "${SOD_TARBALL}" -C "${STAGE_DIR}/sod_build"
+SOD_SRC="${STAGE_DIR}/sod_build/libsodium-1.0.18-2022-02-27-2e9b4c47/src/libsodium"
+sed -e 's/@VERSION@/1.0.18/g' -e 's/@SODIUM_LIBRARY_VERSION_MAJOR@/10/g' -e 's/@SODIUM_LIBRARY_VERSION_MINOR@/3/g' \
+  -e 's/@SODIUM_LIBRARY_MINIMAL_DEF@//g' "${SOD_SRC}/include/sodium/version.h.in" > "${STAGE_DIR}/sod_inc/sodium/version.h"
+cat > "${STAGE_DIR}/sod_inc/config.h" <<'SCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_INTTYPES_H 1
+#define NATIVE_LITTLE_ENDIAN 1
+#define CONFIGURED 1
+SCFG
+cat > "${STAGE_DIR}/sod_inc/sod_glue.c" <<'SGLUE'
+#include <stddef.h>
+#include "runtime.h"
+extern int getentropy(void *buf, size_t buflen);
+int _sodium_runtime_get_cpu_features(void) { return 0; }
+int sodium_runtime_has_neon(void) { return 0; }
+int sodium_runtime_has_sse2(void) { return 0; }
+int sodium_runtime_has_sse3(void) { return 0; }
+int sodium_runtime_has_ssse3(void) { return 0; }
+int sodium_runtime_has_sse41(void) { return 0; }
+int sodium_runtime_has_avx(void) { return 0; }
+int sodium_runtime_has_avx2(void) { return 0; }
+int sodium_runtime_has_avx512f(void) { return 0; }
+int sodium_runtime_has_pclmul(void) { return 0; }
+int sodium_runtime_has_aesni(void) { return 0; }
+int sodium_runtime_has_rdrand(void) { return 0; }
+int _crypto_pwhash_argon2_pick_best_implementation(void) { return 0; }
+void randombytes_stir(void) {}
+void randombytes_buf(void *buf, size_t size) {
+	unsigned char *p = (unsigned char *)buf;
+	while (size > 0u) {
+		size_t chunk = (size > 256u) ? 256u : size;
+		(void)getentropy(p, chunk);
+		p += chunk; size -= chunk;
+	}
+}
+SGLUE
+SOD_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -DHAVE_CONFIG_H -DNATIVE_LITTLE_ENDIAN -w
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/sod_inc" -I"${STAGE_DIR}/sod_inc/sodium" -I"${SOD_SRC}/include" -I"${SOD_SRC}/include/sodium"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in sodium/utils.c sodium/codecs.c sodium/core.c sodium/version.c \
+  crypto_verify/sodium/verify.c \
+  crypto_hash/sha256/hash_sha256.c crypto_hash/sha256/cp/hash_sha256_cp.c \
+  crypto_hash/sha512/hash_sha512.c crypto_hash/sha512/cp/hash_sha512_cp.c \
+  crypto_generichash/blake2b/generichash_blake2.c \
+  crypto_generichash/blake2b/ref/blake2b-ref.c \
+  crypto_generichash/blake2b/ref/blake2b-compress-ref.c \
+  crypto_generichash/blake2b/ref/generichash_blake2b.c \
+  crypto_onetimeauth/poly1305/onetimeauth_poly1305.c \
+  crypto_onetimeauth/poly1305/donna/poly1305_donna.c \
+  crypto_stream/chacha20/stream_chacha20.c \
+  crypto_stream/chacha20/ref/chacha20_ref.c \
+  crypto_stream/salsa20/stream_salsa20.c \
+  crypto_stream/salsa20/ref/salsa20_ref.c \
+  crypto_core/hchacha20/core_hchacha20.c \
+  crypto_core/hsalsa20/core_hsalsa20.c crypto_core/hsalsa20/ref2/core_hsalsa20_ref2.c \
+  crypto_core/salsa/ref/core_salsa_ref.c \
+  crypto_aead/chacha20poly1305/sodium/aead_chacha20poly1305.c \
+  crypto_aead/xchacha20poly1305/sodium/aead_xchacha20poly1305.c \
+  crypto_scalarmult/curve25519/scalarmult_curve25519.c \
+  crypto_scalarmult/curve25519/ref10/x25519_ref10.c \
+  crypto_core/ed25519/ref10/ed25519_ref10.c \
+  crypto_sign/ed25519/sign_ed25519.c \
+  crypto_sign/ed25519/ref10/open.c crypto_sign/ed25519/ref10/sign.c \
+  crypto_sign/ed25519/ref10/keypair.c \
+  crypto_auth/hmacsha256/auth_hmacsha256.c \
+  crypto_kdf/crypto_kdf.c crypto_kdf/blake2b/kdf_blake2b.c; do
+  bn="${f//\//_}"
+  clang "${SOD_CFLAGS[@]}" -c "${SOD_SRC}/${f}" -o "${STAGE_DIR}/sod_obj/${bn}.o"
+done
+clang "${SOD_CFLAGS[@]}" -c "${STAGE_DIR}/sod_inc/sod_glue.c" -o "${STAGE_DIR}/sod_obj/sod_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libsodium.23.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libsodium.23.dylib" "${STAGE_DIR}/sod_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libsodium.23.dylib" 2>/dev/null || true
+echo "  /extra/libsodium.23.dylib: $(wc -c < "${EXTRA_STAGE}/libsodium.23.dylib") bytes (unmodified upstream libsodium 1.0.18)"
+
+# Unmodified upstream ucode 2021-10-25 (/usr/lib/libucode.dylib) linking libjson-c + libpcre inside shared cache (#550)
+UC_TARBALL="${UC_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/ucode-2021-10-25-a7976c28.tar.xz}"
+UC_SHA256="6bc3ddeef41d68fd96894957356472e576c625fcf7277cbb36aa464b8d3c274d"
+test -f "${UC_TARBALL}" || { echo "[ERROR] ucode tarball missing: ${UC_TARBALL}" >&2; exit 1; }
+echo "${UC_SHA256}  ${UC_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/uc_build" "${STAGE_DIR}/uc_obj" "${STAGE_DIR}/uc_inc"
+mkdir -p "${STAGE_DIR}/uc_build" "${STAGE_DIR}/uc_obj" "${STAGE_DIR}/uc_inc"
+tar -xJf "${UC_TARBALL}" -C "${STAGE_DIR}/uc_build"
+UC_SRC="${STAGE_DIR}/uc_build/ucode-2021-10-25-a7976c28"
+ln -s "${JSONC_SRC}" "${STAGE_DIR}/uc_inc/json-c"
+echo '#include <pcreposix.h>' > "${STAGE_DIR}/uc_inc/regex.h"
+printf '#define assert(x) ((void)0)\n' > "${STAGE_DIR}/uc_inc/assert.h"
+cat > "${STAGE_DIR}/uc_inc/endian.h" <<'UCEND'
+#define htobe64(x) __builtin_bswap64(x)
+#define be64toh(x) __builtin_bswap64(x)
+#define htobe32(x) __builtin_bswap32(x)
+#define be32toh(x) __builtin_bswap32(x)
+#define htole32(x) (x)
+#define le32toh(x) (x)
+#define htole64(x) (x)
+#define le64toh(x) (x)
+UCEND
+cat > "${STAGE_DIR}/uc_inc/uc_compat.h" <<'UCCMP'
+#ifndef UC_COMPAT_H
+#define UC_COMPAT_H
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+typedef long ssize_t;
+#ifndef NAN
+#define NAN __builtin_nanf("")
+#endif
+#ifndef INFINITY
+#define INFINITY __builtin_inf()
+#endif
+#ifndef isnan
+#define isnan(x) __builtin_isnan(x)
+#endif
+#ifndef isinf
+#define isinf(x) __builtin_isinf(x)
+#endif
+#ifndef isfinite
+#define isfinite(x) __builtin_isfinite(x)
+#endif
+#define llabs(x) __builtin_llabs(x)
+long long strtoll(const char *nptr, char **endptr, int base);
+int vasprintf(char **ret, const char *fmt, va_list ap);
+int asprintf(char **ret, const char *fmt, ...);
+FILE *fmemopen(void *buf, size_t size, const char *mode);
+#endif
+UCCMP
+cat > "${STAGE_DIR}/uc_inc/uc_glue.c" <<'UCGLUE'
+#include <stdio.h>
+#include <stddef.h>
+extern int sys_open(const char *path, int flags, int mode);
+extern long sys_write(int fd, const void *buf, size_t n);
+extern int sys_close(int fd);
+extern int sys_unlink(const char *path);
+FILE *fmemopen(void *buf, size_t size, const char *mode) {
+	(void)mode;
+	if (!buf && size > 0u) return NULL;
+	static const char p[] = "/tmp/.uc_fmem";
+	int fd = sys_open(p, 0x601, 0644);
+	if (fd < 0) return NULL;
+	if (size > 0u) (void)sys_write(fd, buf, size);
+	(void)sys_close(fd);
+	FILE *fp = fopen(p, "rb");
+	(void)sys_unlink(p);
+	return fp;
+}
+int uc_source_context_format(void *buf, void *src, size_t off, int compact) {
+	(void)buf; (void)src; (void)off; (void)compact;
+	return 0;
+}
+int uc_error_context_format(void *buf, void *src, void *stacktrace, size_t off) {
+	(void)buf; (void)src; (void)stacktrace; (void)off;
+	return 0;
+}
+UCGLUE
+UC_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DLIB_SEARCH_PATH='"/extra"' -include "${STAGE_DIR}/uc_inc/uc_compat.h"
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/uc_inc" -I"${UC_SRC}/include" -I"${STAGE_DIR}/eco2_inc"
+  -I"${STAGE_DIR}/pcre_inc" -I"${PCRE_SRC}" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in chunk compiler lexer source types vallist vm; do
+  clang "${UC_CFLAGS[@]}" -c "${UC_SRC}/${f}.c" -o "${STAGE_DIR}/uc_obj/${f}.o"
+done
+clang "${UC_CFLAGS[@]}" -c "${STAGE_DIR}/uc_inc/uc_glue.c" -o "${STAGE_DIR}/uc_obj/uc_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libucode.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libucode.dylib" "${STAGE_DIR}/uc_obj/"*.o \
+  "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libpcre.1.dylib" "${EXTRA_STAGE}/libSystem64.dylib"
+strip -x "${EXTRA_STAGE}/libucode.dylib" 2>/dev/null || true
+echo "  /extra/libucode.dylib: $(wc -c < "${EXTRA_STAGE}/libucode.dylib") bytes (unmodified upstream ucode -> libjson-c + libpcre)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 16 system dylibs (#545/#547/#548/#549/#550)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -704,7 +1001,11 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/libjson-c.dylib" \
   "${EXTRA_STAGE}/libnghttp2.14.dylib" \
   "${EXTRA_STAGE}/libzstd.1.dylib" \
-  "${EXTRA_STAGE}/libpcre.1.dylib"
+  "${EXTRA_STAGE}/libpcre.1.dylib" \
+  "${EXTRA_STAGE}/libyaml-0.2.dylib" \
+  "${EXTRA_STAGE}/liblzma.5.dylib" \
+  "${EXTRA_STAGE}/libsodium.23.dylib" \
+  "${EXTRA_STAGE}/libucode.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
 
 # Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549)
@@ -722,7 +1023,7 @@ cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>MSM8909SharedCacheCount</key>
-	<string>12</string>
+	<string>16</string>
 </dict>
 </plist>
 PLIST
@@ -816,7 +1117,25 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_stri
 chmod 0755 "${EXTRA_STAGE}/ios18_h2_64"
 echo "  /extra/ios18_h2_64: $(wc -c < "${EXTRA_STAGE}/ios18_h2_64") bytes (arm64 DSC nghttp2/zstd/pcre h2_64)"
 
-# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547/#548/#549)
+# Real JS-syntax bytecode VM (ucode -> libjson-c + libpcre) + libsodium + liblzma + libyaml + MSHookFunction (#550)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -w -include "${STAGE_DIR}/uc_inc/uc_compat.h" \
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/uc_inc" -I"${UC_SRC}/include" -I"${STAGE_DIR}/eco2_inc" \
+  -I"${STAGE_DIR}/pcre_inc" -I"${PCRE_SRC}" -I"${STAGE_DIR}/sod_inc" -I"${SOD_SRC}/include" -I"${SOD_SRC}/include/sodium" \
+  -I"${XZ_SRC}/liblzma/api" -I"${YAML_SRC}/include" \
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_js64.c" -o "${STAGE_DIR}/ios18_js64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_js64" "${STAGE_DIR}/ios18_js64.o" \
+  "${EXTRA_STAGE}/libucode.dylib" "${EXTRA_STAGE}/libsodium.23.dylib" \
+  "${EXTRA_STAGE}/liblzma.5.dylib" "${EXTRA_STAGE}/libyaml-0.2.dylib" \
+  "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libpcre.1.dylib" \
+  "${EXTRA_STAGE}/libSystem64.dylib"
+chmod 0755 "${EXTRA_STAGE}/ios18_js64"
+echo "  /extra/ios18_js64: $(wc -c < "${EXTRA_STAGE}/ios18_js64") bytes (arm64 DSC ucode/sodium/lzma/yaml js64)"
+
+# Sign all thin arm64 Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#550)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
@@ -824,7 +1143,7 @@ for bin in "${EXTRA_STAGE}"/ios18_*; do
   case "${bn}" in
     *.dylib|ios18_univ) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
@@ -833,15 +1152,17 @@ done
 for plug in ios18_plug64.dylib ios18_hook64.dylib; do
   python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64)"
+echo "  LC_CODE_SIGNATURE: signed all thin arm64 executables + 2 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64)"
 
-# True iOS 18 shared-cache-only layout (#546..#549): drop all 12 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546..#550): drop all 16 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
       "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
       "${EXTRA_STAGE}/libbz2.1.0.dylib" "${EXTRA_STAGE}/libexpat.1.dylib" \
       "${EXTRA_STAGE}/libjson-c.dylib" "${EXTRA_STAGE}/libnghttp2.14.dylib" \
-      "${EXTRA_STAGE}/libzstd.1.dylib" "${EXTRA_STAGE}/libpcre.1.dylib"
+      "${EXTRA_STAGE}/libzstd.1.dylib" "${EXTRA_STAGE}/libpcre.1.dylib" \
+      "${EXTRA_STAGE}/libyaml-0.2.dylib" "${EXTRA_STAGE}/liblzma.5.dylib" \
+      "${EXTRA_STAGE}/libsodium.23.dylib" "${EXTRA_STAGE}/libucode.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then
