@@ -254,8 +254,8 @@ static void run_extra_msh_smoke(void) {
 			}
 		}
 	}
-	/* Transparent kernel execve() of 37 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#553) */
-	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[37] = {
+	/* Transparent kernel execve() of 38 genuine iOS 18.0 ARM64/ARM64e/Universal Mach-O binaries (#521..#554) */
+	static const struct { const char *path; const char *banner; uint8_t rc; uint8_t fl; } k_arm64[38] = {
 		{ "/extra/ios18_hello64",    "ARM64_IOS18_KERNEL_EXEC_OK!", 0x18u, 0u },
 		{ "/extra/ios18_dyn64",      "IOS18_DYN64_KERNEL_OK!",      0x18u, 0u },
 		{ "/extra/ios18_arm64e",     "IOS18_ARM64E_KERNEL_OK!",     0x1eu, 0u },
@@ -293,6 +293,7 @@ static void run_extra_msh_smoke(void) {
 		{ "/extra/ios18_e64",        "IOS18_E64_KERNEL_OK!",        0x18u, 0u }, /* wave 4: signed dynamic arm64e PIE AUTH_BIND/REBASE (#552) */
 		{ "/extra/ios18_tls13_64",   "IOS18_TLS13_KERNEL_OK!",      0x18u, 5u }, /* wave 5: 28-img DSC wolfSSL TLS 1.3/gmp/udns/usign (#553) */
 		{ "/extra/ios18_e64_objc",   "IOS18_E64_OBJC_KERNEL_OK!",   0x18u, 5u }, /* wave 5: signed arm64e ObjC ARC+Blocks -> DSC (#553) */
+		{ "/extra/ios18_eco4_64",    "IOS18_ECO4_KERNEL_OK!",       0x18u, 5u }, /* wave 5: 32-img DSC ucl/lucihttp/uuid/ustream-ssl (#554) */
 	};
 	for (uint32_t i = 0u; i < 13u; i++) {
 		int32_t ic64 = 0;
@@ -311,7 +312,7 @@ static void run_extra_msh_smoke(void) {
 	/* Run heavy guests in 4 SMP waves across 4 Cortex-A7 cores (fb0 serialized via /tmp/.fb0.lk flock) */
 	for (uint8_t w = 1u; w <= 5u; w++) {
 		int pids[10]; uint32_t idxs[10]; uint32_t np = 0u;
-		for (uint32_t i = 13u; i < 37u; i++) {
+		for (uint32_t i = 13u; i < 38u; i++) {
 			if (w == 5u) { if (i < 35u) continue; }
 			else if (w == 4u) { if (i < 25u || i >= 35u) continue; }
 			else { if (i >= 25u || (k_arm64[i].fl & 3u) != (w & 3u)) continue; }

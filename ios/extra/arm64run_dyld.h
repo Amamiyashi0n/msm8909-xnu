@@ -466,6 +466,15 @@ static inline const char *a64_canon_sys_dylib(const char *name) {
 		return "/extra/libudns.0.dylib";
 	if (a64_streq(name, "/usr/lib/libusign.dylib"))
 		return "/extra/libusign.dylib";
+	if (a64_streq(name, "/usr/lib/libucl.dylib"))
+		return "/extra/libucl.dylib";
+	if (a64_streq(name, "/usr/lib/liblucihttp.dylib"))
+		return "/extra/liblucihttp.dylib";
+	if (a64_streq(name, "/usr/lib/libuuid.1.dylib") ||
+	    a64_streq(name, "/usr/lib/libuuid.dylib"))
+		return "/extra/libuuid.1.dylib";
+	if (a64_streq(name, "/usr/lib/libustream-ssl.dylib"))
+		return "/extra/libustream-ssl.dylib";
 	if (a64_streq(name, "/usr/lib/libobjc.A.dylib") ||
 	    a64_streq(name, "/usr/lib/libobjc.dylib"))
 		return "/extra/libobjc64.dylib";

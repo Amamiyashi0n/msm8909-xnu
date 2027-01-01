@@ -1955,7 +1955,219 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/lib
 strip -x "${EXTRA_STAGE}/libusign.dylib" 2>/dev/null || true
 echo "  /extra/libusign.dylib: $(wc -c < "${EXTRA_STAGE}/libusign.dylib") bytes (unmodified upstream usign Ed25519/SHA-512/Base64)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 28 system dylibs (#545..#553)
+# Unmodified upstream UCL 1.03 (/usr/lib/libucl.dylib, NRV2B/2D/2E) inside shared cache (#554)
+UCL_TARBALL="${UCL_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/ucl-1.03.tar.gz}"
+UCL_SHA256="b865299ffd45d73412293369c9754b07637680e5c826915f097577cd27350348"
+test -f "${UCL_TARBALL}" || { echo "[ERROR] ucl 1.03 tarball missing: ${UCL_TARBALL}" >&2; exit 1; }
+echo "${UCL_SHA256}  ${UCL_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/ucl_build" "${STAGE_DIR}/ucl_obj"
+mkdir -p "${STAGE_DIR}/ucl_build" "${STAGE_DIR}/ucl_obj"
+tar -xzf "${UCL_TARBALL}" -C "${STAGE_DIR}/ucl_build"
+UCL_SRC="${STAGE_DIR}/ucl_build/ucl-1.03"
+UCL_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -D__UCL_NO_ACC=1
+  -isystem "${CLANG_RES_INC}" -I"${UCL_SRC}" -I"${UCL_SRC}/include" -I"${UCL_SRC}/src"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in alloc n2b_99 n2b_d n2b_ds n2b_to n2d_99 n2d_d n2d_ds n2d_to n2e_99 n2e_d n2e_ds n2e_to ucl_crc ucl_init ucl_ptr ucl_str ucl_util; do
+  clang "${UCL_CFLAGS[@]}" -c "${UCL_SRC}/src/${f}.c" -o "${STAGE_DIR}/ucl_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libucl.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libucl.dylib" "${STAGE_DIR}/ucl_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libucl.dylib" 2>/dev/null || true
+echo "  /extra/libucl.dylib: $(wc -c < "${EXTRA_STAGE}/libucl.dylib") bytes (unmodified upstream ucl 1.03 NRV2B/2D/2E)"
+
+# Unmodified upstream lucihttp 2023.03.15 (/usr/lib/liblucihttp.dylib) inside shared cache (#554)
+LH_TARBALL="${LH_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/lucihttp-2023.03.15~9b5b683f.tar.zst}"
+LH_SHA256="dc054c1ed2b90ae6a97080f999e8571770e9ed86aa0100bbc1bdab820c78f10b"
+test -f "${LH_TARBALL}" || { echo "[ERROR] lucihttp tarball missing: ${LH_TARBALL}" >&2; exit 1; }
+echo "${LH_SHA256}  ${LH_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/lh_build" "${STAGE_DIR}/lh_obj" "${STAGE_DIR}/lh_inc"
+mkdir -p "${STAGE_DIR}/lh_build" "${STAGE_DIR}/lh_obj" "${STAGE_DIR}/lh_inc"
+tar --zstd -xf "${LH_TARBALL}" -C "${STAGE_DIR}/lh_build"
+LH_SRC="${STAGE_DIR}/lh_build/lucihttp-2023.03.15~9b5b683f"
+cat > "${STAGE_DIR}/lh_inc/lh_compat.h" <<'LHCMP'
+#include <stdarg.h>
+#include <stddef.h>
+int vasprintf(char **ret, const char *fmt, va_list ap);
+int asprintf(char **ret, const char *fmt, ...);
+int strncasecmp(const char *s1, const char *s2, size_t n);
+int strcasecmp(const char *s1, const char *s2);
+LHCMP
+LH_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -include "${STAGE_DIR}/lh_inc/lh_compat.h"
+  -isystem "${CLANG_RES_INC}" -I"${LH_SRC}/include"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in multipart-parser urlencoded-parser utils; do
+  clang "${LH_CFLAGS[@]}" -c "${LH_SRC}/lib/${f}.c" -o "${STAGE_DIR}/lh_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/liblucihttp.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/liblucihttp.dylib" "${STAGE_DIR}/lh_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/liblucihttp.dylib" 2>/dev/null || true
+echo "  /extra/liblucihttp.dylib: $(wc -c < "${EXTRA_STAGE}/liblucihttp.dylib") bytes (unmodified upstream lucihttp 2023.03.15)"
+
+# Unmodified upstream e2fsprogs 1.46.4 libuuid (/usr/lib/libuuid.1.dylib) inside shared cache (#554)
+E2_TARBALL="${E2_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/e2fsprogs-1.46.4.tar.xz}"
+E2_SHA256="b11042533c1b1dcf17512f0da48e05b0c573dada1dd8b762864d10f4dc399713"
+test -f "${E2_TARBALL}" || { echo "[ERROR] e2fsprogs tarball missing: ${E2_TARBALL}" >&2; exit 1; }
+echo "${E2_SHA256}  ${E2_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/uu_build" "${STAGE_DIR}/uu_obj" "${STAGE_DIR}/uu_inc"
+mkdir -p "${STAGE_DIR}/uu_build" "${STAGE_DIR}/uu_obj" "${STAGE_DIR}/uu_inc/uuid"
+tar -xJf "${E2_TARBALL}" -C "${STAGE_DIR}/uu_build" e2fsprogs-1.46.4/lib/uuid
+UU_SRC="${STAGE_DIR}/uu_build/e2fsprogs-1.46.4/lib/uuid"
+sed -e 's/@SIZEOF_SHORT@/2/g' -e 's/@SIZEOF_INT@/4/g' -e 's/@SIZEOF_LONG@/8/g' -e 's/@SIZEOF_LONG_LONG@/8/g' \
+  -e 's/@UINT32_TYPE@/unsigned int/g' -e 's/@UINT16_TYPE@/unsigned short/g' \
+  "${UU_SRC}/uuid_types.h.in" > "${STAGE_DIR}/uu_inc/uuid/uuid_types.h"
+cp "${UU_SRC}/uuid.h.in" "${STAGE_DIR}/uu_inc/uuid/uuid.h"
+cat > "${STAGE_DIR}/uu_inc/config.h" <<'UUCFG'
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_SYS_TIME_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_UNISTD_H 1
+#define HAVE_FCNTL_H 1
+#define HAVE_ERRNO_H 1
+#define HAVE_SRANDOM 1
+#define HAVE_GETTIMEOFDAY 1
+#define HAVE_INTTYPES_H 1
+UUCFG
+UU_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DHAVE_CONFIG_H
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/uu_inc" -I"${UU_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in clear compare copy isnull pack parse unpack unparse uuid_time; do
+  clang "${UU_CFLAGS[@]}" -c "${UU_SRC}/${f}.c" -o "${STAGE_DIR}/uu_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libuuid.1.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libuuid.1.dylib" "${STAGE_DIR}/uu_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libuuid.1.dylib" 2>/dev/null || true
+echo "  /extra/libuuid.1.dylib: $(wc -c < "${EXTRA_STAGE}/libuuid.1.dylib") bytes (unmodified upstream e2fsprogs 1.46.4 libuuid)"
+
+# Unmodified upstream ustream-ssl 2022.01.16 (/usr/lib/libustream-ssl.dylib -> libubox + libmbedtls -> libjson-c) (#554)
+USSL_TARBALL="${USSL_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/ustream-ssl-2022-01-16-868fd881.tar.xz}"
+USSL_SHA256="dd28d5e846b391917cf83d66176653bdfa4e8a0d5b11144b65a012fe7693ddeb"
+test -f "${USSL_TARBALL}" || { echo "[ERROR] ustream-ssl tarball missing: ${USSL_TARBALL}" >&2; exit 1; }
+echo "${USSL_SHA256}  ${USSL_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/ussl_build" "${STAGE_DIR}/ussl_obj" "${STAGE_DIR}/ussl_inc"
+mkdir -p "${STAGE_DIR}/ussl_build" "${STAGE_DIR}/ussl_obj" "${STAGE_DIR}/ussl_inc/libubox"
+tar -xJf "${USSL_TARBALL}" -C "${STAGE_DIR}/ussl_build"
+USSL_SRC="${STAGE_DIR}/ussl_build/ustream-ssl-2022-01-16-868fd881"
+ln -sf "${UBOX_SRC}/"*.h "${STAGE_DIR}/ussl_inc/libubox/"
+ln -sf "${USSL_SRC}/ustream-ssl.h" "${STAGE_DIR}/ussl_inc/libubox/"
+cat > "${STAGE_DIR}/ussl_inc/us_compat.h" <<'USCMP'
+#ifndef US_COMPAT_H
+#define US_COMPAT_H
+#include <stddef.h>
+#include <stdint.h>
+#define alloca __builtin_alloca
+#define HAVE_MBEDTLS 1
+#define EAGAIN 35
+#define EWOULDBLOCK 35
+#define EINVAL 22
+#define ENOMEM 12
+#define ENOENT 2
+#define EIO 5
+#define O_RDONLY 0
+struct mbedtls_x509_crt;
+struct mbedtls_pk_context;
+int mbedtls_x509_crt_parse_file(struct mbedtls_x509_crt *chain, const char *path);
+int mbedtls_pk_parse_keyfile(struct mbedtls_pk_context *ctx, const char *path, const char *pwd);
+void mbedtls_strerror(int errnum, char *buffer, size_t buflen);
+#endif
+USCMP
+cat > "${STAGE_DIR}/ussl_inc/us_glue.c" <<'USGLUE'
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include "mbedtls/x509_crt.h"
+#include "mbedtls/pk.h"
+extern int sys_open(const char *p, int fl, int m);
+extern long sys_read(int fd, void *b, size_t n);
+extern int sys_close(int fd);
+extern int getentropy(void *b, size_t n);
+int open(const char *p, int fl, ...) {
+	(void)fl;
+	if (p && strcmp(p, "/dev/urandom") == 0) return 0x7fff;
+	return -1;
+}
+long read(int fd, void *b, size_t n) {
+	if (fd == 0x7fff && b && n > 0u) {
+		size_t done = 0u;
+		while (done < n) {
+			size_t ch = (n - done > 256u) ? 256u : (n - done);
+			if (getentropy((unsigned char *)b + done, ch) != 0) return -1;
+			done += ch;
+		}
+		return (long)n;
+	}
+	return sys_read(fd, b, n);
+}
+void mbedtls_strerror(int errnum, char *buffer, size_t buflen) {
+	if (buffer && buflen > 0u) (void)snprintf(buffer, buflen, "mbedtls:-0x%x", (unsigned)(-errnum));
+}
+int uloop_timeout_set(void *t, int msecs) { (void)t; (void)msecs; return 0; }
+int uloop_timeout_cancel(void *t) { (void)t; return 0; }
+static unsigned char *slurp_file(const char *path, size_t *out_n) {
+	int fd = sys_open(path, 0, 0);
+	if (fd < 0) return NULL;
+	size_t cap = 4096u, len = 0u;
+	unsigned char *buf = (unsigned char *)malloc(cap);
+	if (!buf) { (void)sys_close(fd); return NULL; }
+	for (;;) {
+		if (len + 1024u + 1u > cap) {
+			cap *= 2u;
+			unsigned char *nb = (unsigned char *)realloc(buf, cap);
+			if (!nb) { free(buf); (void)sys_close(fd); return NULL; }
+			buf = nb;
+		}
+		long r = sys_read(fd, buf + len, 1024u);
+		if (r <= 0) break;
+		len += (size_t)r;
+	}
+	(void)sys_close(fd);
+	buf[len] = 0u;
+	*out_n = len + 1u;
+	return buf;
+}
+int mbedtls_x509_crt_parse_file(mbedtls_x509_crt *chain, const char *path) {
+	size_t n = 0u; unsigned char *b = slurp_file(path, &n);
+	if (!b) return -0x2180;
+	int r = mbedtls_x509_crt_parse(chain, b, n);
+	free(b); return r;
+}
+int mbedtls_pk_parse_keyfile(mbedtls_pk_context *ctx, const char *path, const char *pwd) {
+	(void)pwd;
+	size_t n = 0u; unsigned char *b = slurp_file(path, &n);
+	if (!b) return -0x3E00;
+	int r = mbedtls_pk_parse_key(ctx, b, n, NULL, 0u);
+	free(b); return r;
+}
+USGLUE
+USSL_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DHAVE_MBEDTLS=1 -DMBEDTLS_CONFIG_FILE='"ios18_mbedtls_config.h"'
+  -include "${STAGE_DIR}/ussl_inc/us_compat.h"
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/ussl_inc" -I"${USSL_SRC}" -I"${UBOX_SRC}" -I"${MBED_SRC}/include"
+  -I"${IOS_DIR}/extra" -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+clang "${USSL_CFLAGS[@]}" -c "${USSL_SRC}/ustream-ssl.c" -o "${STAGE_DIR}/ussl_obj/ustream-ssl.o"
+clang "${USSL_CFLAGS[@]}" -c "${USSL_SRC}/ustream-mbedtls.c" -o "${STAGE_DIR}/ussl_obj/ustream-mbedtls.o"
+clang "${USSL_CFLAGS[@]}" -c "${UBOX_SRC}/ustream.c" -o "${STAGE_DIR}/ussl_obj/ustream.o"
+clang "${USSL_CFLAGS[@]}" -c "${STAGE_DIR}/ussl_inc/us_glue.c" -o "${STAGE_DIR}/ussl_obj/us_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libustream-ssl.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libustream-ssl.dylib" "${STAGE_DIR}/ussl_obj/"*.o \
+  "${EXTRA_STAGE}/libubox.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libustream-ssl.dylib" 2>/dev/null || true
+echo "  /extra/libustream-ssl.dylib: $(wc -c < "${EXTRA_STAGE}/libustream-ssl.dylib") bytes (unmodified upstream ustream-ssl -> libubox + libmbedtls)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 32 system dylibs (#545..#554)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -1985,7 +2197,11 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/libwolfssl.dylib" \
   "${EXTRA_STAGE}/libgmp.10.dylib" \
   "${EXTRA_STAGE}/libudns.0.dylib" \
-  "${EXTRA_STAGE}/libusign.dylib"
+  "${EXTRA_STAGE}/libusign.dylib" \
+  "${EXTRA_STAGE}/libucl.dylib" \
+  "${EXTRA_STAGE}/liblucihttp.dylib" \
+  "${EXTRA_STAGE}/libuuid.1.dylib" \
+  "${EXTRA_STAGE}/libustream-ssl.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
 
 # Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549/#553)
@@ -2003,7 +2219,7 @@ cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>MSM8909SharedCacheCount</key>
-	<string>28</string>
+	<string>32</string>
 </dict>
 </plist>
 PLIST
@@ -2298,7 +2514,24 @@ open(p, "wb").write(b.replace(old, new + b"\x00" * (len(old) - len(new)), 1))
 chmod 0755 "${EXTRA_STAGE}/ios18_e64_objc"
 echo "  /extra/ios18_e64_objc: $(wc -c < "${EXTRA_STAGE}/ios18_e64_objc") bytes (arm64e ObjC ARC+Blocks AUTH_BIND -> DSC)"
 
-# Sign all thin arm64/arm64e Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#553)
+# 32-image DSC ucl/lucihttp/libuuid/ustream-ssl 4-layer DAG + MSHookFunction(ucl_crc32) (#554)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -w -include "${STAGE_DIR}/ussl_inc/us_compat.h" \
+  -isystem "${CLANG_RES_INC}" -I"${UCL_SRC}/include" -I"${LH_SRC}/include" -I"${STAGE_DIR}/uu_inc" \
+  -I"${STAGE_DIR}/ussl_inc" -I"${USSL_SRC}" -I"${UBOX_SRC}" \
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_eco4_64.c" -o "${STAGE_DIR}/ios18_eco4_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_eco4_64" "${STAGE_DIR}/ios18_eco4_64.o" \
+  "${EXTRA_STAGE}/libucl.dylib" "${EXTRA_STAGE}/liblucihttp.dylib" \
+  "${EXTRA_STAGE}/libuuid.1.dylib" "${EXTRA_STAGE}/libustream-ssl.dylib" \
+  "${EXTRA_STAGE}/libubox.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
+  "${EXTRA_STAGE}/libSystem64.dylib"
+chmod 0755 "${EXTRA_STAGE}/ios18_eco4_64"
+echo "  /extra/ios18_eco4_64: $(wc -c < "${EXTRA_STAGE}/ios18_eco4_64") bytes (arm64 32-img DSC ucl/lucihttp/uuid/ustream-ssl eco4_64)"
+
+# Sign all thin arm64/arm64e Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#554)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
@@ -2306,7 +2539,7 @@ for bin in "${EXTRA_STAGE}"/ios18_*; do
   case "${bn}" in
     *.dylib|ios18_univ|ios18_v7k|ios18_v7k_dyn) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ] || [ "${bn}" = "ios18_eco3_64" ] || [ "${bn}" = "ios18_e64" ] || [ "${bn}" = "ios18_tls13_64" ] || [ "${bn}" = "ios18_e64_objc" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ] || [ "${bn}" = "ios18_eco3_64" ] || [ "${bn}" = "ios18_e64" ] || [ "${bn}" = "ios18_tls13_64" ] || [ "${bn}" = "ios18_e64_objc" ] || [ "${bn}" = "ios18_eco4_64" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
@@ -2315,9 +2548,9 @@ done
 for plug in ios18_plug64.dylib ios18_hook64.dylib ios18_e64_lib.dylib; do
   python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64/arm64e executables + 3 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64/eco3_64/e64/tls13_64/e64_objc)"
+echo "  LC_CODE_SIGNATURE: signed all thin arm64/arm64e executables + 3 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64/eco3_64/e64/tls13_64/e64_objc/eco4_64)"
 
-# True iOS 18 shared-cache-only layout (#546..#553): drop all 28 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546..#554): drop all 32 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
       "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
@@ -2331,7 +2564,9 @@ rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/libnettle.8.dylib" "${EXTRA_STAGE}/libcares.2.dylib" \
       "${EXTRA_STAGE}/libuci.dylib" "${EXTRA_STAGE}/libjsonfilter.dylib" \
       "${EXTRA_STAGE}/libwolfssl.dylib" "${EXTRA_STAGE}/libgmp.10.dylib" \
-      "${EXTRA_STAGE}/libudns.0.dylib" "${EXTRA_STAGE}/libusign.dylib"
+      "${EXTRA_STAGE}/libudns.0.dylib" "${EXTRA_STAGE}/libusign.dylib" \
+      "${EXTRA_STAGE}/libucl.dylib" "${EXTRA_STAGE}/liblucihttp.dylib" \
+      "${EXTRA_STAGE}/libuuid.1.dylib" "${EXTRA_STAGE}/libustream-ssl.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then

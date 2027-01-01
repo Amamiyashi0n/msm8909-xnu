@@ -496,6 +496,9 @@ static inline void j_cmp_imm(struct jemit *e, uint32_t rn, uint32_t imm) {
 static inline void j_umull(struct jemit *e, uint32_t rdlo, uint32_t rdhi, uint32_t rn, uint32_t rm) {
 	je(e, 0xe0800090u | (rdhi << 16) | (rdlo << 12) | (rm << 8) | rn);
 }
+static inline void j_smull(struct jemit *e, uint32_t rdlo, uint32_t rdhi, uint32_t rn, uint32_t rm) {
+	je(e, 0xe0c00090u | (rdhi << 16) | (rdlo << 12) | (rm << 8) | rn);
+}
 static inline void j_umlal(struct jemit *e, uint32_t rdlo, uint32_t rdhi, uint32_t rn, uint32_t rm) {
 	je(e, 0xe0a00090u | (rdhi << 16) | (rdlo << 12) | (rm << 8) | rn);
 }
@@ -824,6 +827,37 @@ static inline void j_shift64_imm(struct jemit *e, uint32_t rlo, uint32_t rhi, ui
 	}
 }
 
+/* Emit 64-bit ROR from (rlo, rhi) into (olo, ohi); clobbers JR2, JR3, JR12 */
+static inline void j_shift64_ror(struct jemit *e, uint32_t rlo, uint32_t rhi, uint32_t amt, uint32_t olo, uint32_t ohi) {
+	amt &= 63u;
+	if (amt == 0u) {
+		if (olo != rlo) j_mov(e, JC_AL, olo, rlo);
+		if (ohi != rhi) j_mov(e, JC_AL, ohi, rhi);
+		return;
+	}
+	if (amt == 32u) {
+		j_mov(e, JC_AL, JR2, rlo);
+		j_mov(e, JC_AL, JR3, rhi);
+		j_mov(e, JC_AL, olo, JR3);
+		j_mov(e, JC_AL, ohi, JR2);
+		return;
+	}
+	if (amt > 32u) {
+		j_mov(e, JC_AL, JR2, rhi);
+		j_mov(e, JC_AL, JR3, rlo);
+		amt -= 32u;
+	} else {
+		j_mov(e, JC_AL, JR2, rlo);
+		j_mov(e, JC_AL, JR3, rhi);
+	}
+	j_shift_imm(e, olo, JR2, 1u, amt);
+	j_shift_imm(e, JR12, JR3, 0u, 32u - amt);
+	j_dp_reg(e, JC_AL, JOP_ORR, 0u, olo, olo, JR12);
+	j_shift_imm(e, ohi, JR3, 1u, amt);
+	j_shift_imm(e, JR12, JR2, 0u, 32u - amt);
+	j_dp_reg(e, JC_AL, JOP_ORR, 0u, ohi, ohi, JR12);
+}
+
 /* Translate a single non-terminating ARM64 instruction. Returns 1 if translated, 0 to end block. */
 static inline int a64_jit_emit_op(
 	struct jemit *e, uint32_t insn, uint64_t pc, uint32_t idx,
@@ -960,17 +994,17 @@ static inline int a64_jit_emit_op(
 		return 1;
 	}
 
-	/* Logical shifted register: AND/ORR/EOR/ANDS/BIC/ORN/EON (32/64) */
+		/* Logical shifted register: AND/ORR/EOR/ANDS/BIC/ORN/EON (32/64) */
 	if ((insn & 0x1f000000u) == 0x0a000000u) {
 		uint32_t is64 = insn >> 31, opc = (insn >> 29) & 3u, stype = (insn >> 22) & 3u, nbit = (insn >> 21) & 1u;
 		uint32_t rm = (insn >> 16) & 31u, amt = (insn >> 10) & 63u, rn = (insn >> 5) & 31u, rd = insn & 31u;
 		if (!is64 && amt >= 32u) return 0;
-		if (stype == 3u && is64) return 0; /* 32-bit ROR supported natively on ARM32 (amt guarded below) */
 		if (nbit && opc == 3u) return 0; /* BICS rare */
 		j_load_g64(e, rn, JR6, JR7, 0);
 		j_load_g64(e, rm, JR8, JR9, 0);
 		if (amt) {
-			if (is64) j_shift64_imm(e, JR8, JR9, stype, amt, JR8, JR9);
+			if (is64 && stype == 3u) j_shift64_ror(e, JR8, JR9, amt, JR8, JR9);
+			else if (is64) j_shift64_imm(e, JR8, JR9, stype, amt, JR8, JR9);
 			else j_shift_imm(e, JR8, JR8, stype, amt);
 		}
 		if (nbit) {
@@ -1073,7 +1107,7 @@ static inline int a64_jit_emit_op(
 		return 1;
 	}
 
-	/* BFM: BFI Xd, Xn, #32, #32 (0xb3607c00) + 32-bit BFI/BFXIL */
+	/* BFM: 32-bit & 64-bit BFI/BFXIL (#554 JIT v6) */
 	if ((insn & 0x1f800000u) == 0x13000000u && ((insn >> 29) & 3u) == 1u) {
 		uint32_t is64 = insn >> 31, nbit = (insn >> 22) & 1u;
 		uint32_t immr = (insn >> 16) & 63u, imms = (insn >> 10) & 63u;
@@ -1085,6 +1119,43 @@ static inline int a64_jit_emit_op(
 			j_load_g64(e, rn, JR8, JR9, 0);
 			j_store_g64(e, rd, JR6, JR8, 0);
 			return 1;
+		}
+		if (is64 && immr < 64u && imms < 64u) {
+			if (imms < immr) { /* BFI 64 */
+				uint32_t lsb = (64u - immr) & 63u, w = imms + 1u;
+				if (lsb + w > 64u) return 0;
+				uint64_t wmask = (w == 64u) ? ~0ull : ((1ull << w) - 1ull);
+				uint64_t clr = ~(wmask << lsb);
+				j_load_g64(e, rd, JR6, JR7, 0);
+				j_load_imm64(e, JR2, JR3, clr);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR6, JR6, JR2);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR7, JR7, JR3);
+				j_load_g64(e, rn, JR8, JR9, 0);
+				j_load_imm64(e, JR2, JR3, wmask);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR8, JR8, JR2);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR9, JR9, JR3);
+				if (lsb) j_shift64_imm(e, JR8, JR9, 0u, lsb, JR8, JR9);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR7, JR7, JR9);
+				j_store_g64(e, rd, JR6, JR7, 0);
+				return 1;
+			} else { /* BFXIL 64 */
+				uint32_t w = imms - immr + 1u;
+				uint64_t wmask = (w == 64u) ? ~0ull : ((1ull << w) - 1ull);
+				j_load_g64(e, rd, JR6, JR7, 0);
+				j_load_imm64(e, JR2, JR3, ~wmask);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR6, JR6, JR2);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR7, JR7, JR3);
+				j_load_g64(e, rn, JR8, JR9, 0);
+				if (immr) j_shift64_imm(e, JR8, JR9, 1u, immr, JR8, JR9);
+				j_load_imm64(e, JR2, JR3, wmask);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR8, JR8, JR2);
+				j_dp_reg(e, JC_AL, JOP_AND, 0u, JR9, JR9, JR3);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR7, JR7, JR9);
+				j_store_g64(e, rd, JR6, JR7, 0);
+				return 1;
+			}
 		}
 		if (!is64 && immr < 32u && imms < 32u) {
 			if (imms < immr) { /* BFI */
@@ -1333,6 +1404,78 @@ static inline int a64_jit_emit_op(
 		return 1;
 	}
 
+	/* LSLV / LSRV / ASRV / RORV (32/64, #554 JIT v6) */
+	if ((insn & 0x7fe0f000u) == 0x1ac02000u) {
+		uint32_t is64 = insn >> 31, op2 = (insn >> 10) & 3u;
+		uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+		if (rd >= 31u) return 1;
+		if (!is64) {
+			j_load_g32(e, rn, JR6, 0);
+			j_load_g32(e, rm, JR8, 0);
+			j_dp_imm8(e, JC_AL, JOP_AND, 0u, JR8, JR8, 31u);
+			j_shift_reg(e, JR0, JR6, op2, JR8);
+			j_store_g32z(e, rd, JR0, 0);
+			return 1;
+		}
+		j_load_g64(e, rn, JR6, JR7, 0);
+		j_load_g32(e, rm, JR8, 0);
+		j_dp_imm8(e, JC_AL, JOP_AND, 0u, JR8, JR8, 63u);
+		j_cmp_imm(e, JR8, 0u);
+		uint32_t b_done0 = j_b_placeholder(e, JC_EQ);
+		if (op2 == 3u) { /* RORV 64 */
+			j_cmp_imm(e, JR8, 32u);
+			uint32_t b_lt32 = j_b_placeholder(e, JC_CC);
+			j_mov(e, JC_AL, JR2, JR6);
+			j_mov(e, JC_AL, JR6, JR7);
+			j_mov(e, JC_AL, JR7, JR2);
+			j_dp_imm8(e, JC_AL, JOP_SUB, 1u, JR8, JR8, 32u);
+			uint32_t b_done32 = j_b_placeholder(e, JC_EQ);
+			j_patch_b(e, b_lt32, e->pos);
+			j_dp_imm8(e, JC_AL, JOP_RSB, 0u, JR9, JR8, 32u);
+			j_shift_reg(e, JR2, JR6, 1u, JR8);
+			j_shift_reg(e, JR12, JR7, 0u, JR9);
+			j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR2, JR2, JR12);
+			j_shift_reg(e, JR3, JR7, 1u, JR8);
+			j_shift_reg(e, JR12, JR6, 0u, JR9);
+			j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR3, JR3, JR12);
+			j_mov(e, JC_AL, JR6, JR2);
+			j_mov(e, JC_AL, JR7, JR3);
+			j_patch_b(e, b_done32, e->pos);
+		} else {
+			j_cmp_imm(e, JR8, 32u);
+			uint32_t b_ge32 = j_b_placeholder(e, JC_CS);
+			j_dp_imm8(e, JC_AL, JOP_RSB, 0u, JR9, JR8, 32u);
+			if (op2 == 0u) { /* LSLV 64 < 32 */
+				j_shift_reg(e, JR7, JR7, 0u, JR8);
+				j_shift_reg(e, JR12, JR6, 1u, JR9);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR7, JR7, JR12);
+				j_shift_reg(e, JR6, JR6, 0u, JR8);
+			} else { /* LSRV/ASRV 64 < 32 */
+				j_shift_reg(e, JR6, JR6, 1u, JR8);
+				j_shift_reg(e, JR12, JR7, 0u, JR9);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR12);
+				j_shift_reg(e, JR7, JR7, op2, JR8);
+			}
+			uint32_t b_end = j_b_placeholder(e, JC_AL);
+			j_patch_b(e, b_ge32, e->pos);
+			j_dp_imm8(e, JC_AL, JOP_SUB, 0u, JR8, JR8, 32u);
+			if (op2 == 0u) {
+				j_shift_reg(e, JR7, JR6, 0u, JR8);
+				j_movi32(e, JR6, 0u);
+			} else if (op2 == 1u) {
+				j_shift_reg(e, JR6, JR7, 1u, JR8);
+				j_movi32(e, JR7, 0u);
+			} else {
+				j_shift_reg(e, JR6, JR7, 2u, JR8);
+				j_shift_imm(e, JR7, JR7, 2u, 31u);
+			}
+			j_patch_b(e, b_end, e->pos);
+		}
+		j_patch_b(e, b_done0, e->pos);
+		j_store_g64(e, rd, JR6, JR7, 0);
+		return 1;
+	}
+
 	/* UDIV / SDIV 32-bit (native ARMv7VE Cortex-A7; /0 returns 0, INT_MIN/-1 returns INT_MIN) */
 	if ((insn & 0xffe0f800u) == 0x1ac00800u) {
 		uint32_t is_s = (insn >> 10) & 1u;
@@ -1398,6 +1541,28 @@ static inline int a64_jit_emit_op(
 		j_store_g64(e, rd, JR0, JR1, 0);
 		return 1;
 	}
+	/* SMADDL / SMSUBL / SMULL & UMADDL / UMSUBL / UMULL (32x32->64, #554 JIT v6) */
+	if ((insn & 0xff600000u) == 0x9b200000u) {
+		uint32_t is_u = (insn >> 23) & 1u, o0 = (insn >> 15) & 1u;
+		uint32_t rm = (insn >> 16) & 31u, ra = (insn >> 10) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+		if (rd >= 31u) return 1;
+		j_load_g32(e, rn, JR6, 0);
+		j_load_g32(e, rm, JR8, 0);
+		if (is_u) j_umull(e, JR0, JR1, JR6, JR8);
+		else      j_smull(e, JR0, JR1, JR6, JR8);
+		if (ra < 31u) {
+			j_load_g64(e, ra, JR2, JR3, 0);
+			j_dp_reg(e, JC_AL, o0 ? JOP_SUB : JOP_ADD, 1u, JR0, JR2, JR0);
+			j_dp_reg(e, JC_AL, o0 ? JOP_SBC : JOP_ADC, 0u, JR1, JR3, JR1);
+		} else if (o0) {
+			j_movi32(e, JR2, 0u);
+			j_dp_reg(e, JC_AL, JOP_SUB, 1u, JR0, JR2, JR0);
+			j_dp_reg(e, JC_AL, JOP_SBC, 0u, JR1, JR2, JR1);
+		}
+		j_store_g64(e, rd, JR0, JR1, 0);
+		return 1;
+	}
+
 	if ((insn & 0xffe0fc00u) == 0x9bc07c00u) { /* UMULH Xd, Xn, Xm (full 64x64->hi64 via Cortex-A7 UMULL/UMLAL!) */
 		uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
 		if (rd >= 31u) return 1;
@@ -1439,33 +1604,44 @@ static inline int a64_jit_emit_op(
 		return 1;
 	}
 
-	/* AdvSIMD AND / BIC / ORR / ORN / EOR 8B/16B (#552 JIT v5) */
+	/* AdvSIMD AND / BIC / ORR / ORN / EOR / BSL / BIT / BIF 8B/16B (#552 JIT v5 + #554 JIT v6) */
 	if ((insn & 0x9f20fc00u) == 0x0e201c00u) {
 		uint32_t q = (insn >> 30) & 1u, u = (insn >> 29) & 1u, size = (insn >> 22) & 3u;
-		if (!u || size == 0u) {
-			uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
-			uint32_t nw = q ? 4u : 2u;
-			for (uint32_t k = 0u; k < nw; k++) {
-				j_ldr_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rn * 16u + k * 4u);
-				j_ldr_imm(e, JC_AL, JR8, JR4, A64J_VM_V_OFF + rm * 16u + k * 4u);
-				if (!u && size == 0u) j_dp_reg(e, JC_AL, JOP_AND, 0u, JR6, JR6, JR8);
-				else if (!u && size == 1u) j_dp_reg(e, JC_AL, JOP_BIC, 0u, JR6, JR6, JR8);
-				else if (!u && size == 2u) j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
-				else if (!u && size == 3u) {
-					j_dp_reg(e, JC_AL, JOP_MVN, 0u, JR8, 0u, JR8);
-					j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
-				} else {
-					j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR6, JR6, JR8);
+		uint32_t rm = (insn >> 16) & 31u, rn = (insn >> 5) & 31u, rd = insn & 31u;
+		uint32_t nw = q ? 4u : 2u;
+		for (uint32_t k = 0u; k < nw; k++) {
+			j_ldr_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rn * 16u + k * 4u);
+			j_ldr_imm(e, JC_AL, JR8, JR4, A64J_VM_V_OFF + rm * 16u + k * 4u);
+			if (!u && size == 0u) j_dp_reg(e, JC_AL, JOP_AND, 0u, JR6, JR6, JR8);
+			else if (!u && size == 1u) j_dp_reg(e, JC_AL, JOP_BIC, 0u, JR6, JR6, JR8);
+			else if (!u && size == 2u) j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
+			else if (!u && size == 3u) {
+				j_dp_reg(e, JC_AL, JOP_MVN, 0u, JR8, 0u, JR8);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR6, JR8);
+			} else if (u && size == 0u) {
+				j_dp_reg(e, JC_AL, JOP_EOR, 0u, JR6, JR6, JR8);
+			} else {
+				j_ldr_imm(e, JC_AL, JR3, JR4, A64J_VM_V_OFF + rd * 16u + k * 4u);
+				if (size == 1u) { /* BSL: (d & n) | (~d & m) */
+					j_dp_reg(e, JC_AL, JOP_AND, 0u, JR2, JR3, JR6);
+					j_dp_reg(e, JC_AL, JOP_BIC, 0u, JR3, JR8, JR3);
+				} else if (size == 2u) { /* BIT: (n & m) | (d & ~m) */
+					j_dp_reg(e, JC_AL, JOP_AND, 0u, JR2, JR6, JR8);
+					j_dp_reg(e, JC_AL, JOP_BIC, 0u, JR3, JR3, JR8);
+				} else { /* BIF: (n & ~m) | (d & m) */
+					j_dp_reg(e, JC_AL, JOP_BIC, 0u, JR2, JR6, JR8);
+					j_dp_reg(e, JC_AL, JOP_AND, 0u, JR3, JR3, JR8);
 				}
-				j_str_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rd * 16u + k * 4u);
+				j_dp_reg(e, JC_AL, JOP_ORR, 0u, JR6, JR2, JR3);
 			}
-			if (!q) {
-				j_movi32(e, JR12, 0u);
-				j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 8u);
-				j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 12u);
-			}
-			return 1;
+			j_str_imm(e, JC_AL, JR6, JR4, A64J_VM_V_OFF + rd * 16u + k * 4u);
 		}
+		if (!q) {
+			j_movi32(e, JR12, 0u);
+			j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 8u);
+			j_str_imm(e, JC_AL, JR12, JR4, A64J_VM_V_OFF + rd * 16u + 12u);
+		}
+		return 1;
 	}
 
 	/* AdvSIMD NOT / MVN 8B/16B (#552 JIT v5) */

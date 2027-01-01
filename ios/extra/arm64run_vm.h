@@ -46,7 +46,7 @@ typedef unsigned int size_t;
 #define A64_ARM_THREAD_STATE64     6u
 
 #define A64_MAX_SEGS               128u
-#define A64_MAX_DYLIBS             28u
+#define A64_MAX_DYLIBS             32u
 #define A64_MAX_INTERPOSES         32u
 #define A64_MAX_MMAPS              128u
 #define A64_MAX_TLV_TMPLS          16u

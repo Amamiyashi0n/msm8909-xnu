@@ -35,7 +35,7 @@ def macho_vm_span(data: bytes) -> int:
     return page_up(hi - lo)
 
 def main() -> int:
-    if len(sys.argv) < 6 or len(sys.argv) > 34:
+    if len(sys.argv) < 6 or len(sys.argv) > 38:
         print("usage: build_mini_dsc.py <out> <libSystem64> <libobjc64> <Foundation64> <UIKit64> [opt dylibs...]", file=sys.stderr)
         return 2
     out_path = sys.argv[1]
@@ -64,6 +64,10 @@ def main() -> int:
         "/usr/lib/libgmp.10.dylib",
         "/usr/lib/libudns.0.dylib",
         "/usr/lib/libusign.dylib",
+        "/usr/lib/libucl.dylib",
+        "/usr/lib/liblucihttp.dylib",
+        "/usr/lib/libuuid.1.dylib",
+        "/usr/lib/libustream-ssl.dylib",
     ]
     specs = [
         ("/usr/lib/libSystem.B.dylib", sys.argv[2]),

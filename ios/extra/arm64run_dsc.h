@@ -8,7 +8,7 @@
  */
 #define A64_DSC_BASE    0x0000000180000000ull
 #define A64_DSC_MAX_SZ  (7168u * 1024u)
-#define A64_DSC_MAX_IMG 32u
+#define A64_DSC_MAX_IMG 36u
 
 struct a64_dsc_entry {
 	uint64_t cache_va;
