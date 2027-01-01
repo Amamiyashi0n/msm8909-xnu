@@ -282,6 +282,13 @@ if os.environ.get('MSM_VERIFY_FAST', '0') == '1':
     assert 'CON:IOS18_E64_KERNEL_OK!' in txt
     assert 'CON:IOS18_V7K_DYN_OK!' in txt
     assert 'CON:IOS18_V7K_DYN_KERNEL_OK!' in txt
+    assert 'CON:IOS18_TLS13_WOLF_OK!' in txt
+    assert 'CON:IOS18_TLS13_GMP_OK!' in txt
+    assert 'CON:IOS18_TLS13_UDNS_USIGN_OK!' in txt
+    assert 'CON:IOS18_TLS13_MSHOOK_OK!' in txt
+    assert 'CON:IOS18_TLS13_KERNEL_OK!' in txt
+    assert 'CON:IOS18_E64_OBJC_OK!' in txt
+    assert 'CON:IOS18_E64_OBJC_KERNEL_OK!' in txt
     assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
     assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt
     assert 'CON:EXRD_EXTRA_MSH_OK!' in txt
@@ -457,6 +464,13 @@ assert 'CON:IOS18_E64_AUTH_PAC_OK!' in txt
 assert 'CON:IOS18_E64_KERNEL_OK!' in txt
 assert 'CON:IOS18_V7K_DYN_OK!' in txt
 assert 'CON:IOS18_V7K_DYN_KERNEL_OK!' in txt
+assert 'CON:IOS18_TLS13_WOLF_OK!' in txt
+assert 'CON:IOS18_TLS13_GMP_OK!' in txt
+assert 'CON:IOS18_TLS13_UDNS_USIGN_OK!' in txt
+assert 'CON:IOS18_TLS13_MSHOOK_OK!' in txt
+assert 'CON:IOS18_TLS13_KERNEL_OK!' in txt
+assert 'CON:IOS18_E64_OBJC_OK!' in txt
+assert 'CON:IOS18_E64_OBJC_KERNEL_OK!' in txt
 assert 'CON:MKTIMER_COAL_LEDGER_OK!' in txt
 assert 'CON:EVENTLINK_JETSAM_KCDATA_OK!' in txt
 assert 'CON:EVLINK_JETSAM_OSREASON_OK!' in txt

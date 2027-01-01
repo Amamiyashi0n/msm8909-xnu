@@ -84,7 +84,7 @@ static struct a64_loaded_img g_dylib_imgs[A64_MAX_DYLIBS];
 static uint8_t g_file_buf[262144];
 static uint8_t g_dylib_bufs[A64_MAX_DYLIBS * A64_DYLIB_BUF_STRIDE];
 static uint32_t g_dl_str_off = 0u;
-static uint8_t g_img_arena[7340032]; /* 7.0 MB */
+static uint8_t g_img_arena[8388608]; /* 8.0 MB */
 static uint32_t g_arena_used = 0u;
 static uint8_t g_stack_buf[A64_STACK_SIZE];
 static uint8_t g_mmap_pool[2097152]; /* 2.0 MB */
@@ -1664,6 +1664,8 @@ int c_main(int argc, char **argv, char **envp) {
 		p = m_put_str(p, end, "ARM64RUN_FAULT="); p = m_put_i32(p, end, g_vm.fault_code);
 		p = m_put_str(p, end, " INSN="); p = m_put_hex32(p, end, g_vm.fault_insn);
 		p = m_put_str(p, end, " PC="); p = m_put_hex32(p, end, (uint32_t)g_vm.fault_pc);
+		p = m_put_str(p, end, " AH="); p = m_put_hex32(p, end, (uint32_t)(g_vm.fault_addr >> 32));
+		p = m_put_str(p, end, " AL="); p = m_put_hex32(p, end, (uint32_t)g_vm.fault_addr);
 		*p = '\0'; con_puts(g_log);
 		if (f_mapped) sys2_cf(73, (uint32_t)f_ptr, (fsz + 4095u) & ~4095u, &err);
 		if (g_con_fd >= 0) sys1(6, (uint32_t)g_con_fd);

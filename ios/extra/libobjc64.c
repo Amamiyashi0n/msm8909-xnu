@@ -152,8 +152,13 @@ static uint32_t g_nloaded_imgs = 0u;
 extern id objc_msgSend(id self, SEL sel);
 static void cache_flush_locked(void) { ios18_memset(g_cache, 0, sizeof(g_cache)); }
 
+static inline uint64_t objc_strip_u64(uint64_t v) { return v & 0x0000007fffffffffull; }
+static inline Class objc_strip_cls(Class c) { return (Class)(size_t)objc_strip_u64((uint64_t)(size_t)c); }
+static inline const void *objc_strip_ptr(const void *p) { return (const void *)(size_t)objc_strip_u64((uint64_t)(size_t)p); }
+
 static struct objc_class_ro *cls_ro(Class cls) {
-	return cls ? (struct objc_class_ro *)(cls->bits & ~7ull) : (struct objc_class_ro *)0;
+	cls = objc_strip_cls(cls);
+	return cls ? (struct objc_class_ro *)(objc_strip_u64(cls->bits) & ~7ull) : (struct objc_class_ro *)0;
 }
 static uint32_t sel_hash(Class cls, const char *sel) {
 	uint64_t h = ((uint64_t)(size_t)cls >> 3) ^ ((uint64_t)(size_t)sel >> 2);
@@ -179,6 +184,8 @@ SEL sel_registerName(const char *name) {
 }
 
 static void add_method_list_locked(Class cls, const struct objc_method_list *ml) {
+	cls = objc_strip_cls(cls);
+	ml = (const struct objc_method_list *)objc_strip_ptr(ml);
 	if (!cls || !ml || ml->count == 0u || ml->count >= 1024u) return;
 	uint32_t is_rel = (ml->entsize_and_flags & 0x80000000u) != 0u;
 	uint32_t esz = ml->entsize_and_flags & 0x0000ffffu;
@@ -187,11 +194,11 @@ static void add_method_list_locked(Class cls, const struct objc_method_list *ml)
 		const char *mname = (const char *)0; IMP mimp = (IMP)0;
 		if (is_rel) {
 			const struct objc_method_rel *mr = (const struct objc_method_rel *)(base + i * (esz ? esz : 12u));
-			mname = *(const char **)((const uint8_t *)&mr->name_off + mr->name_off);
-			mimp = (IMP)((const uint8_t *)&mr->imp_off + mr->imp_off);
+			mname = (const char *)objc_strip_ptr(*(const char **)((const uint8_t *)&mr->name_off + mr->name_off));
+			mimp = (IMP)objc_strip_ptr((const void *)((const uint8_t *)&mr->imp_off + mr->imp_off));
 		} else {
 			const struct objc_method_abs *ma = (const struct objc_method_abs *)(base + i * (esz ? esz : 24u));
-			mname = ma->name; mimp = ma->imp;
+			mname = (const char *)objc_strip_ptr(ma->name); mimp = (IMP)objc_strip_ptr(ma->imp);
 		}
 		if (mname && mimp) {
 			g_dynmeth[g_ndynmeth].cls = cls;
@@ -204,11 +211,12 @@ static void add_method_list_locked(Class cls, const struct objc_method_list *ml)
 }
 
 static IMP lookup_method_exact_locked(Class cls, const char *sel_name) {
+	cls = objc_strip_cls(cls);
 	for (int i = (int)g_ndynmeth - 1; i >= 0; i--) {
 		if (g_dynmeth[i].cls == cls && ios18_strcmp(g_dynmeth[i].sel, sel_name) == 0) return g_dynmeth[i].imp;
 	}
 	struct objc_class_ro *ro = cls_ro(cls);
-	const struct objc_method_list *ml = ro ? ro->base_methods : (const struct objc_method_list *)0;
+	const struct objc_method_list *ml = ro ? (const struct objc_method_list *)objc_strip_ptr(ro->base_methods) : (const struct objc_method_list *)0;
 	if (ml && ml->count > 0u && ml->count < 1024u) {
 		uint32_t is_rel = (ml->entsize_and_flags & 0x80000000u) != 0u;
 		uint32_t esz = ml->entsize_and_flags & 0x0000ffffu;
@@ -217,11 +225,11 @@ static IMP lookup_method_exact_locked(Class cls, const char *sel_name) {
 			const char *mname = (const char *)0; IMP mimp = (IMP)0;
 			if (is_rel) {
 				const struct objc_method_rel *mr = (const struct objc_method_rel *)(base + i * (esz ? esz : 12u));
-				mname = *(const char **)((const uint8_t *)&mr->name_off + mr->name_off);
-				mimp = (IMP)((const uint8_t *)&mr->imp_off + mr->imp_off);
+				mname = (const char *)objc_strip_ptr(*(const char **)((const uint8_t *)&mr->name_off + mr->name_off));
+				mimp = (IMP)objc_strip_ptr((const void *)((const uint8_t *)&mr->imp_off + mr->imp_off));
 			} else {
 				const struct objc_method_abs *ma = (const struct objc_method_abs *)(base + i * (esz ? esz : 24u));
-				mname = ma->name; mimp = ma->imp;
+				mname = (const char *)objc_strip_ptr(ma->name); mimp = (IMP)objc_strip_ptr(ma->imp);
 			}
 			if (mname && (mname == sel_name || ios18_strcmp(mname, sel_name) == 0)) return mimp;
 		}
@@ -230,6 +238,7 @@ static IMP lookup_method_exact_locked(Class cls, const char *sel_name) {
 }
 
 static void objc_register_class_locked(Class cls) {
+	cls = objc_strip_cls(cls);
 	if (!cls) return;
 	for (uint32_t i = 0u; i < g_nclasses; i++) if (g_classes[i] == cls) return;
 	if (g_nclasses < MAX_OBJC_CLASSES) g_classes[g_nclasses++] = cls;
@@ -276,10 +285,12 @@ static void objc_scan_image_header(const void *mh_ptr) {
 					const Class *list = (const Class *)(size_t)(sc[s].addr + slide);
 					uint32_t cnt = (uint32_t)(sc[s].size / 8u);
 					for (uint32_t i = 0u; i < cnt; i++) {
-						objc_register_class_locked(list[i]);
-						(void)reconcile_class_ivars_locked(list[i], 0u);
-						IMP limp = lookup_method_exact_locked(list[i]->isa, "load");
-						if (limp && n_loads < 32u) { pending_loads[n_loads] = list[i]; pending_imps[n_loads] = limp; n_loads++; }
+						Class c = objc_strip_cls(list[i]);
+						if (!c) continue;
+						objc_register_class_locked(c);
+						(void)reconcile_class_ivars_locked(c, 0u);
+						IMP limp = lookup_method_exact_locked(objc_strip_cls(c->isa), "load");
+						if (limp && n_loads < 32u) { pending_loads[n_loads] = c; pending_imps[n_loads] = limp; n_loads++; }
 					}
 				}
 			}
@@ -608,12 +619,13 @@ Class objc_getClass(const char *name) {
 	os_unfair_lock_unlock(&g_objc_lock);
 	return (Class)0;
 }
-Class object_getClass(id obj) { return obj ? obj->isa : (Class)0; }
-Class object_setClass(id obj, Class cls) { if (!obj) return (Class)0; Class old = obj->isa; obj->isa = cls; return old; }
-Class objc_getMetaClass(const char *name) { Class c = objc_getClass(name); return c ? c->isa : (Class)0; }
-const char *class_getName(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return (ro && ro->name) ? ro->name : ""; }
-Class class_getSuperclass(Class cls) { return cls ? cls->superclass : (Class)0; }
+Class object_getClass(id obj) { return obj ? objc_strip_cls(obj->isa) : (Class)0; }
+Class object_setClass(id obj, Class cls) { if (!obj) return (Class)0; Class old = objc_strip_cls(obj->isa); obj->isa = objc_strip_cls(cls); return old; }
+Class objc_getMetaClass(const char *name) { Class c = objc_getClass(name); return c ? objc_strip_cls(c->isa) : (Class)0; }
+const char *class_getName(Class cls) { struct objc_class_ro *ro = cls_ro(cls); return (ro && ro->name) ? (const char *)objc_strip_ptr(ro->name) : ""; }
+Class class_getSuperclass(Class cls) { cls = objc_strip_cls(cls); return cls ? objc_strip_cls(cls->superclass) : (Class)0; }
 static size_t reconcile_class_ivars_locked(Class cls, uint32_t depth) {
+	cls = objc_strip_cls(cls);
 	if (!cls || depth > 32u) return 0ul;
 	struct objc_class_ro *ro = cls_ro(cls);
 	if (!ro) return 8ul;
@@ -625,11 +637,12 @@ static size_t reconcile_class_ivars_locked(Class cls, uint32_t depth) {
 	size_t own_sz = (size_t)ro->instance_size;
 	size_t real_sz = own_sz ? own_sz : 8ul;
 	uint32_t slid = 0u;
-	if (cls->superclass) {
-		size_t sup_sz = reconcile_class_ivars_locked(cls->superclass, depth + 1u);
+	Class sup = objc_strip_cls(cls->superclass);
+	if (sup) {
+		size_t sup_sz = reconcile_class_ivars_locked(sup, depth + 1u);
 		if (own_start < sup_sz) {
 			size_t max_align = 1ul;
-			const struct objc_ivar_list_raw *il = (const struct objc_ivar_list_raw *)ro->ivars;
+			const struct objc_ivar_list_raw *il = (const struct objc_ivar_list_raw *)objc_strip_ptr(ro->ivars);
 			if (il && il->count > 0u && il->count <= 128u && il->entsize >= 24u) {
 				const uint8_t *base = (const uint8_t *)(il + 1);
 				for (uint32_t i = 0u; i < il->count; i++) {
@@ -644,7 +657,8 @@ static size_t reconcile_class_ivars_locked(Class cls, uint32_t depth) {
 				const uint8_t *base = (const uint8_t *)(il + 1);
 				for (uint32_t i = 0u; i < il->count; i++) {
 					const struct objc_ivar_raw *iv = (const struct objc_ivar_raw *)(base + i * il->entsize);
-					if (iv->offset) *iv->offset += (int32_t)delta;
+					int32_t *offp = (int32_t *)objc_strip_ptr(iv->offset);
+					if (offp) *offp += (int32_t)delta;
 				}
 				slid = 1u;
 			}
@@ -731,6 +745,7 @@ void objc_removeAssociatedObjects(id obj) {
 	for (uint32_t r = 0u; r < nrel; r++) objc_release(rel[r]);
 }
 static void maybe_call_initialize(Class cls) {
+	cls = objc_strip_cls(cls);
 	if (!cls) return;
 	struct objc_class_ro *ro = cls_ro(cls);
 	if (!ro || (ro->flags & 1u)) return; /* skip metaclass recursion */
@@ -770,13 +785,14 @@ static void maybe_call_initialize(Class cls) {
 }
 
 static IMP lookup_imp_on_class(Class start_cls, const char *sel_name) {
+	start_cls = objc_strip_cls(start_cls);
 	if (!start_cls || !sel_name) return (IMP)0;
 	os_unfair_lock_lock(&g_objc_lock);
 	uint32_t slot = sel_hash(start_cls, sel_name);
 	if (g_cache[slot].cls == start_cls && g_cache[slot].sel == sel_name) {
 		IMP hit = g_cache[slot].imp; os_unfair_lock_unlock(&g_objc_lock); return hit;
 	}
-	for (Class cur = start_cls; cur; cur = cur->superclass) {
+	for (Class cur = start_cls; cur; cur = objc_strip_cls(cur->superclass)) {
 		IMP found = lookup_method_exact_locked(cur, sel_name);
 		if (found) {
 			g_cache[slot].cls = start_cls; g_cache[slot].sel = sel_name; g_cache[slot].imp = found;
@@ -795,34 +811,35 @@ struct objc_dispatch_res { IMP imp; id target; };
 struct objc_dispatch_res objc_lookup_imp_ex(id self, SEL sel) {
 	struct objc_dispatch_res out = { (IMP)0, self };
 	if (!self || !sel) return out;
-	struct objc_class_ro *iro = cls_ro(self->isa);
+	Class s_isa = objc_strip_cls(self->isa);
+	struct objc_class_ro *iro = cls_ro(s_isa);
 	int is_meta = (iro && (iro->flags & 1u));
 	if (is_meta && ios18_strcmp(sel, "load") != 0 && ios18_strcmp(sel, "initialize") != 0)
 		maybe_call_initialize((Class)self);
-	IMP found = lookup_imp_on_class(self->isa, sel);
+	IMP found = lookup_imp_on_class(s_isa, sel);
 	if (found) { out.imp = found; return out; }
 	if (!is_meta && ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
 	    ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
 	    ios18_strcmp(sel, "forwardingTargetForSelector:") != 0 &&
 	    __atomic_load_n(&g_resolving_depth, __ATOMIC_ACQUIRE) == 0u) {
-		IMP res = lookup_imp_on_class(self->isa->isa, "resolveInstanceMethod:");
+		IMP res = lookup_imp_on_class(objc_strip_cls(s_isa->isa), "resolveInstanceMethod:");
 		if (res) {
 			__atomic_fetch_add(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
 			signed char (*rfn)(Class, SEL, SEL) = (signed char (*)(Class, SEL, SEL))res;
-			(void)rfn(self->isa, sel_registerName("resolveInstanceMethod:"), sel);
+			(void)rfn(s_isa, sel_registerName("resolveInstanceMethod:"), sel);
 			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
-			found = lookup_imp_on_class(self->isa, sel);
+			found = lookup_imp_on_class(s_isa, sel);
 			if (found) { out.imp = found; return out; }
 		}
 		/* Fast forwarding: -[self forwardingTargetForSelector:sel] */
-		IMP fwd_imp = lookup_imp_on_class(self->isa, "forwardingTargetForSelector:");
+		IMP fwd_imp = lookup_imp_on_class(s_isa, "forwardingTargetForSelector:");
 		if (fwd_imp) {
 			__atomic_fetch_add(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
 			id (*ffn)(id, SEL, SEL) = (id (*)(id, SEL, SEL))fwd_imp;
 			id target = ffn(self, sel_registerName("forwardingTargetForSelector:"), sel);
 			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
 			if (target && target != self) {
-				IMP timp = lookup_imp_on_class(target->isa, sel);
+				IMP timp = lookup_imp_on_class(objc_strip_cls(target->isa), sel);
 				if (timp) { out.imp = timp; out.target = target; return out; }
 			}
 		}
@@ -831,8 +848,8 @@ struct objc_dispatch_res objc_lookup_imp_ex(id self, SEL sel) {
 		    ios18_strcmp(sel, "methodSignatureForSelector:") != 0 &&
 		    ios18_strcmp(sel, "forwardInvocation:") != 0 &&
 		    ios18_strcmp(sel, "doesNotRecognizeSelector:") != 0 &&
-		    lookup_imp_on_class(self->isa, "methodSignatureForSelector:") &&
-		    lookup_imp_on_class(self->isa, "forwardInvocation:")) {
+		    lookup_imp_on_class(s_isa, "methodSignatureForSelector:") &&
+		    lookup_imp_on_class(s_isa, "forwardInvocation:")) {
 			out.imp = g_slow_fwd_tramp;
 			out.target = self;
 			return out;
@@ -840,13 +857,13 @@ struct objc_dispatch_res objc_lookup_imp_ex(id self, SEL sel) {
 	} else if (is_meta && ios18_strcmp(sel, "resolveClassMethod:") != 0 &&
 	           ios18_strcmp(sel, "resolveInstanceMethod:") != 0 &&
 	           __atomic_load_n(&g_resolving_depth, __ATOMIC_ACQUIRE) == 0u) {
-		IMP res = lookup_imp_on_class(self->isa, "resolveClassMethod:");
+		IMP res = lookup_imp_on_class(s_isa, "resolveClassMethod:");
 		if (res) {
 			__atomic_fetch_add(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
 			signed char (*rfn)(Class, SEL, SEL) = (signed char (*)(Class, SEL, SEL))res;
 			(void)rfn((Class)self, sel_registerName("resolveClassMethod:"), sel);
 			__atomic_fetch_sub(&g_resolving_depth, 1u, __ATOMIC_ACQ_REL);
-			found = lookup_imp_on_class(self->isa, sel);
+			found = lookup_imp_on_class(s_isa, sel);
 		}
 	}
 	out.imp = found;
@@ -857,10 +874,12 @@ IMP objc_lookup_imp(id self, SEL sel) {
 }
 IMP class_getMethodImplementation(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel); }
 IMP objc_lookup_super_imp(struct objc_super *sup, SEL sel) {
-	return (sup && sup->super_class && sup->super_class->superclass && sel) ? lookup_imp_on_class(sup->super_class->superclass, sel) : (IMP)0;
+	Class sc = sup ? objc_strip_cls(sup->super_class) : (Class)0;
+	return (sc && objc_strip_cls(sc->superclass) && sel) ? lookup_imp_on_class(objc_strip_cls(sc->superclass), sel) : (IMP)0;
 }
 IMP objc_lookup_super1_imp(struct objc_super *sup, SEL sel) {
-	return (sup && sup->super_class && sel) ? lookup_imp_on_class(sup->super_class, sel) : (IMP)0;
+	Class sc = sup ? objc_strip_cls(sup->super_class) : (Class)0;
+	return (sc && sel) ? lookup_imp_on_class(sc, sel) : (IMP)0;
 }
 int class_respondsToSelector(Class cls, SEL sel) { return lookup_imp_on_class(cls, sel) != (IMP)0; }
 IMP class_replaceMethod(Class cls, SEL sel, IMP imp, const char *types) {
@@ -1305,7 +1324,7 @@ id objc_alloc_init(Class cls) { id o = objc_alloc(cls); return o ? objc_msgSend(
 /* Runtime class/instance/image introspection (#535) */
 int object_isClass(id obj) {
 	if (!obj) return 0;
-	struct objc_class_ro *ro = cls_ro(obj->isa);
+	struct objc_class_ro *ro = cls_ro(objc_strip_cls(obj->isa));
 	return (ro && (ro->flags & 1u)) ? 1 : 0;
 }
 id class_createInstance(Class cls, size_t extraBytes) {

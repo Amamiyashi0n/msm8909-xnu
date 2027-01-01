@@ -1793,14 +1793,38 @@ void *_Block_copy(const void *arg) {
 		__atomic_fetch_add(&src->flags, 2, __ATOMIC_RELAXED);
 		return src;
 	}
-	size_t sz = src->descriptor ? src->descriptor->size : sizeof(*src);
+	struct block_desc *desc = src->descriptor ? (struct block_desc *)((uint64_t)src->descriptor & 0x0000007fffffffffull) : (struct block_desc *)0;
+	size_t sz = desc ? desc->size : sizeof(*src);
 	struct block_layout *dst = (struct block_layout *)ios18_malloc(sz);
 	if (!dst) return (void *)0;
 	ios18_memcpy(dst, src, sz);
 	dst->isa = _NSConcreteMallocBlock;
 	dst->flags = (src->flags & ~0xffff) | (1 << 24) | 2;
-	if ((src->flags & (1 << 25)) && src->descriptor && src->descriptor->copy) {
-		src->descriptor->copy(dst, src);
+#if defined(__aarch64__)
+	{
+		uint64_t inv = (uint64_t)src->invoke;
+		if ((inv >> 48) != 0ull) {
+			uint64_t sslot = (uint64_t)&src->invoke;
+			uint64_t dslot = (uint64_t)&dst->invoke;
+			__asm__ volatile(
+				".arch armv8.3-a\n\t"
+				"autia %0, %1\n\t"
+				: "+r"(inv) : "r"(sslot)
+			);
+			if (((inv >> 53) & 3ull) == 0ull) {
+				__asm__ volatile(
+					".arch armv8.3-a\n\t"
+					"pacia %0, %1\n\t"
+					: "+r"(inv) : "r"(dslot)
+				);
+				dst->invoke = (void (*)(void *))inv;
+			}
+		}
+	}
+#endif
+	if ((src->flags & (1 << 25)) && desc && desc->copy) {
+		void (*cfn)(void *, void *) = (void (*)(void *, void *))((uint64_t)desc->copy & 0x0000007fffffffffull);
+		cfn(dst, src);
 	}
 	return dst;
 }
@@ -1809,7 +1833,11 @@ void _Block_release(const void *arg) {
 	if (!b || (b->flags & (1 << 28)) || !(b->flags & (1 << 24))) return;
 	int32_t oldf = __atomic_fetch_sub(&b->flags, 2, __ATOMIC_ACQ_REL);
 	if ((oldf & 0xfffe) <= 2) {
-		if ((b->flags & (1 << 25)) && b->descriptor && b->descriptor->dispose) b->descriptor->dispose(b);
+		struct block_desc *desc = b->descriptor ? (struct block_desc *)((uint64_t)b->descriptor & 0x0000007fffffffffull) : (struct block_desc *)0;
+		if ((b->flags & (1 << 25)) && desc && desc->dispose) {
+			void (*dfn)(void *) = (void (*)(void *))((uint64_t)desc->dispose & 0x0000007fffffffffull);
+			dfn(b);
+		}
 		ios18_free(b);
 	}
 }

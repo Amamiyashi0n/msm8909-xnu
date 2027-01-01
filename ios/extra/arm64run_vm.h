@@ -46,7 +46,7 @@ typedef unsigned int size_t;
 #define A64_ARM_THREAD_STATE64     6u
 
 #define A64_MAX_SEGS               128u
-#define A64_MAX_DYLIBS             24u
+#define A64_MAX_DYLIBS             28u
 #define A64_MAX_INTERPOSES         32u
 #define A64_MAX_MMAPS              128u
 #define A64_MAX_TLV_TMPLS          16u
@@ -1061,14 +1061,15 @@ static inline int a64_step_fpsimd(struct arm64_vm *vm, uint32_t insn, uint64_t n
 			vm->pc = next_pc; return 0;
 		}
 	}
-	/* AdvSIMD TBL / TBX (1-reg table lookup): 0Q001110000 Rm 000 T 00 Rn Rd */
-	if ((insn & 0xbfe0ec00u) == 0x0e000000u) {
+	/* AdvSIMD TBL / TBX (1..4-reg table lookup): 0Q001110000 Rm 0 len T 00 Rn Rd */
+	if ((insn & 0xbfe08c00u) == 0x0e000000u) {
 		uint32_t bytes = ((insn >> 30) & 1u) ? 16u : 8u;
+		uint32_t limit = (((insn >> 13) & 3u) + 1u) * 16u;
 		uint32_t is_tbx = (insn >> 12) & 1u;
 		uint8_t tmp[16]; a64_zero(tmp, 16u);
 		for (uint32_t i = 0u; i < bytes; i++) {
 			uint8_t idx = vm->v[rm][i];
-			tmp[i] = (idx < 16u) ? vm->v[rn][idx] : (is_tbx ? vm->v[rd][i] : 0u);
+			tmp[i] = (idx < limit) ? vm->v[(rn + (idx >> 4)) & 31u][idx & 15u] : (is_tbx ? vm->v[rd][i] : 0u);
 		}
 		a64_copy(vm->v[rd], tmp, 16u);
 		vm->pc = next_pc; return 0;

@@ -1748,7 +1748,214 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/lib
 strip -x "${EXTRA_STAGE}/libjsonfilter.dylib" 2>/dev/null || true
 echo "  /extra/libjsonfilter.dylib: $(wc -c < "${EXTRA_STAGE}/libjsonfilter.dylib") bytes (unmodified upstream jsonfilter -> libubox+json-c+pcre)"
 
-# Real-format compact Apple dyld_v1 arm64e shared cache holding 24 system dylibs (#545..#552)
+# Unmodified upstream wolfSSL 5.3.0 (/usr/lib/libwolfssl.dylib, real TLS 1.3 RFC 8446) inside shared cache (#553)
+WOLF_TARBALL="${WOLF_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/wolfssl-5.3.0-stable.tar.gz}"
+WOLF_SHA256="1a3bb310dc01d3e73d9ad91b6ea8249d081016f8eef4ae8f21d3421f91ef1de9"
+test -f "${WOLF_TARBALL}" || { echo "[ERROR] wolfSSL 5.3.0 tarball missing: ${WOLF_TARBALL}" >&2; exit 1; }
+echo "${WOLF_SHA256}  ${WOLF_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/wolf_build" "${STAGE_DIR}/wolf_obj" "${STAGE_DIR}/wolf_inc"
+mkdir -p "${STAGE_DIR}/wolf_build" "${STAGE_DIR}/wolf_obj" "${STAGE_DIR}/wolf_inc/wolfssl"
+tar -xzf "${WOLF_TARBALL}" -C "${STAGE_DIR}/wolf_build"
+WOLF_SRC="${STAGE_DIR}/wolf_build/wolfssl-5.3.0-stable"
+echo '#include "user_settings.h"' > "${STAGE_DIR}/wolf_inc/wolfssl/options.h"
+cat > "${STAGE_DIR}/wolf_inc/user_settings.h" <<'WCFG'
+#ifndef _MSM_WOLF_USER_SETTINGS_H
+#define _MSM_WOLF_USER_SETTINGS_H
+#define WOLFSSL_USER_SETTINGS
+#define WOLFSSL_TLS13
+#define HAVE_TLS_EXTENSIONS
+#define HAVE_SUPPORTED_CURVES
+#define HAVE_EXTENDED_MASTER
+#define HAVE_HKDF
+#define HAVE_AESGCM
+#define GCM_SMALL
+#define HAVE_ECC
+#define ECC_USER_CURVES
+#define HAVE_ECC256
+#define HAVE_CURVE25519
+#define HAVE_ED25519
+#define HAVE_CHACHA
+#define HAVE_POLY1305
+#define HAVE_ONE_TIME_AUTH
+#define WOLFSSL_SHA384
+#define WOLFSSL_SHA512
+#define WOLFSSL_SP_MATH
+#define WOLFSSL_SP_NO_MALLOC
+#define WOLFSSL_HAVE_SP_ECC
+#define WOLFSSL_SP_NO_DYN_STACK
+#define SP_WORD_SIZE 32
+#define WOLFSSL_SMALL_STACK
+#define WOLFSSL_NO_SOCK
+#define WOLFSSL_USER_IO
+#define SINGLE_THREADED
+#define NO_FILESYSTEM
+#define NO_DEV_RANDOM
+#define NO_WOLFSSL_DIR
+#define NO_MAIN_DRIVER
+#define NO_WRITEV
+#define NO_RSA
+#define NO_DH
+#define NO_DSA
+#define NO_DES3
+#define NO_RC4
+#define NO_MD4
+#define NO_MD5
+#define NO_SHA
+#define NO_PSK
+#define NO_PWDBASED
+#define NO_OLD_TLS
+#define NO_SESSION_CACHE
+#define NO_ERROR_STRINGS
+#define NO_STDIO_FILESYSTEM
+#define WC_NO_HARDEN
+#define WOLFSSL_NO_SIG_WRAPPER
+#define WOLFSSL_IGNORE_FILE_WARN
+#define WOLFSSL_USER_MUTEX
+#define NO_ASN_TIME
+#define CUSTOM_RAND_GENERATE_BLOCK msm_wolf_rng
+extern int msm_wolf_rng(unsigned char *out, unsigned int sz);
+#define SIZEOF_LONG 8
+#define SIZEOF_LONG_LONG 8
+#define XSTRNCASECMP strncasecmp
+int strncasecmp(const char *a, const char *b, unsigned long n);
+#endif
+WCFG
+cat > "${STAGE_DIR}/wolf_inc/wolf_glue.c" <<'WGLUE'
+extern int getentropy(void *buf, unsigned long buflen);
+int msm_wolf_rng(unsigned char *out, unsigned int sz) {
+	while (sz > 0u) {
+		unsigned int chunk = (sz > 256u) ? 256u : sz;
+		if (getentropy(out, (unsigned long)chunk) != 0) return -1;
+		out += chunk; sz -= chunk;
+	}
+	return 0;
+}
+WGLUE
+WOLF_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DWOLFSSL_USER_SETTINGS
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/wolf_inc" -I"${WOLF_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in src/internal.c src/keys.c src/ssl.c src/tls13.c src/tls.c src/wolfio.c \
+  wolfcrypt/src/aes.c wolfcrypt/src/asn.c wolfcrypt/src/chacha20_poly1305.c \
+  wolfcrypt/src/chacha.c wolfcrypt/src/coding.c wolfcrypt/src/curve25519.c \
+  wolfcrypt/src/ecc.c wolfcrypt/src/ed25519.c wolfcrypt/src/error.c \
+  wolfcrypt/src/fe_operations.c wolfcrypt/src/ge_operations.c wolfcrypt/src/hash.c \
+  wolfcrypt/src/hmac.c wolfcrypt/src/kdf.c wolfcrypt/src/logging.c \
+  wolfcrypt/src/memory.c wolfcrypt/src/misc.c wolfcrypt/src/poly1305.c \
+  wolfcrypt/src/random.c wolfcrypt/src/sha256.c wolfcrypt/src/sha512.c \
+  wolfcrypt/src/signature.c wolfcrypt/src/sp_c32.c wolfcrypt/src/sp_int.c \
+  wolfcrypt/src/wc_port.c wolfcrypt/src/wolfmath.c; do
+  bn="${f//\//_}"
+  clang "${WOLF_CFLAGS[@]}" -c "${WOLF_SRC}/${f}" -o "${STAGE_DIR}/wolf_obj/${bn}.o"
+done
+clang "${WOLF_CFLAGS[@]}" -c "${STAGE_DIR}/wolf_inc/wolf_glue.c" -o "${STAGE_DIR}/wolf_obj/wolf_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libwolfssl.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libwolfssl.dylib" "${STAGE_DIR}/wolf_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libwolfssl.dylib" 2>/dev/null || true
+echo "  /extra/libwolfssl.dylib: $(wc -c < "${EXTRA_STAGE}/libwolfssl.dylib") bytes (unmodified upstream wolfSSL 5.3.0 TLS 1.3)"
+
+# Unmodified upstream GNU MP 6.2.1 mini-gmp (/usr/lib/libgmp.10.dylib) inside shared cache (#553)
+GMP_TARBALL="${GMP_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/gmp-6.2.1.tar.xz}"
+GMP_SHA256="fd4829912cddd12f84181c3451cc752be224643e87fac497b69edddadc49b4f2"
+test -f "${GMP_TARBALL}" || { echo "[ERROR] gmp 6.2.1 tarball missing: ${GMP_TARBALL}" >&2; exit 1; }
+echo "${GMP_SHA256}  ${GMP_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/gmp_build" "${STAGE_DIR}/gmp_obj"
+mkdir -p "${STAGE_DIR}/gmp_build" "${STAGE_DIR}/gmp_obj"
+tar -xJf "${GMP_TARBALL}" -C "${STAGE_DIR}/gmp_build"
+GMP_SRC="${STAGE_DIR}/gmp_build/gmp-6.2.1/mini-gmp"
+GMP_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w
+  -isystem "${CLANG_RES_INC}" -I"${GMP_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+clang "${GMP_CFLAGS[@]}" -c "${GMP_SRC}/mini-gmp.c" -o "${STAGE_DIR}/gmp_obj/mini-gmp.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libgmp.10.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libgmp.10.dylib" "${STAGE_DIR}/gmp_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libgmp.10.dylib" 2>/dev/null || true
+echo "  /extra/libgmp.10.dylib: $(wc -c < "${EXTRA_STAGE}/libgmp.10.dylib") bytes (unmodified upstream gmp 6.2.1 mini-gmp)"
+
+# Unmodified upstream udns 0.4 (/usr/lib/libudns.0.dylib) inside shared cache (#553)
+UDNS_TARBALL="${UDNS_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/udns-0.4.tar.gz}"
+UDNS_SHA256="115108dc791a2f9e99e150012bcb459d9095da2dd7d80699b584ac0ac3768710"
+test -f "${UDNS_TARBALL}" || { echo "[ERROR] udns 0.4 tarball missing: ${UDNS_TARBALL}" >&2; exit 1; }
+echo "${UDNS_SHA256}  ${UDNS_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/udns_build" "${STAGE_DIR}/udns_obj" "${STAGE_DIR}/udns_inc"
+mkdir -p "${STAGE_DIR}/udns_build" "${STAGE_DIR}/udns_obj" "${STAGE_DIR}/udns_inc/sys"
+tar -xzf "${UDNS_TARBALL}" -C "${STAGE_DIR}/udns_build"
+UDNS_SRC="${STAGE_DIR}/udns_build/udns-0.4"
+cat > "${STAGE_DIR}/udns_inc/config.h" <<'UDCFG'
+#define HAVE_INET_PTON_NTOP 1
+#define HAVE_POLL 0
+#define HAVE_GETOPT 0
+#define HAVE_IPv6 1
+UDCFG
+cat > "${STAGE_DIR}/udns_inc/sys/poll.h" <<'UDP'
+#ifndef _SYS_POLL_H
+#define _SYS_POLL_H
+struct pollfd { int fd; short events; short revents; };
+#define POLLIN 1
+static inline int poll(struct pollfd *p, unsigned int n, int t) { (void)p; (void)n; (void)t; return -1; }
+#endif
+UDP
+cat > "${STAGE_DIR}/udns_inc/udns_glue.c" <<'UDGL'
+#include <sys/socket.h>
+#include <sys/time.h>
+extern int sys_close(int fd);
+extern int sys_socket(int dom, int type, int proto);
+extern long sys_sendto(int fd, const void *b, unsigned long n, int fl, const void *sa, unsigned int sal);
+extern long sys_recvfrom(int fd, void *b, unsigned long n, int fl, void *sa, unsigned int *sal);
+extern int sys_gettimeofday(long long tv[2]);
+int close(int fd) { return sys_close(fd); }
+int socket(int d, int t, int p) { return sys_socket(d, t, p); }
+long sendto(int fd, const void *b, unsigned long n, int fl, const struct sockaddr *sa, unsigned int sal) { return sys_sendto(fd, b, n, fl, sa, sal); }
+long recvfrom(int fd, void *b, unsigned long n, int fl, struct sockaddr *sa, unsigned int *sal) { return sys_recvfrom(fd, b, n, fl, sa, sal); }
+int gettimeofday(struct timeval *tv, void *tz) { (void)tz; long long r[2]={0,0}; int rc=sys_gettimeofday(r); if(tv){tv->tv_sec=(long)r[0];tv->tv_usec=(int)r[1];} return rc; }
+UDGL
+UDNS_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -DHAVE_CONFIG_H -DENFILE=23 -include time.h
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/udns_inc" -I"${UDNS_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in udns_codes udns_dn udns_dntosp udns_jran udns_misc udns_parse udns_resolver udns_rr_a udns_rr_mx udns_rr_ptr udns_rr_srv udns_rr_txt udns_XtoX; do
+  clang "${UDNS_CFLAGS[@]}" -c "${UDNS_SRC}/${f}.c" -o "${STAGE_DIR}/udns_obj/${f}.o"
+done
+clang "${UDNS_CFLAGS[@]}" -c "${STAGE_DIR}/udns_inc/udns_glue.c" -o "${STAGE_DIR}/udns_obj/udns_glue.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libudns.0.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libudns.0.dylib" "${STAGE_DIR}/udns_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libudns.0.dylib" 2>/dev/null || true
+echo "  /extra/libudns.0.dylib: $(wc -c < "${EXTRA_STAGE}/libudns.0.dylib") bytes (unmodified upstream udns 0.4)"
+
+# Unmodified upstream usign (/usr/lib/libusign.dylib, Ed25519 + SHA-512 + Base64) inside shared cache (#553)
+USIGN_TARBALL="${USIGN_TARBALL:-/home/amamiya/Dev-ws/repos/openwrt-rm2100/dl/usign-2020-05-23-f1f65026.tar.xz}"
+USIGN_SHA256="3f6569a5e63fdfd032976ac0f79d736d3935101ac1b97fb370514b013c5e6bb6"
+test -f "${USIGN_TARBALL}" || { echo "[ERROR] usign tarball missing: ${USIGN_TARBALL}" >&2; exit 1; }
+echo "${USIGN_SHA256}  ${USIGN_TARBALL}" | sha256sum -c - >/dev/null
+rm -rf "${STAGE_DIR}/usign_build" "${STAGE_DIR}/usign_obj" "${STAGE_DIR}/usign_inc"
+mkdir -p "${STAGE_DIR}/usign_build" "${STAGE_DIR}/usign_obj" "${STAGE_DIR}/usign_inc"
+tar -xJf "${USIGN_TARBALL}" -C "${STAGE_DIR}/usign_build"
+USIGN_SRC="${STAGE_DIR}/usign_build/usign-2020-05-23-f1f65026"
+echo 'typedef unsigned char u_char;' > "${STAGE_DIR}/usign_inc/usign_compat.h"
+USIGN_CFLAGS=(
+  -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin
+  -mno-outline-atomics -nostdinc -w -include "${STAGE_DIR}/usign_inc/usign_compat.h"
+  -Ded25519_add=usign_ed25519_add -Ded25519_base=usign_ed25519_base -Ded25519_smult=usign_ed25519_smult
+  -Dfprime_add=usign_fprime_add -Dfprime_mul=usign_fprime_mul -Dfprime_select=usign_fprime_select
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/usign_inc" -I"${USIGN_SRC}"
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc"
+)
+for f in base64 ed25519 edsign f25519 fprime sha512; do
+  clang "${USIGN_CFLAGS[@]}" -c "${USIGN_SRC}/${f}.c" -o "${STAGE_DIR}/usign_obj/${f}.o"
+done
+ld -arch arm64 -platform_version ios 18.0 18.0 -dylib -install_name /usr/lib/libusign.dylib \
+  -segalign 0x1000 -o "${EXTRA_STAGE}/libusign.dylib" "${STAGE_DIR}/usign_obj/"*.o "${EXTRA_STAGE}/libSystem64.dylib" 2>/dev/null
+strip -x "${EXTRA_STAGE}/libusign.dylib" 2>/dev/null || true
+echo "  /extra/libusign.dylib: $(wc -c < "${EXTRA_STAGE}/libusign.dylib") bytes (unmodified upstream usign Ed25519/SHA-512/Base64)"
+
+# Real-format compact Apple dyld_v1 arm64e shared cache holding 28 system dylibs (#545..#553)
 python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/dyld_shared_cache_arm64e" \
   "${EXTRA_STAGE}/libSystem64.dylib" \
@@ -1774,10 +1981,14 @@ python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_mini_dsc.py" \
   "${EXTRA_STAGE}/libnettle.8.dylib" \
   "${EXTRA_STAGE}/libcares.2.dylib" \
   "${EXTRA_STAGE}/libuci.dylib" \
-  "${EXTRA_STAGE}/libjsonfilter.dylib"
+  "${EXTRA_STAGE}/libjsonfilter.dylib" \
+  "${EXTRA_STAGE}/libwolfssl.dylib" \
+  "${EXTRA_STAGE}/libgmp.10.dylib" \
+  "${EXTRA_STAGE}/libudns.0.dylib" \
+  "${EXTRA_STAGE}/libusign.dylib"
 chmod 0644 "${EXTRA_STAGE}/dyld_shared_cache_arm64e"
 
-# Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549)
+# Real bundle Info.plist parsed by NSBundle.mainBundle (#548/#549/#553)
 cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1792,7 +2003,7 @@ cat > "${EXTRA_STAGE}/Info.plist" <<'PLIST'
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
 	<key>MSM8909SharedCacheCount</key>
-	<string>24</string>
+	<string>28</string>
 </dict>
 </plist>
 PLIST
@@ -1920,14 +2131,17 @@ ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_stri
 chmod 0755 "${EXTRA_STAGE}/ios18_d24_64"
 echo "  /extra/ios18_d24_64: $(wc -c < "${EXTRA_STAGE}/ios18_d24_64") bytes (arm64 D24 sc/libev/libmd/jansson/ubox d24_64)"
 
-# Native 32-bit armv7k Mach-O stamped LC_BUILD_VERSION(PLATFORM_IOS=2, minos=18.0, sdk=18.0) (#551)
-clang "${EXTRA_CFLAGS[@]}" -c "${IOS_DIR}/extra/ios18_v7k.c" -o "${STAGE_DIR}/ios18_v7k.o"
+# Native 32-bit armv7k Mach-O compiled natively with clang -cc1 -triple armv7k-apple-ios18.0.0 (#553)
+# (ld64 -static omits LC_BUILD_VERSION intentionally, so stamp_lc_build_version.py stamps the final static exe)
+/opt/unixnu-linux/llvm/bin/clang -cc1 -triple armv7k-apple-ios18.0.0 -target-cpu cortex-a7 \
+  -Os -ffreestanding -fno-builtin -target-feature -neon -emit-obj \
+  "${IOS_DIR}/extra/ios18_v7k.c" -o "${STAGE_DIR}/ios18_v7k.o"
 ld -arch armv7k -platform_version ios 18.0 18.0 -static -e __start -segalign 0x1000 -pagezero_size 0x4000 \
   -o "${EXTRA_STAGE}/ios18_v7k" "${STAGE_DIR}/ios18_v7k.o" 2>/dev/null
 python3 "${IOS_DIR}/tools/stamp_lc_build_version.py" "${EXTRA_STAGE}/ios18_v7k"
 chmod 0755 "${EXTRA_STAGE}/ios18_v7k"
 check_no_blx "ios18_v7k" "${EXTRA_STAGE}/ios18_v7k"
-echo "  /extra/ios18_v7k: $(wc -c < "${EXTRA_STAGE}/ios18_v7k") bytes (armv7k MH_MAGIC stamped iOS 18.0, 0-blx)"
+echo "  /extra/ios18_v7k: $(wc -c < "${EXTRA_STAGE}/ios18_v7k") bytes (armv7k -cc1 ios18.0 static, 0-blx)"
 
 # 24-image DSC (nettle/c-ares/uci/jsonfilter 4-layer DAG) + MSHookFunction(ares_version) (#552)
 clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
@@ -1995,14 +2209,96 @@ new = b"/usr/lib/libSystem.B.dylib"
 assert old in b, "install_name marker not found"
 open(p, "wb").write(b.replace(old, new + b"\x00" * (len(old) - len(new)), 1))
 ' "${STAGE_DIR}/v7_libSystem.B.dylib"
-clang "${V7_DYN_CFLAGS[@]}" -fPIE -c "${IOS_DIR}/extra/ios18_v7k_dyn.c" -o "${STAGE_DIR}/ios18_v7k_dyn.o"
+/opt/unixnu-linux/llvm/bin/clang -cc1 -triple armv7-apple-ios18.0.0 -target-cpu cortex-a7 \
+  -Os -ffreestanding -fno-builtin -target-feature -neon -pic-level 2 -emit-obj \
+  "${IOS_DIR}/extra/ios18_v7k_dyn.c" -o "${STAGE_DIR}/ios18_v7k_dyn.o"
 ld -arch armv7 -platform_version ios 18.0 18.0 -execute -pie -no_fixup_chains -no_encryption -segalign 0x1000 \
   -o "${EXTRA_STAGE}/ios18_v7k_dyn" "${STAGE_DIR}/ios18_v7k_dyn.o" "${STAGE_DIR}/v7_libSystem.B.dylib" 2>/dev/null
 chmod 0755 "${EXTRA_STAGE}/ios18_v7k_dyn"
 check_no_blx "ios18_v7k_dyn" "${EXTRA_STAGE}/ios18_v7k_dyn"
-echo "  /extra/ios18_v7k_dyn: $(wc -c < "${EXTRA_STAGE}/ios18_v7k_dyn") bytes (armv7 dynamic PIE native iOS 18.0, 0-blx)"
+echo "  /extra/ios18_v7k_dyn: $(wc -c < "${EXTRA_STAGE}/ios18_v7k_dyn") bytes (armv7 -cc1 native iOS 18.0 PIE, 0-blx)"
 
-# Sign all thin arm64/arm64e Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#552)
+# 28-image DSC wolfSSL 5.3.0 TLS 1.3 loopback + mini-gmp + udns + usign + MSHookFunction (#553)
+clang -target arm64-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -nostdinc -w -DWOLFSSL_USER_SETTINGS \
+  -isystem "${CLANG_RES_INC}" -I"${STAGE_DIR}/wolf_inc" -I"${WOLF_SRC}" -I"${STAGE_DIR}/mbed_inc" \
+  -I"${GMP_SRC}" -I"${STAGE_DIR}/udns_inc" -I"${UDNS_SRC}" -I"${STAGE_DIR}/usign_inc" -I"${USIGN_SRC}" \
+  -I"${IOS_DIR}/extra/ios18_curl_inc" -isystem "${IOS_DIR}/extra/ios18_sdk_inc" \
+  -c "${IOS_DIR}/extra/ios18_tls13_64.c" -o "${STAGE_DIR}/ios18_tls13_64.o"
+ld -arch arm64 -platform_version ios 18.0 18.0 -execute -pie -e _main -dead_strip \
+  -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_tls13_64" "${STAGE_DIR}/ios18_tls13_64.o" \
+  "${EXTRA_STAGE}/libwolfssl.dylib" "${EXTRA_STAGE}/libgmp.10.dylib" \
+  "${EXTRA_STAGE}/libudns.0.dylib" "${EXTRA_STAGE}/libusign.dylib" \
+  "${EXTRA_STAGE}/libSystem64.dylib"
+chmod 0755 "${EXTRA_STAGE}/ios18_tls13_64"
+echo "  /extra/ios18_tls13_64: $(wc -c < "${EXTRA_STAGE}/ios18_tls13_64") bytes (arm64 28-img DSC wolfSSL TLS 1.3/gmp/udns/usign)"
+
+# Genuine signed arm64e Objective-C ARC + Blocks PIE with AUTH_BIND directly into 28-image DSC (#553)
+# Staging-only arm64e stubs (NOT placed in EXRD); each symbol sits in its true DSC library home.
+rm -rf "${STAGE_DIR}/e64_objc_stubs"
+mkdir -p "${STAGE_DIR}/e64_objc_stubs"
+cat > "${STAGE_DIR}/e64_objc_stubs/s_sys.c" <<'E64SYS'
+int sys_open(const char *p, int f, int m) { (void)p;(void)f;(void)m; return 0; }
+long sys_write(int fd, const void *b, unsigned long n) { (void)fd;(void)b;(void)n; return 0; }
+int sys_close(int fd) { (void)fd; return 0; }
+int strcmp(const char *a, const char *b) { (void)a;(void)b; return 0; }
+unsigned long strlen(const char *s) { (void)s; return 0; }
+void *_NSConcreteGlobalBlock = 0;
+void *_NSConcreteStackBlock = 0;
+void *_Block_copy(void *b) { return b; }
+void _Block_release(void *b) { (void)b; }
+E64SYS
+cat > "${STAGE_DIR}/e64_objc_stubs/s_objc.c" <<'E64OBJC'
+void *objc_msgSend(void *s, void *op, ...) { (void)s;(void)op; return 0; }
+void *objc_retain(void *o) { return o; }
+void objc_release(void *o) { (void)o; }
+void *objc_retainBlock(void *b) { return b; }
+void *objc_alloc_init(void *c) { (void)c; return 0; }
+void *objc_claimAutoreleasedReturnValue(void *o) { return o; }
+void *objc_autoreleasePoolPush(void) { return 0; }
+void objc_autoreleasePoolPop(void *p) { (void)p; }
+void *_objc_empty_cache = 0;
+E64OBJC
+cat > "${STAGE_DIR}/e64_objc_stubs/s_found.c" <<'E64FND'
+void *OBJC_CLASS_$_NSObject = 0;
+void *OBJC_METACLASS_$_NSObject = 0;
+void *OBJC_CLASS_$_NSString = 0;
+void *OBJC_CLASS_$_NSNumber = 0;
+void *OBJC_CLASS_$_NSArray = 0;
+int __CFConstantStringClassReference = 0;
+E64FND
+for sn in s_sys s_objc s_found; do
+  clang -target arm64e-apple-ios18.0 -fPIC -Os -ffreestanding -fno-stack-protector -fno-builtin \
+    -mno-outline-atomics -c "${STAGE_DIR}/e64_objc_stubs/${sn}.c" -o "${STAGE_DIR}/e64_objc_stubs/${sn}.o"
+done
+ld -arch arm64e -platform_version ios 18.0 18.0 -dylib \
+  -install_name /usr/lib/system/libsystem_kernel.dylib -no_encryption -segalign 0x1000 \
+  -o "${STAGE_DIR}/e64_objc_stubs/s_sys.dylib" "${STAGE_DIR}/e64_objc_stubs/s_sys.o" 2>/dev/null
+ld -arch arm64e -platform_version ios 18.0 18.0 -dylib \
+  -install_name /usr/lib/libobjc.A.dylib -no_encryption -segalign 0x1000 \
+  -o "${STAGE_DIR}/e64_objc_stubs/s_objc.dylib" "${STAGE_DIR}/e64_objc_stubs/s_objc.o" "${STAGE_DIR}/e64_objc_stubs/s_sys.dylib" 2>/dev/null
+ld -arch arm64e -platform_version ios 18.0 18.0 -dylib \
+  -install_name /System/Library/Frameworks/Foundation.framework/Foundation -no_encryption -segalign 0x1000 \
+  -o "${STAGE_DIR}/e64_objc_stubs/s_found.dylib" "${STAGE_DIR}/e64_objc_stubs/s_found.o" "${STAGE_DIR}/e64_objc_stubs/s_sys.dylib" 2>/dev/null
+clang -target arm64e-apple-ios18.0 -fPIC -fobjc-arc -fblocks -Os -ffreestanding -fno-stack-protector -fno-builtin \
+  -mno-outline-atomics -Wno-objc-root-class -c "${IOS_DIR}/extra/ios18_e64_objc.m" -o "${STAGE_DIR}/ios18_e64_objc.o"
+ld -arch arm64e -platform_version ios 18.0 18.0 -execute -pie -e _main -rpath /extra -no_encryption -segalign 0x1000 \
+  -o "${EXTRA_STAGE}/ios18_e64_objc" "${STAGE_DIR}/ios18_e64_objc.o" \
+  "${STAGE_DIR}/e64_objc_stubs/s_found.dylib" "${STAGE_DIR}/e64_objc_stubs/s_objc.dylib" "${STAGE_DIR}/e64_objc_stubs/s_sys.dylib" 2>/dev/null
+python3 -c '
+import sys
+p = sys.argv[1]
+b = bytearray(open(p, "rb").read())
+old = b"/usr/lib/system/libsystem_kernel.dylib"
+new = b"/usr/lib/libSystem.B.dylib"
+assert old in b, f"marker missing in {p}"
+open(p, "wb").write(b.replace(old, new + b"\x00" * (len(old) - len(new)), 1))
+' "${EXTRA_STAGE}/ios18_e64_objc"
+chmod 0755 "${EXTRA_STAGE}/ios18_e64_objc"
+echo "  /extra/ios18_e64_objc: $(wc -c < "${EXTRA_STAGE}/ios18_e64_objc") bytes (arm64e ObjC ARC+Blocks AUTH_BIND -> DSC)"
+
+# Sign all thin arm64/arm64e Mach-O-64 executables and disk-loaded plugin dylibs with real Apple LC_CODE_SIGNATURE (#547..#553)
 SIGN_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sign_macho_cs.py"
 for bin in "${EXTRA_STAGE}"/ios18_*; do
   [ -f "${bin}" ] || continue
@@ -2010,7 +2306,7 @@ for bin in "${EXTRA_STAGE}"/ios18_*; do
   case "${bn}" in
     *.dylib|ios18_univ|ios18_v7k|ios18_v7k_dyn) continue ;;
   esac
-  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ] || [ "${bn}" = "ios18_eco3_64" ] || [ "${bn}" = "ios18_e64" ]; then
+  if [ "${bn}" = "ios18_cs64" ] || [ "${bn}" = "ios18_curl64" ] || [ "${bn}" = "ios18_eco2_64" ] || [ "${bn}" = "ios18_h2_64" ] || [ "${bn}" = "ios18_js64" ] || [ "${bn}" = "ios18_d24_64" ] || [ "${bn}" = "ios18_eco3_64" ] || [ "${bn}" = "ios18_e64" ] || [ "${bn}" = "ios18_tls13_64" ] || [ "${bn}" = "ios18_e64_objc" ]; then
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --entitlements --quiet
   else
     python3 "${SIGN_PY}" "${bin}" --ident "com.msm8909.ios18.${bn#ios18_}" --quiet
@@ -2019,9 +2315,9 @@ done
 for plug in ios18_plug64.dylib ios18_hook64.dylib ios18_e64_lib.dylib; do
   python3 "${SIGN_PY}" "${EXTRA_STAGE}/${plug}" --ident "com.msm8909.ios18.${plug%.dylib}" --team MSM8909DEV --quiet
 done
-echo "  LC_CODE_SIGNATURE: signed all thin arm64/arm64e executables + 3 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64/eco3_64/e64)"
+echo "  LC_CODE_SIGNATURE: signed all thin arm64/arm64e executables + 3 plugin dylibs (entitlements on cs64/curl64/eco2_64/h2_64/js64/d24_64/eco3_64/e64/tls13_64/e64_objc)"
 
-# True iOS 18 shared-cache-only layout (#546..#552): drop all 24 duplicated loose system dylibs from /extra EXRD
+# True iOS 18 shared-cache-only layout (#546..#553): drop all 28 duplicated loose system dylibs from /extra EXRD
 rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/Foundation64.dylib" "${EXTRA_STAGE}/UIKit64.dylib" \
       "${EXTRA_STAGE}/libz.1.dylib" "${EXTRA_STAGE}/libmbedtls.dylib" \
@@ -2033,7 +2329,9 @@ rm -f "${EXTRA_STAGE}/libSystem64.dylib" "${EXTRA_STAGE}/libobjc64.dylib" \
       "${EXTRA_STAGE}/libmd.0.dylib" "${EXTRA_STAGE}/libjansson.4.dylib" \
       "${EXTRA_STAGE}/libev.4.dylib" "${EXTRA_STAGE}/libubox.dylib" \
       "${EXTRA_STAGE}/libnettle.8.dylib" "${EXTRA_STAGE}/libcares.2.dylib" \
-      "${EXTRA_STAGE}/libuci.dylib" "${EXTRA_STAGE}/libjsonfilter.dylib"
+      "${EXTRA_STAGE}/libuci.dylib" "${EXTRA_STAGE}/libjsonfilter.dylib" \
+      "${EXTRA_STAGE}/libwolfssl.dylib" "${EXTRA_STAGE}/libgmp.10.dylib" \
+      "${EXTRA_STAGE}/libudns.0.dylib" "${EXTRA_STAGE}/libusign.dylib"
 (
   cd "${UNIXNU_DIR}"
   if [ "${fast}" -eq 1 ]; then
